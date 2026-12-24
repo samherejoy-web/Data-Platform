@@ -119,3 +119,12 @@ def test_the_public_key_can_be_on_one_line(make_settings: Callable[..., Settings
 @pytest.mark.parametrize("env", ["local", "test"])
 def test_local_work_needs_no_public_key(make_settings: Callable[..., Settings], env: str) -> None:
     assert make_settings(env=env, token_public_key="").token_public_key == ""
+
+
+@pytest.mark.parametrize("env", ["local", "test"])
+@pytest.mark.parametrize("key", [" ", "not a key", rsa_public_key()], ids=["space", "text", "rsa"])
+def test_a_bad_public_key_stops_local_work(
+    make_settings: Callable[..., Settings], env: str, key: str
+) -> None:
+    with pytest.raises(ValidationError, match="PL_TOKEN_PUBLIC_KEY"):
+        make_settings(env=env, token_public_key=key)
