@@ -388,6 +388,33 @@ def test_a_draft_cannot_name_a_file_that_nobody_uploaded(api: TestClient) -> Non
     assert api.get(ADMIN).json()["draft"] is None
 
 
+def test_a_save_asks_storage_without_a_database_connection(
+    make_settings: Callable[..., Settings], database_urls: DatabaseUrls
+) -> None:
+    """Storage can be slow. The check must not keep a connection or read a file."""
+    app = create_app(make_settings(database_url=database_urls.app))
+    calls: list[tuple[str, int]] = []
+
+    class SlowStorage:
+        def _add(self, name: str) -> None:
+            calls.append((name, app.state.database._engine.pool.checkedout()))
+
+        async def exists(self, key: str) -> bool:
+            self._add("exists")
+            return True
+
+        async def get(self, key: str) -> bytes | None:
+            self._add("get")
+            return b"file"
+
+    app.state.storage = SlowStorage()
+    with TestClient(app) as client:
+        client.auth = signed(**STAFF)
+        save(client, logo_dark_key=f"{'1' * 64}.png", favicon_key=f"{'2' * 64}.svg")
+
+    assert calls == [("exists", 0), ("exists", 0)]
+
+
 def test_only_a_new_file_is_checked(api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     key = upload(api, png())
     draft = save(api, logo_dark_key=key)
@@ -395,7 +422,7 @@ def test_only_a_new_file_is_checked(api: TestClient, monkeypatch: pytest.MonkeyP
     async def no_read(*args: object) -> None:
         pytest.fail("storage was read")
 
-    monkeypatch.setattr("prooflead.storage.S3Storage.get", no_read)
+    monkeypatch.setattr("prooflead.storage.S3Storage.exists", no_read)
     save(api, draft["version"], logo_dark_key=key, favicon_key=key)
 
 

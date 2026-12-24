@@ -1,4 +1,4 @@
-"""File storage. The rest of the service uses only put and get."""
+"""File storage. The rest of the service uses only put, get and exists."""
 
 from datetime import timedelta
 from typing import Protocol
@@ -15,6 +15,9 @@ class Storage(Protocol):
 
     async def get(self, key: str) -> bytes | None:
         """The data, or None if the key does not exist."""
+
+    async def exists(self, key: str) -> bool:
+        """The same question without a read of the data."""
 
 
 class S3Storage:
@@ -42,6 +45,13 @@ class S3Storage:
         except FileNotFoundError:
             return None
         return bytes(await result.bytes_async())
+
+    async def exists(self, key: str) -> bool:
+        try:
+            await obstore.head_async(self._store, key)
+        except FileNotFoundError:
+            return False
+        return True
 
     async def check(self) -> None:
         """Fails if the server is down or refuses our key. A missing bucket is not a fault."""

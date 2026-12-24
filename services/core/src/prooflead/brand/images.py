@@ -235,7 +235,7 @@ class _Styles:
                 of_classes[key] = max(rule, of_classes.get(key, rule))
         found |= {key: value for key, (_, value) in of_classes.items()}
         # An ID wins over a class, and the style attribute wins over all rules.
-        of_id = self._rules.get(f"#{source.get('id')}", {})
+        of_id = self._rules.get(f"#{source.get('id', '')}", {})
         found |= {key: value for key, (_, value) in of_id.items()}
         return found | _declarations(_without_comments(source.get("style", "")))
 
@@ -308,11 +308,12 @@ def _check_drawing(root: Element) -> None:
         element: [targets[name] for name in _links(element) if name in targets]
         for element in root.iter()
     }
-    visits = 0
+    visits = 1
     waiting = [root]
     while waiting:
         element = waiting.pop()
-        visits += 1
+        # Count before the list grows, so that the list also has a limit.
+        visits += len(element) + len(linked[element])
         if visits > _MAX_VISITS:  # A link to a parent also ends here.
             raise _invalid(_TOO_COMPLEX)
         waiting.extend(element)
@@ -321,23 +322,36 @@ def _check_drawing(root: Element) -> None:
         raise _invalid("This SVG file has nothing to draw.")
 
 
+def _has_own_text(element: Element) -> bool:
+    """The text of the element itself. The loop in _draws visits a tspan on its own."""
+    texts = [element.text, *(child.tail for child in element)]
+    return any(text and not text.isspace() for text in texts)
+
+
 def _draws(root: Element, linked: dict[Element, list[Element]]) -> bool:
+    """Looks at each element one time only, because many links can name one large element."""
+    seen: set[Element] = set()
+    shown_symbols: set[Element] = set()
     waiting = [root]
     while waiting:
         element = waiting.pop()
+        if element in seen:
+            continue
+        seen.add(element)
         if element.tag in _SHAPES:
             attribute = _SHAPES[element.tag]
             if attribute is None or element.get(attribute, "").strip():
                 return True
-        elif element.tag in _TEXT_ELEMENTS and "".join(element.itertext()).strip():
+        elif element.tag in _TEXT_ELEMENTS and _has_own_text(element):
             return True
         elif element.tag == "use":
             for target in linked[element]:
                 # A link shows the content of a symbol. It does not show other hidden elements.
-                if target.tag == "symbol":
-                    waiting.extend(target)
-                else:
+                if target.tag != "symbol":
                     waiting.append(target)
+                elif target not in shown_symbols:
+                    shown_symbols.add(target)
+                    waiting.extend(target)
         if element.tag not in _HIDDEN:
             waiting.extend(element)
     return False

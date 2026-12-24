@@ -85,11 +85,9 @@ async def brand_overview(session: StaffSession) -> BrandOverview:
 
 
 @admin_router.put("/draft")
-async def save_draft(
-    body: DraftSave, request: Request, ctx: Superadmin, session: StaffSession
-) -> BrandOut:
-    storage: Storage = request.app.state.storage
-    return BrandOut.model_validate(await service.save_draft(session, storage, ctx, body))
+async def save_draft(body: DraftSave, request: Request, ctx: Superadmin) -> BrandOut:
+    state = request.app.state
+    return await service.save_draft(state.database, state.storage, ctx, body)
 
 
 async def _read_upload(request: Request) -> bytes:

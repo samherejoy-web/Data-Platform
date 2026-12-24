@@ -24,6 +24,8 @@ async def test_put_and_get(make_settings: Callable[..., Settings], bucket: dict[
 
     assert await storage.get("one.png") == b"second"
     assert await storage.get("two.png") is None
+    assert await storage.exists("one.png")
+    assert not await storage.exists("two.png")
 
 
 async def test_get_without_a_bucket_finds_nothing(

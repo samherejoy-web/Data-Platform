@@ -58,29 +58,38 @@ async def overview(session: AsyncSession) -> BrandOverview:
     )
 
 
-async def _check_new_assets(session: AsyncSession, storage: Storage, body: DraftSave) -> None:
+async def _check_new_assets(
+    database: Database, storage: Storage, ctx: AccessContext, body: DraftSave
+) -> None:
     """Each file must be in storage. A file that a brand uses already needs no check."""
     known: set[str | None] = {None}
-    for keys in await session.execute(select(*(getattr(Brand, name) for name in _ASSET_FIELDS))):
-        known.update(keys)
+    async with database.session(ctx) as session:
+        columns = [getattr(Brand, name) for name in _ASSET_FIELDS]
+        for keys in await session.execute(select(*columns)):
+            known.update(keys)
+    # The session has ended. Storage can be slow, so the check keeps no database connection.
     message = "Upload this file first."
     missing = {
         name: message
         for name in _ASSET_FIELDS
-        if (key := getattr(body, name)) not in known and await storage.get(key) is None
+        if (key := getattr(body, name)) not in known and not await storage.exists(key)
     }
     if missing:
         raise ApiError(422, "unknown_asset", message, missing)
 
 
 async def save_draft(
-    session: AsyncSession, storage: Storage, ctx: AccessContext, body: DraftSave
-) -> Brand:
+    database: Database, storage: Storage, ctx: AccessContext, body: DraftSave
+) -> BrandOut:
     if contrast(body.accent, body.accent_ink) < MIN_CONTRAST:
         message = "The text on the accent colour is hard to read. Use a stronger contrast."
         raise ApiError(422, "low_contrast", message, {"accent": message, "accent_ink": message})
-    # Before the lock, because storage can be slow.
-    await _check_new_assets(session, storage, body)
+    await _check_new_assets(database, storage, ctx, body)
+    async with database.session(ctx) as session:
+        return BrandOut.model_validate(await _write_draft(session, ctx, body))
+
+
+async def _write_draft(session: AsyncSession, ctx: AccessContext, body: DraftSave) -> Brand:
     await session.execute(_LOCK)
     draft = await _with_status(session, "draft")
     if body.version != (draft.version if draft else None):

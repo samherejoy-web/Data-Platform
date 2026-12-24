@@ -177,6 +177,14 @@ def nested_uses() -> bytes:
     return svg(f'<g id="l0">{PATH}</g>{levels}')
 
 
+def three_levels_of_uses(target: str, count: int = 35) -> bytes:
+    """Links to `target` (with the ID l0) count ** 3 times."""
+    levels = "".join(
+        f'<g id="l{n}">' + f'<use href="#l{n - 1}"/>' * count + "</g>" for n in range(1, 4)
+    )
+    return svg(target + levels)
+
+
 def nested_masks_from_css() -> bytes:
     rules = "".join(f".m{n}{{mask:url(#l{n})}}" for n in range(9))
     masks = "".join(
@@ -211,7 +219,7 @@ def clean_in_child(data: bytes) -> str:
         [sys.executable, "-c", CLEAN_WITH_LITTLE_MEMORY],
         input=data,
         capture_output=True,
-        timeout=60,
+        timeout=20,
     )
     return result.stdout.decode().strip() or result.stderr.decode()[-300:]
 
@@ -239,10 +247,18 @@ def clean_in_child(data: bytes) -> str:
         f'<!DOCTYPE svg [<!ATTLIST g class CDATA "{LONG_NAME}">]>'.encode()
         + svg(PATH + "<g/>" * 4_000),
         svg("<style>.a{fill:" + "1" * 990 + "}</style>" + '<path class="a" d="M0 0"/>' * 3_000),
+        three_levels_of_uses(f'<text id="l0">{chr(0x2003) * 163_000}</text>'),
+        three_levels_of_uses(f'<path id="l0" d="{" " * 490_000}"/>'),
+        three_levels_of_uses(f'<defs><path id="l0" d="{" " * 490_000}"/></defs>', 21),
+        svg('<g id="a">' + '<use href="#a"/>' * 4_900 + "</g>"),
+        svg('<symbol id="a">' + "<g/>" * 2_400 + "</symbol>" + '<use href="#a"/>' * 2_400),
+        svg(PATH + "<g " + "xmlns " * 100 + "=" + " " * 480_000 + "/>"),
     ],
     ids=["uses", "masks", "cycle", "deep", "many", "selectors", "css-copies", "deep-styles",
          "nested-styles", "style-child", "namespace-elements", "namespace-attributes",
-         "many-namespaces", "default-attributes", "long-output"],
+         "many-namespaces", "default-attributes", "long-output", "space-text", "space-path",
+         "space-path-defs",
+         "wide-cycle", "wide-symbol", "namespace-spaces"],
 )  # fmt: skip
 def test_an_svg_that_grows_is_rejected_quickly(data: bytes) -> None:
     assert len(data) <= MAX_BYTES
