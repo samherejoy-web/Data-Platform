@@ -2,7 +2,6 @@ import { slugify } from '@/lib/server-common';
 import { ApiError } from '@/lib/errors';
 import { createTeam, getTeams, isTeamExists } from 'models/team';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import { createTeamSchema, validateWithSchema } from '@/lib/zod';
 import { getCurrentUser } from 'models/user';
 
@@ -39,8 +38,6 @@ const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
   const user = await getCurrentUser(req, res);
   const teams = await getTeams(user.id);
 
-  recordMetric('team.fetched');
-
   res.status(200).json({ data: teams });
 };
 
@@ -60,8 +57,6 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
     name,
     slug,
   });
-
-  recordMetric('team.created');
 
   res.status(200).json({ data: team });
 };

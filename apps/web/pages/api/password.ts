@@ -2,7 +2,6 @@ import { hashPassword, verifyPassword } from '@/lib/auth';
 import { getSession } from '@/lib/session';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { ApiError } from 'next/dist/server/api-utils';
-import { recordMetric } from '@/lib/metrics';
 import { getCookie } from 'cookies-next';
 import { sessionTokenCookieName } from '@/lib/nextAuth';
 import env from '@/lib/env';
@@ -69,8 +68,6 @@ const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
       },
     });
   }
-
-  recordMetric('user.password.updated');
 
   res.status(200).json({ data: {} });
 };

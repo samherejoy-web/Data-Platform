@@ -7,9 +7,9 @@ const altRegExp = /\bi18nKey="(.*?)"/gm;
 const authHeadingRegExp = /\bheading="(.*?)"/gm;
 const authDescriptionRegExp = /\bdescription="(.*?)"/gm;
 const exceptionList = [
-  'email-verified',
+  'email-confirmed',
   'allow-only-work-email',
-  'verify-account-expired',
+  'confirm-link-expired',
   'confirm-your-email',
   'exceeded-login-attempts',
   'account-unlocked',
@@ -30,13 +30,13 @@ files.forEach((file) => {
   if (file.isDirectory()) {
     return;
   }
-  if (file.path.includes('node_modules')) {
+  if (file.parentPath.includes('node_modules')) {
     return;
   }
 
   if (['.ts', '.tsx'].includes(path.extname(file.name).toLowerCase())) {
     const fileContent = fs.readFileSync(
-      path.join(file.path, file.name),
+      path.join(file.parentPath, file.name),
       'utf8'
     );
 
@@ -46,7 +46,7 @@ files.forEach((file) => {
       if (!localeFile[id]) {
         error = true;
         console.error(
-          `Missing key: ${path.join(file.path, file.name)} - ${id}`
+          `Missing key: ${path.join(file.parentPath, file.name)} - ${id}`
         );
       }
     });
@@ -57,7 +57,7 @@ files.forEach((file) => {
       if (!localeFile[id]) {
         error = true;
         console.error(
-          `Missing key: ${path.join(file.path, file.name)} - ${id}`
+          `Missing key: ${path.join(file.parentPath, file.name)} - ${id}`
         );
       }
     });
@@ -75,7 +75,7 @@ files.forEach((file) => {
           if (!localeFile[id]) {
             error = true;
             console.error(
-              `Missing key: ${path.join(file.path, file.name)} - ${id}`
+              `Missing key: ${path.join(file.parentPath, file.name)} - ${id}`
             );
           }
         });

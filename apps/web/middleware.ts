@@ -18,13 +18,7 @@ const SECURITY_HEADERS = {
 const generateCSP = (): string => {
   const policies = {
     'default-src': ["'self'"],
-    'img-src': [
-      "'self'",
-      'boxyhq.com',
-      '*.boxyhq.com',
-      '*.dicebear.com',
-      'data:',
-    ],
+    'img-src': ["'self'", 'data:'],
     'script-src': [
       "'self'",
       "'unsafe-inline'",
@@ -33,14 +27,7 @@ const generateCSP = (): string => {
       '*.google.com',
     ],
     'style-src': ["'self'", "'unsafe-inline'"],
-    'connect-src': [
-      "'self'",
-      '*.google.com',
-      '*.gstatic.com',
-      'boxyhq.com',
-      '*.ingest.sentry.io',
-      '*.mixpanel.com',
-    ],
+    'connect-src': ["'self'", '*.google.com', '*.gstatic.com'],
     'frame-src': ["'self'", '*.google.com', '*.gstatic.com'],
     'font-src': ["'self'"],
     'object-src': ["'none'"],
@@ -57,7 +44,6 @@ const generateCSP = (): string => {
 
 // Add routes that don't require authentication
 const unAuthenticatedRoutes = [
-  '/api/hello',
   '/api/health',
   '/api/auth/**',
   '/api/oauth/**',

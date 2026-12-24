@@ -1,8 +1,6 @@
 import { sendTeamInviteEmail } from '@/lib/email/sendTeamInviteEmail';
 import { ApiError } from '@/lib/errors';
-import { sendAudit } from '@/lib/retraced';
 import { getSession } from '@/lib/session';
-import { sendEvent } from '@/lib/svix';
 import {
   createInvitation,
   deleteInvitation,
@@ -14,7 +12,6 @@ import {
 import { addTeamMember, throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import { extractEmailDomain, isEmailAllowed } from '@/lib/email/utils';
 import { Invitation, Role } from '@prisma/client';
 import { countTeamMembers } from 'models/teamMember';
@@ -183,17 +180,6 @@ Execution Time: 0.152 ms
     await sendTeamInviteEmail(teamMember.team, invitation);
   }
 
-  await sendEvent(teamMember.teamId, 'invitation.created', invitation);
-
-  sendAudit({
-    action: 'member.invitation.create',
-    crud: 'c',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
-
-  recordMetric('invitation.created');
-
   res.status(204).end();
 };
 
@@ -211,8 +197,6 @@ const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
     teamMember.teamId,
     sentViaEmail === 'true'
   );
-
-  recordMetric('invitation.fetched');
 
   res.status(200).json({ data: invitations });
 };
@@ -240,17 +224,6 @@ const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
   }
 
   await deleteInvitation({ id });
-
-  sendAudit({
-    action: 'member.invitation.delete',
-    crud: 'd',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
-
-  await sendEvent(teamMember.teamId, 'invitation.removed', invitation);
-
-  recordMetric('invitation.removed');
 
   res.status(200).json({ data: {} });
 };
@@ -294,19 +267,15 @@ const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
     }
   }
 
-  const teamMember = await addTeamMember(
+  await addTeamMember(
     invitation.team.id,
     session?.user?.id as string,
     invitation.role
   );
 
-  await sendEvent(invitation.team.id, 'member.created', teamMember);
-
   if (invitation.sentViaEmail) {
     await deleteInvitation({ token: inviteToken });
   }
-
-  recordMetric('member.created');
 
   res.status(204).end();
 };

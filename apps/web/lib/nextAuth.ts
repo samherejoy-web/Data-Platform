@@ -31,7 +31,6 @@ import {
   exceededLoginAttemptsThreshold,
   incrementLoginAttempts,
 } from '@/lib/accountLock';
-import { slackNotify } from './slack';
 import { maxLengthPolicies } from '@/lib/common';
 import { forceConsume } from '@/lib/server-common';
 
@@ -329,14 +328,6 @@ export const getAuthOptions = (
           if (isCredentialsProviderCallbackWithDbSession) {
             await createDatabaseSession(newUser, req, res);
           }
-
-          slackNotify()?.alert({
-            text: 'New user signed up',
-            fields: {
-              Name: user.name || '',
-              Email: user.email,
-            },
-          });
 
           return true;
         }

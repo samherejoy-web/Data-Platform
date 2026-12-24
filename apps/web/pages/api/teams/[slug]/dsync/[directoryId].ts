@@ -4,7 +4,6 @@ import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { ApiError } from '@/lib/errors';
 import { dsyncManager } from '@/lib/jackson/dsync';
-import { sendAudit } from '@/lib/retraced';
 import { throwIfNoAccessToDirectory } from '@/lib/guards/team-dsync';
 
 const dsync = dsyncManager();
@@ -91,13 +90,6 @@ const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
   });
 
   const data = await dsync.deleteConnection(req.query);
-
-  sendAudit({
-    action: 'dsync.connection.delete',
-    crud: 'd',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
 
   res.status(200).json(data);
 };

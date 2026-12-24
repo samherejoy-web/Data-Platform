@@ -1,5 +1,4 @@
 import env from '@/lib/env';
-import { sendAudit } from '@/lib/retraced';
 import { throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -65,13 +64,6 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
   const connection = await dsync.createConnection({
     ...body,
     tenant: teamMember.teamId,
-  });
-
-  sendAudit({
-    action: 'dsync.connection.create',
-    crud: 'c',
-    user: teamMember.user,
-    team: teamMember.team,
   });
 
   res.status(201).json(connection);

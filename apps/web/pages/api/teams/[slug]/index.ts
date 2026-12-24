@@ -1,4 +1,3 @@
-import { sendAudit } from '@/lib/retraced';
 import {
   deleteTeam,
   getCurrentUserWithTeam,
@@ -8,7 +7,6 @@ import {
 } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import { ApiError } from '@/lib/errors';
 import env from '@/lib/env';
 import { updateTeamSchema, validateWithSchema } from '@/lib/zod';
@@ -53,8 +51,6 @@ const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
 
   const team = await getTeam({ id: user.team.id });
 
-  recordMetric('team.fetched');
-
   res.status(200).json({ data: team });
 };
 
@@ -97,15 +93,6 @@ const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
     throw error;
   }
 
-  sendAudit({
-    action: 'team.update',
-    crud: 'u',
-    user,
-    team: user.team,
-  });
-
-  recordMetric('team.updated');
-
   res.status(200).json({ data: updatedTeam });
 };
 
@@ -120,15 +107,6 @@ const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
   throwIfNotAllowed(user, 'team', 'delete');
 
   await deleteTeam({ id: user.team.id });
-
-  sendAudit({
-    action: 'team.delete',
-    crud: 'd',
-    user,
-    team: user.team,
-  });
-
-  recordMetric('team.removed');
 
   res.status(204).end();
 };

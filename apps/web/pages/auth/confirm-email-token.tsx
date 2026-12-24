@@ -6,11 +6,11 @@ import {
 import type { GetServerSidePropsContext } from 'next';
 import type { ReactElement } from 'react';
 
-const VerifyEmailToken = () => {
+const ConfirmEmailToken = () => {
   return <></>;
 };
 
-VerifyEmailToken.getLayout = function getLayout(page: ReactElement) {
+ConfirmEmailToken.getLayout = function getLayout(page: ReactElement) {
   return <>{page}</>;
 };
 
@@ -39,7 +39,7 @@ export const getServerSideProps = async ({
   if (new Date() > verificationToken.expires) {
     return {
       redirect: {
-        destination: '/auth/resend-email-token?error=verify-account-expired',
+        destination: '/auth/resend-email-token?error=confirm-link-expired',
         permanent: false,
       },
     };
@@ -60,10 +60,10 @@ export const getServerSideProps = async ({
 
   return {
     redirect: {
-      destination: '/auth/login?success=email-verified',
+      destination: '/auth/login?success=email-confirmed',
       permanent: false,
     },
   };
 };
 
-export default VerifyEmailToken;
+export default ConfirmEmailToken;

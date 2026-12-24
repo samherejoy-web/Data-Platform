@@ -52,16 +52,8 @@ module.exports = [{
         "@typescript-eslint/no-require-imports": "off",
     },
 }, {
-    files: ["**/seed.ts"],
-
-    rules: {
-        "@typescript-eslint/no-require-imports": "off",
-    },
-}, {
     files: [
-        "components/defaultLanding/**/*.tsx",
         "components/emailTemplates/**/*.tsx",
-        "pages/index.tsx",
     ],
 
     rules: {

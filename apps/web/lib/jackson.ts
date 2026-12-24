@@ -24,6 +24,8 @@ const opts = {
   idpDiscoveryPath: '/auth/sso/idp-select',
   idpEnabled: true,
   openid: {},
+  // Without this option, the library sends usage data to Mixpanel each day.
+  noAnalytics: true,
 } as JacksonOption;
 
 let apiController: IConnectionAPIController;

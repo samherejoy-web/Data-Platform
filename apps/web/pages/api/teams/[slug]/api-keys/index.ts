@@ -2,7 +2,6 @@ import { createApiKey, fetchApiKeys } from 'models/apiKey';
 import { getCurrentUserWithTeam, throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
 import { createApiKeySchema, validateWithSchema } from '@/lib/zod';
@@ -47,8 +46,6 @@ const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
 
   const apiKeys = await fetchApiKeys(user.team.id);
 
-  recordMetric('apikey.fetched');
-
   res.json({ data: apiKeys });
 };
 
@@ -64,8 +61,6 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
     name,
     teamId: user.team.id,
   });
-
-  recordMetric('apikey.created');
 
   res.status(201).json({ data: { apiKey } });
 };

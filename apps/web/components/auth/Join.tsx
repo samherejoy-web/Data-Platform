@@ -73,7 +73,7 @@ const Join = ({ recaptchaSiteKey }: JoinProps) => {
       formik.resetForm();
 
       if (json.data.confirmEmail) {
-        router.push('/auth/verify-email');
+        router.push('/auth/confirm-email');
       } else {
         toast.success(t('successfully-joined'));
         router.push('/auth/login');

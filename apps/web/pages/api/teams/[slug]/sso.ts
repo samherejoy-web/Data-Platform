@@ -2,7 +2,6 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 
 import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
-import { sendAudit } from '@/lib/retraced';
 import { throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import { ssoManager } from '@/lib/jackson/sso/index';
@@ -90,13 +89,6 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
     tenant: teamMember.teamId,
   });
 
-  sendAudit({
-    action: 'sso.connection.create',
-    crud: 'c',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
-
   res.status(201).json(connection);
 };
 
@@ -116,13 +108,6 @@ const handlePATCH = async (req: NextApiRequest, res: NextApiResponse) => {
     product: env.jackson.productId,
   });
 
-  sendAudit({
-    action: 'sso.connection.patch',
-    crud: 'u',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
-
   res.status(204).end();
 };
 
@@ -137,13 +122,6 @@ const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
   });
 
   await sso.deleteConnection({ ...(req.query as any) });
-
-  sendAudit({
-    action: 'sso.connection.delete',
-    crud: 'c',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
 
   res.status(204).end();
 };

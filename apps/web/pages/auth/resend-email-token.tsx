@@ -14,7 +14,7 @@ import { useTranslation } from 'next-i18next';
 import { ApiResponse, NextPageWithLayout } from 'types';
 import * as Yup from 'yup';
 
-const VerifyAccount: NextPageWithLayout<
+const ResendEmailToken: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
 > = () => {
   const router = useRouter();
@@ -57,8 +57,8 @@ const VerifyAccount: NextPageWithLayout<
       }
 
       formik.resetForm();
-      toast.success(t('verify-account-link-sent'));
-      router.push('/auth/verify-email');
+      toast.success(t('confirm-link-sent'));
+      router.push('/auth/confirm-email');
     },
   });
 
@@ -101,8 +101,8 @@ const VerifyAccount: NextPageWithLayout<
   );
 };
 
-VerifyAccount.getLayout = function getLayout(page: ReactElement) {
-  return <AuthLayout heading="verify-your-account">{page}</AuthLayout>;
+ResendEmailToken.getLayout = function getLayout(page: ReactElement) {
+  return <AuthLayout heading="confirm-your-email">{page}</AuthLayout>;
 };
 
 export const getServerSideProps = async (
@@ -117,4 +117,4 @@ export const getServerSideProps = async (
   };
 };
 
-export default VerifyAccount;
+export default ResendEmailToken;

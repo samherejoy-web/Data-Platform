@@ -15,7 +15,7 @@ export const sendVerificationEmail = async ({
   const subject = `Confirm your ${app.name} account`;
   const verificationLink = `${
     env.appUrl
-  }/auth/verify-email-token?token=${encodeURIComponent(
+  }/auth/confirm-email-token?token=${encodeURIComponent(
     verificationToken.token
   )}`;
 

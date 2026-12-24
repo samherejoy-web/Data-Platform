@@ -1,6 +1,4 @@
 import { ApiError } from '@/lib/errors';
-import { sendAudit } from '@/lib/retraced';
-import { sendEvent } from '@/lib/svix';
 import { Role } from '@prisma/client';
 import {
   getTeamMembers,
@@ -9,7 +7,6 @@ import {
 } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import { countTeamMembers, updateTeamMember } from 'models/teamMember';
 import { validateMembershipOperation } from '@/lib/rbac';
 import {
@@ -59,8 +56,6 @@ const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
 
   const members = await getTeamMembers(teamMember.team.slug);
 
-  recordMetric('member.fetched');
-
   res.status(200).json({ data: members });
 };
 
@@ -76,18 +71,7 @@ const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
 
   await validateMembershipOperation(memberId, teamMember);
 
-  const teamMemberRemoved = await removeTeamMember(teamMember.teamId, memberId);
-
-  await sendEvent(teamMember.teamId, 'member.removed', teamMemberRemoved);
-
-  sendAudit({
-    action: 'member.remove',
-    crud: 'd',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
-
-  recordMetric('member.removed');
+  await removeTeamMember(teamMember.teamId, memberId);
 
   res.status(200).json({ data: {} });
 };
@@ -141,8 +125,6 @@ Execution Time: 0.057 ms
 
   await removeTeamMember(teamMember.teamId, teamMember.user.id);
 
-  recordMetric('member.left');
-
   res.status(200).json({ data: {} });
 };
 
@@ -171,15 +153,6 @@ const handlePATCH = async (req: NextApiRequest, res: NextApiResponse) => {
       role,
     },
   });
-
-  sendAudit({
-    action: 'member.update',
-    crud: 'u',
-    user: teamMember.user,
-    team: teamMember.team,
-  });
-
-  recordMetric('member.role.updated');
 
   res.status(200).json({ data: memberUpdated });
 };

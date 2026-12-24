@@ -1,8 +1,6 @@
 import {
   Cog6ToothIcon,
-  DocumentMagnifyingGlassIcon,
   KeyIcon,
-  PaperAirplaneIcon,
   ShieldExclamationIcon,
   UserPlusIcon,
   BanknotesIcon,
@@ -66,18 +64,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
   }
 
   if (
-    teamFeatures.auditLog &&
-    canAccess('team_audit_log', ['create', 'update', 'read', 'delete'])
-  ) {
-    navigations.push({
-      name: 'Audit Logs',
-      href: `/teams/${team.slug}/audit-logs`,
-      active: activeTab === 'audit-logs',
-      icon: DocumentMagnifyingGlassIcon,
-    });
-  }
-
-  if (
     teamFeatures.payments &&
     canAccess('team_payments', ['create', 'update', 'read', 'delete'])
   ) {
@@ -86,18 +72,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       href: `/teams/${team.slug}/billing`,
       active: activeTab === 'payments',
       icon: BanknotesIcon,
-    });
-  }
-
-  if (
-    teamFeatures.webhook &&
-    canAccess('team_webhook', ['create', 'update', 'read', 'delete'])
-  ) {
-    navigations.push({
-      name: 'Webhooks',
-      href: `/teams/${team.slug}/webhooks`,
-      active: activeTab === 'webhooks',
-      icon: PaperAirplaneIcon,
     });
   }
 

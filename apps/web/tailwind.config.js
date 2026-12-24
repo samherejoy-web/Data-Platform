@@ -10,5 +10,5 @@ module.exports = {
   daisyui: {
     themes: ['corporate', 'black'],
   },
-  plugins: [require('@tailwindcss/typography'), require('daisyui')],
+  plugins: [require('daisyui')],
 };

@@ -16,10 +16,7 @@ const UploadAvatar = ({ user }: { user: Partial<User> }) => {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    setImage(
-      user.image ||
-        `https://api.dicebear.com/7.x/initials/svg?seed=${user.name}`
-    );
+    setImage(user.image || null);
   }, [user]);
 
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {

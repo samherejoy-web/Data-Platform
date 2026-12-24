@@ -18,13 +18,10 @@ import {
   quantity,
   memberId,
   inviteToken,
-  url,
-  endpointId,
   sentViaEmailString,
   invitationId,
   name,
   image,
-  eventTypes,
 } from './primitives';
 
 export const createApiKeySchema = z.object({
@@ -132,30 +129,12 @@ export const getInvitationSchema = z.object({
   token: inviteToken,
 });
 
-export const webhookEndpointSchema = z.object({
-  name: name(),
-  url,
-  eventTypes,
-});
-
-export const updateWebhookEndpointSchema = webhookEndpointSchema.extend({
-  endpointId,
-});
-
 export const getInvitationsSchema = z.object({
   sentViaEmail: sentViaEmailString,
 });
 
 export const deleteInvitationSchema = z.object({
   id: invitationId,
-});
-
-export const getWebhookSchema = z.object({
-  endpointId,
-});
-
-export const deleteWebhookSchema = z.object({
-  webhookId: endpointId,
 });
 
 export const deleteMemberSchema = z.object({

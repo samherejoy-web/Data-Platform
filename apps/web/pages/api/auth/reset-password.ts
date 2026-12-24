@@ -1,7 +1,6 @@
 import { hashPassword } from '@/lib/auth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { ApiError } from 'next/dist/server/api-utils';
-import { recordMetric } from '@/lib/metrics';
 import { unlockAccount } from '@/lib/accountLock';
 import env from '@/lib/env';
 import { updateUser } from 'models/user';
@@ -80,8 +79,6 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
   }
 
   await deletePasswordReset(token);
-
-  recordMetric('user.password.reset');
 
   res.status(200).json({ message: 'Password reset successfully' });
 };

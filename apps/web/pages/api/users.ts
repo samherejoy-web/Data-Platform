@@ -1,6 +1,5 @@
 import { getSession } from '@/lib/session';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import { ApiError } from '@/lib/errors';
 import env from '@/lib/env';
 import { getUser, updateUser } from 'models/user';
@@ -57,8 +56,6 @@ const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
     where: { id: session?.user.id },
     data,
   });
-
-  recordMetric('user.updated');
 
   res.status(204).end();
 };

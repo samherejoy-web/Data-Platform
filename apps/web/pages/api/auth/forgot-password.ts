@@ -2,7 +2,6 @@ import { generateToken, validateEmail } from '@/lib/server-common';
 import { sendPasswordResetEmail } from '@/lib/email/sendPasswordResetEmail';
 import { ApiError } from '@/lib/errors';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { recordMetric } from '@/lib/metrics';
 import { validateRecaptcha } from '@/lib/recaptcha';
 import { getUser } from 'models/user';
 import { createPasswordReset } from 'models/passwordReset';
@@ -60,8 +59,6 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
   });
 
   await sendPasswordResetEmail(user, encodeURIComponent(resetToken));
-
-  recordMetric('user.password.request');
 
   res.json({});
 };

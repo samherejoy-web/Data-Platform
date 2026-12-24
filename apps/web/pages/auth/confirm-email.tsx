@@ -3,11 +3,11 @@ import { GetServerSidePropsContext } from 'next';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 import type { ReactElement } from 'react';
 
-const VerifyEmail = () => {
+const ConfirmEmail = () => {
   return <></>;
 };
 
-VerifyEmail.getLayout = function getLayout(page: ReactElement) {
+ConfirmEmail.getLayout = function getLayout(page: ReactElement) {
   return (
     <AuthLayout heading="confirm-email" description="confirm-email-description">
       {page}
@@ -27,4 +27,4 @@ export const getServerSideProps = async (
   };
 };
 
-export default VerifyEmail;
+export default ConfirmEmail;
