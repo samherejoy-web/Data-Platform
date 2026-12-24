@@ -126,6 +126,24 @@ def test_update_needs_a_version(api: TestClient) -> None:
     assert set(response.json()["error"]["fields"]) == {"version"}
 
 
+@pytest.mark.parametrize("version", [-1, 0, 2**31])
+def test_a_version_outside_the_column_range_is_rejected(api: TestClient, version: int) -> None:
+    view = create(api)
+
+    response = api.patch(f"/v1/views/{view['id']}", json={"version": version, "name": "x"})
+
+    assert response.status_code == 422
+    assert set(response.json()["error"]["fields"]) == {"version"}
+
+
+def test_the_largest_version_is_accepted(api: TestClient) -> None:
+    view = create(api)
+
+    response = api.patch(f"/v1/views/{view['id']}", json={"version": 2**31 - 1, "name": "x"})
+
+    assert response.status_code == 409
+
+
 def test_delete(api: TestClient) -> None:
     view = create(api)
 

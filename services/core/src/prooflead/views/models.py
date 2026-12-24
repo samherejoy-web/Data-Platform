@@ -10,7 +10,7 @@ from sqlalchemy import DateTime, FetchedValue, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from prooflead.db import Base
+from prooflead.db import Base, Version
 
 
 class SavedView(Base):
@@ -60,7 +60,7 @@ class ViewCreate(BaseModel):
 class ViewUpdate(BaseModel):
     """A value that is missing or null does not change."""
 
-    version: int
+    version: Version
     name: Name | None = None
     filters: Filters | None = None
     columns: Columns | None = None

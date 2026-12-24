@@ -4,8 +4,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
+from pydantic import Field
 from sqlalchemy import MetaData, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -35,6 +36,10 @@ class AccessContext:
     mfa: bool
 
 
+# A row version from a client. The range fits the PostgreSQL integer column.
+Version = Annotated[int, Field(ge=1, le=2**31 - 1)]
+
+
 class Base(DeclarativeBase):
     metadata = MetaData(schema="core")
 
@@ -47,7 +52,8 @@ _SET_ACCESS = text(
 
 class Database:
     def __init__(self, url: str, **engine_options: Any) -> None:
-        self._engine = create_async_engine(url, **engine_options)
+        # The ping replaces a connection that the server closed.
+        self._engine = create_async_engine(url, pool_pre_ping=True, **engine_options)
         self._sessions = async_sessionmaker(self._engine, expire_on_commit=False)
 
     @asynccontextmanager

@@ -51,7 +51,7 @@ services:
 
   # Runs once before core starts. Only this service gets the pl_owner password.
   migrate:
-    image: prooflead-core
+    image: prooflead-core:0.1.0
     pull_policy: never
     command: ["/app/.venv/bin/alembic", "upgrade", "head"]
     environment:
@@ -62,7 +62,7 @@ services:
 
   core:
     build: ./services/core
-    image: prooflead-core
+    image: prooflead-core:0.1.0
     environment:
       PL_ENV: ${PL_ENV:-local}
       PL_DATABASE_URL: postgresql+asyncpg://pl_app:${PL_APP_PASSWORD}@postgres:5432/prooflead

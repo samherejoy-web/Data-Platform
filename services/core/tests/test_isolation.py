@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 import pytest
 from alembic import command
-from conftest import DatabaseUrls, alembic_config, scalars
+from conftest import DatabaseUrls, alembic_config, run_as, scalars
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -118,22 +118,61 @@ async def test_staff_without_two_factor_login_has_no_staff_access(database: Data
             )
 
 
-async def test_every_account_table_has_forced_row_security(database: Database) -> None:
-    async with database.session(member(None)) as session:
-        rows = await session.execute(
-            text(
-                "SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity"
-                " FROM pg_class c"
-                " JOIN pg_namespace n ON n.oid = c.relnamespace"
-                " JOIN pg_attribute a ON a.attrelid = c.oid"
-                " WHERE n.nspname = 'core' AND c.relkind IN ('r', 'p')"
-                " AND a.attname = 'account_id' AND NOT a.attisdropped"
-            )
-        )
-        forced = {table: ok for table, ok in rows}
+# An account table is safe when row security is on, is forced and has a policy.
+ACCOUNT_TABLES = text(
+    "SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity"
+    " AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid)"
+    " FROM pg_class c"
+    " JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " JOIN pg_attribute a ON a.attrelid = c.oid"
+    " WHERE n.nspname = 'core' AND c.relkind IN ('r', 'p')"
+    " AND a.attname = 'account_id' AND NOT a.attisdropped"
+)
 
-    assert {"account_settings", "saved_views"} <= set(forced)
-    assert [table for table, ok in forced.items() if not ok] == []
+
+async def account_tables(database: Database) -> dict[str, bool]:
+    async with database.session(member(None)) as session:
+        return {table: ok for table, ok in await session.execute(ACCOUNT_TABLES)}
+
+
+async def test_every_account_table_has_forced_row_security(database: Database) -> None:
+    tables = await account_tables(database)
+
+    assert {"account_settings", "saved_views"} <= set(tables)
+    assert [table for table, ok in tables.items() if not ok] == []
+
+
+async def test_an_account_table_without_a_policy_is_found(
+    make_database: Callable[[], DatabaseUrls],
+) -> None:
+    urls = await asyncio.to_thread(make_database)
+    await asyncio.to_thread(command.upgrade, alembic_config(urls.owner), "head")
+    await run_as(
+        urls.owner,
+        "CREATE TABLE core.no_policy (account_id text)",
+        "ALTER TABLE core.no_policy ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE core.no_policy FORCE ROW LEVEL SECURITY",
+    )
+    database = Database(urls.app)
+
+    try:
+        tables = await account_tables(database)
+    finally:
+        await database.dispose()
+
+    assert [table for table, ok in tables.items() if not ok] == ["no_policy"]
+
+
+async def test_a_lost_connection_is_replaced(
+    database: Database, database_urls: DatabaseUrls
+) -> None:
+    async with database.session(member("a")) as session:
+        first = await session.scalar(text("SELECT pg_backend_pid()"))
+    # The pool still holds the connection that the server now closes.
+    await run_as(database_urls.superuser, f"SELECT pg_terminate_backend({first}, 5000)")
+
+    async with database.session(member("a")) as session:
+        assert await session.scalar(text("SELECT pg_backend_pid()")) != first
 
 
 def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls]) -> None:
