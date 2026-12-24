@@ -1,9 +1,13 @@
 import asyncio
+from collections.abc import Callable
+from typing import Any
 
 import pytest
-from conftest import DatabaseUrls, run_as, scalars
-from sqlalchemy import text
+from alembic import command
+from conftest import DatabaseUrls, alembic_config, run_as, scalars
+from sqlalchemy import Executable, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncResult
 
 from prooflead.audit import ChainResult, record, verify_chain
 from prooflead.db import AccessContext, Database, Role, StaffRole
@@ -142,10 +146,56 @@ async def test_each_session_can_record(database: Database, ctx: AccessContext) -
 async def test_the_check_refuses_a_session_without_staff_rights(database: Database) -> None:
     await add(database, "field:title")
 
-    # Such a session sees no rows, so a check there would always pass.
+    # Such a session sees no rows, so the check does not reach the last row.
     async with database.session(USER) as session:
         with pytest.raises(PermissionError):
             await verify_chain(session)
+
+
+@pytest.fixture
+def own_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls:
+    """A database that a test can change. The other tests do not see it."""
+    urls = make_database()
+    command.upgrade(alembic_config(urls.owner), "head")
+    return urls
+
+
+@pytest.mark.parametrize("visible", ["id < 3", "false"])
+async def test_the_check_refuses_a_policy_that_hides_the_last_rows(
+    own_database: DatabaseUrls, visible: str
+) -> None:
+    database = Database(own_database.app)
+    try:
+        for n in range(3):
+            await add(database, f"field:{n}")
+        policy = f"ALTER POLICY staff_read ON core.audit_log USING ({visible})"
+        await run_as(own_database.owner, policy)
+
+        with pytest.raises(PermissionError):
+            await check(database)
+    finally:
+        await database.dispose()
+
+
+async def test_a_row_that_arrives_during_the_check_is_no_error(
+    database_urls: DatabaseUrls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = Database(database_urls.app, pool_size=2, max_overflow=0)
+    try:
+        await add(database, "field:first")
+        async with database.session(STAFF) as session:
+            stream = session.stream
+
+            async def stream_then_write(statement: Executable) -> AsyncResult[Any]:
+                result = await stream(statement)
+                await add(database, "field:second")
+                return result
+
+            monkeypatch.setattr(session, "stream", stream_then_write)
+
+            assert await verify_chain(session) == ChainResult(ok=True, first_bad_id=None, checked=1)
+    finally:
+        await database.dispose()
 
 
 async def test_the_check_does_not_stop_writers(database_urls: DatabaseUrls) -> None:

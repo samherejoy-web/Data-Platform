@@ -5,8 +5,15 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, JsonValue
-from sqlalchemy import DateTime, select
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    JsonValue,
+)
+from sqlalchemy import DateTime, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
@@ -18,6 +25,8 @@ from prooflead.errors import ApiError
 
 PAGE_SIZE = 50
 _MAX_ID = 2**63 - 1
+# A check reads all rows, so only one runs at a time. The lock ends with the transaction.
+_TRY_CHECK_LOCK = text("SELECT pg_try_advisory_xact_lock(7266003)")
 
 router = APIRouter(prefix="/v1/admin/audit")
 
@@ -60,6 +69,15 @@ class AuditPage(BaseModel):
     next_cursor: str | None  # None on the last page.
 
 
+def _not_a_number(value: str) -> str:
+    """Pydantic reads a bare number as seconds since 1970. "2026" is not a year there."""
+    try:
+        float(value)
+    except ValueError:
+        return value
+    raise ValueError("a number is not a time")
+
+
 def _in_utc(value: datetime) -> datetime:
     try:
         return value.astimezone(UTC)
@@ -68,7 +86,7 @@ def _in_utc(value: datetime) -> datetime:
         raise ValueError("the time is out of range") from None
 
 
-Time = Annotated[AwareDatetime, AfterValidator(_in_utc)]
+Time = Annotated[AwareDatetime, BeforeValidator(_not_a_number), AfterValidator(_in_utc)]
 # Visible ASCII only, as in the token claims. PostgreSQL refuses some other characters.
 Exact = Annotated[str, Query(pattern=r"^[!-~]{1,200}$")]
 
@@ -128,4 +146,6 @@ async def list_actions(session: StaffSession) -> list[str]:
 @router.get("/chain")
 async def check_chain(session: StaffSession) -> ChainResult:
     """Reads all rows, so it is not part of the list."""
+    if not await session.scalar(_TRY_CHECK_LOCK):
+        raise ApiError(409, "check_running", "A check of the log is running. Try again later.")
     return await verify_chain(session)

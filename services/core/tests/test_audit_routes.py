@@ -8,9 +8,11 @@ from conftest import DatabaseUrls, claims, run_as, scalars, sign
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from prooflead import audit_routes
 from prooflead.app import create_app
-from prooflead.audit import record
+from prooflead.audit import ChainResult, record, verify_chain
 from prooflead.config import Settings
 from prooflead.db import AccessContext, Database, StaffRole
 
@@ -219,6 +221,12 @@ def test_filters_stay_across_pages(client: TestClient, database_urls: DatabaseUr
         # These times are outside the range that a time in UTC can have.
         "0001-01-01T00:00:00+01:00",
         "9999-12-31T23:59:59-01:00",
+        # A bare number is not a time. Without a check it means seconds since 1970.
+        "2026",
+        "1700000000",
+        "+1700000000",
+        "-5",
+        "1700000000.5",
     ],
 )
 def test_a_bad_time_is_refused(client: TestClient, name: str, value: str) -> None:
@@ -258,6 +266,45 @@ def test_the_chain_route_finds_a_changed_row(
     )
 
     assert get(client, path) == {"ok": False, "first_bad_id": 2, "checked": 2}
+
+
+def test_one_chain_check_at_a_time(client: TestClient, database_urls: DatabaseUrls) -> None:
+    path = "/v1/admin/audit/chain"
+
+    async def get_during_a_check() -> Any:
+        engine = create_async_engine(database_urls.app)
+        try:
+            # This transaction holds the lock, as a check that runs does.
+            async with engine.begin() as connection:
+                assert await connection.scalar(text("SELECT pg_try_advisory_xact_lock(7266003)"))
+                return await asyncio.to_thread(client.get, path, headers=headers())
+        finally:
+            await engine.dispose()
+
+    response = asyncio.run(get_during_a_check())
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "check_running"
+    # The lock ends with the transaction, so the next checks can run.
+    get(client, path)
+    get(client, path)
+
+
+def test_a_chain_check_holds_the_lock(
+    client: TestClient, database_urls: DatabaseUrls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    taken: list[object] = []
+
+    async def check(session: AsyncSession) -> ChainResult:
+        query = text("SELECT pg_try_advisory_xact_lock(7266003)")
+        taken.extend(await scalars(database_urls.app, query))
+        return await verify_chain(session)
+
+    monkeypatch.setattr(audit_routes, "verify_chain", check)
+
+    get(client, "/v1/admin/audit/chain")
+
+    assert taken == [False]
 
 
 def test_a_read_makes_no_audit_row(client: TestClient, database_urls: DatabaseUrls) -> None:

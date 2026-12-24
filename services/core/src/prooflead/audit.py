@@ -17,8 +17,6 @@ _LOCK = text("SELECT pg_advisory_xact_lock(7266001)")
 # Only a staff session can read the rows. This database function gives each session
 # the two values that a new row needs.
 _LAST = text("SELECT id, hash FROM core.audit_last()")
-# The same test as the row security policy.
-_HAS_STAFF_RIGHTS = text("SELECT nullif(current_setting('app.staff', true), '') IS NOT NULL")
 # The database supplies the time. jsonb can change the form of a value, for example of
 # a large number, so we hash the values that the database returns.
 _PREPARE = text(
@@ -105,12 +103,12 @@ async def record(
 async def verify_chain(session: AsyncSession) -> ChainResult:
     """Checks every row. It cannot find rows that are missing from the end.
 
-    The session needs staff rights. It takes no lock that stops a writer.
+    The session needs staff rights. It takes no lock that stops a writer. It raises
+    PermissionError if the session cannot see the last row of the log.
     """
-    # Without these rights the session sees no rows, and an empty log passes.
-    if not await session.scalar(_HAS_STAFF_RIGHTS):
-        raise PermissionError("the check of the audit chain needs staff rights")
-    previous, checked = _FIRST_HASH, 0
+    # Read this before the stream starts, so that a row that arrives later is no error.
+    last = (await session.execute(_LAST)).one_or_none()
+    previous, checked, reached = _FIRST_HASH, 0, 0
     # A stream reads the rows in small groups, so the memory does not grow with the log.
     result = await session.stream(_ALL)
     async for stored in result.mappings():
@@ -120,5 +118,8 @@ async def verify_chain(session: AsyncSession) -> ChainResult:
         if prev_hash != previous or row_hash != _hash(previous, row):
             await result.close()
             return ChainResult(ok=False, first_bad_id=row["id"], checked=checked)
-        previous = row_hash
+        previous, reached = row_hash, row["id"]
+    # Row security can hide rows. A check that did not see them must not pass.
+    if last is not None and reached < last.id:
+        raise PermissionError("the check of the audit chain cannot see all rows")
     return ChainResult(ok=True, first_bad_id=None, checked=checked)
