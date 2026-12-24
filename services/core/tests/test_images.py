@@ -2,6 +2,8 @@ import io
 import random
 import re
 import struct
+import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 import zlib
@@ -9,7 +11,7 @@ import zlib
 import pytest
 from PIL import Image, PngImagePlugin
 
-from prooflead.brand.images import CleanImage, clean_logo, contrast
+from prooflead.brand.images import MAX_BYTES, CleanImage, clean_logo, contrast
 from prooflead.errors import ApiError
 
 SVG = "http://www.w3.org/2000/svg"
@@ -35,10 +37,11 @@ def opened(clean: CleanImage) -> Image.Image:
     return image
 
 
-def assert_rejected(data: bytes) -> None:
+def assert_rejected(data: bytes, message: str = "") -> None:
     with pytest.raises(ApiError) as caught:
         clean_logo(data)
     assert (caught.value.status, caught.value.code) == (422, "invalid_image")
+    assert message in caught.value.message
 
 
 def local(name: str) -> str:
@@ -104,7 +107,7 @@ def test_the_dangerous_parts_of_an_svg_go_away(data: bytes) -> None:
         b"<html><body><svg xmlns='http://www.w3.org/2000/svg'/></body></html>",
         b"<svg><path d='M0 0'/></svg>",  # Without the namespace a browser shows nothing.
         svg(PATH)[:-3],
-        b'<?xml version="1.0" encoding="no-such-code"?>' + svg(PATH),
+        svg(PATH).decode().replace("10", "\u00e9").encode("latin-1"),
         b"",
         b"plain text",
         b"GIF89a" + bytes(50),
@@ -183,6 +186,36 @@ def nested_masks_from_css() -> bytes:
     return svg(f'<style>{rules}</style><mask id="l0">{PATH}</mask>{masks}<g mask="url(#l9)"/>')
 
 
+LONG_NAME = "x" * 200_000
+
+# A child process cleans the file. It can use 128 MB more than an idle process.
+CLEAN_WITH_LITTLE_MEMORY = """
+import resource, sys
+from prooflead.brand.images import clean_logo
+from prooflead.errors import ApiError
+data = sys.stdin.buffer.read()
+with open("/proc/self/statm") as file:
+    limit = int(file.read().split()[0]) * resource.getpagesize() + 128 * 1024 * 1024
+resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+try:
+    clean_logo(data)
+except ApiError as error:
+    print(error.code)
+else:
+    print("accepted")
+"""
+
+
+def clean_in_child(data: bytes) -> str:
+    result = subprocess.run(  # noqa: S603 - a fixed program
+        [sys.executable, "-c", CLEAN_WITH_LITTLE_MEMORY],
+        input=data,
+        capture_output=True,
+        timeout=60,
+    )
+    return result.stdout.decode().strip() or result.stderr.decode()[-300:]
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -196,15 +229,28 @@ def nested_masks_from_css() -> bytes:
             "<style>.a{" + "".join(f"{p}:{'1' * 900};" for p in ("fill", "stroke", "color"))
             + "}</style>" + '<g class="a"/>' * 4_000
         ),
+        svg("<style>a" * 25_000 + "</style>" * 25_000 + PATH),
+        svg("<style>" * 40 + "a" * 400_000 + "</style>" * 40 + PATH),
+        svg(PATH + "<style><g/></style>"),
+        svg(PATH + f'<g xmlns="{LONG_NAME}">' + "".join(f"<a{n}/>" for n in range(4_000)) + "</g>"),
+        svg(PATH + f'<g xmlns:p="{LONG_NAME}" '
+            + " ".join(f'p:a{n}=""' for n in range(4_000)) + "/>"),
+        svg(PATH + "".join(f'<g xmlns:p{n}="u"/>' for n in range(4_000))),
+        f'<!DOCTYPE svg [<!ATTLIST g class CDATA "{LONG_NAME}">]>'.encode()
+        + svg(PATH + "<g/>" * 4_000),
+        svg("<style>.a{fill:" + "1" * 990 + "}</style>" + '<path class="a" d="M0 0"/>' * 3_000),
     ],
-    ids=["uses", "masks", "cycle", "deep", "many", "selectors", "css-copies"],
+    ids=["uses", "masks", "cycle", "deep", "many", "selectors", "css-copies", "deep-styles",
+         "nested-styles", "style-child", "namespace-elements", "namespace-attributes",
+         "many-namespaces", "default-attributes", "long-output"],
 )  # fmt: skip
 def test_an_svg_that_grows_is_rejected_quickly(data: bytes) -> None:
+    assert len(data) <= MAX_BYTES
     started = time.monotonic()
 
-    assert_rejected(data)
+    assert clean_in_child(data) == "invalid_image"
 
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 4
 
 
 @pytest.mark.parametrize(
@@ -218,9 +264,13 @@ def test_an_svg_that_grows_is_rejected_quickly(data: bytes) -> None:
         svg(f'<path id="{"a" * 500_000}!" d="M0 0"/>'),
         svg(f'<path d="M0 0" class="{"a " * 250_000}"/>'),
         svg(
-            "<style>" + ".a{fill:#111;stroke:#222}" * 4_900 + "</style>" + '<g class="a"/>' * 4_900
+            "<style>"
+            + ".a{fill:#111;stroke:#222}" * 4_900
+            + "</style>"
+            + PATH
+            + '<g class="a"/>' * 4_900
         ),
-        svg('<g fill="#111" stroke="#222" color="#333" opacity="1" mask="none"/>' * 4_900),
+        svg(PATH + '<g fill="#111" stroke="#222" color="#333" opacity="1" mask="none"/>' * 4_900),
     ],
 )
 def test_long_values_do_not_slow_the_cleaner(data: bytes) -> None:
@@ -231,7 +281,114 @@ def test_long_values_do_not_slow_the_cleaner(data: bytes) -> None:
     assert time.monotonic() - started < 3
 
 
+def drawn(content: str) -> dict[str, str]:
+    """The attributes of the last path in the output."""
+    root = ET.fromstring(clean_logo(svg(content)).data)  # noqa: S314 - our own output
+    return [item for item in root.iter() if local(item.tag) == "path"][-1].attrib
+
+
+def test_an_important_mark_does_not_lose_the_colour() -> None:
+    assert drawn('<style>.a{fill:#111 !important}</style><path class="a" d="M0 0"/>') == {
+        "d": "M0 0",
+        "fill": "#111",
+    }
+    assert drawn('<path style="fill:url(#g)! IMPORTANT" d="M0 0"/>')["fill"] == "url(#g)"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("url(#g) #ff0000", "url(#g) #ff0000"),
+        ("url('#g') none", "url(#g) none"),
+        ("url(#g) rgb(1, 2, 3)", "url(#g) rgb(1, 2, 3)"),
+        ("url(#g) url(https://evil.example/x)", "url(#g)"),
+    ],
+)
+def test_a_gradient_keeps_its_fallback_colour(value: str, expected: str) -> None:
+    assert drawn(f'<path fill="{value}" d="M0 0"/>')["fill"] == expected
+
+
+def test_a_link_with_a_fallback_counts_as_growth() -> None:
+    masks = "".join(
+        f'<mask id="l{n}">' + f'<path mask="url(#l{n - 1}) none" d="M0 0"/>' * 10 + "</mask>"
+        for n in range(1, 10)
+    )
+    assert_rejected(svg(f'<mask id="l0">{PATH}</mask>{masks}<g mask="url(#l9) none">{PATH}</g>'))
+
+
+def test_the_children_of_a_switch_stay() -> None:
+    """Illustrator puts the whole logo in a switch."""
+    content = f'<switch><foreignObject width="1" height="1"/><g>{PATH}</g></switch>'
+
+    assert drawn(content)["fill"] == "#ff8d6b"
+    assert b"foreignObject" not in clean_logo(svg(content)).data
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "<g/>",
+        "<script>alert(1)</script>",
+        '<image href="data:image/png;base64,AAAA" width="1" height="1"/>',
+        "<path/>",
+        "<text> </text>",
+        f"<defs>{PATH}</defs>",
+        f'<symbol id="a">{PATH}</symbol>',
+        '<use href="#nothing"/>',
+        '<defs><g id="a"/></defs><use href="#a"/>',
+    ],
+)
+def test_an_svg_with_nothing_to_draw_is_rejected(content: str) -> None:
+    assert_rejected(svg(content), "nothing to draw")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '<rect width="1" height="1"/>',
+        '<circle r="1"/>',
+        '<line x2="1"/>',
+        '<polygon points="0,0 1,1 1,0"/>',
+        "<text>A</text>",
+        "<text><tspan>A</tspan></text>",
+        f'<symbol id="a">{PATH}</symbol><use href="#a"/>',
+        f'<defs><g id="a">{PATH}</g></defs><g><use href="#a"/></g>',
+    ],
+)
+def test_an_svg_with_a_shape_is_accepted(content: str) -> None:
+    clean_logo(svg(content))
+
+
+def test_a_utf_16_svg_is_accepted() -> None:
+    clean_logo(svg(PATH).decode().encode("utf-16"))
+
+
 # Raster files
+
+
+def noise(width: int, height: int) -> Image.Image:
+    return Image.frombytes("RGB", (width, height), random.Random(1).randbytes(width * height * 3))  # noqa: S311
+
+
+def test_an_output_over_2_mb_is_rejected() -> None:
+    assert_rejected(raster(noise(1_000, 1_000)), "too large")
+    clean_logo(raster(noise(500, 500)))
+
+
+def test_a_jpeg_with_several_pictures_stays_a_jpeg() -> None:
+    pictures = [Image.new("RGB", (4, 4), color) for color in ("#ff0000", "#0000ff")]
+    data = raster(pictures[0], "MPO", save_all=True, append_images=pictures[1:])
+    assert Image.open(io.BytesIO(data)).format == "MPO"
+
+    clean = clean_logo(data)
+
+    assert (clean.content_type, clean.extension) == ("image/jpeg", "jpg")
+    image = opened(clean)
+    assert (image.format, getattr(image, "n_frames", 1)) == ("JPEG", 1)
+    pixel = image.getpixel((1, 1))
+    assert isinstance(pixel, tuple)
+    assert pixel[0] > 200
 
 
 @pytest.mark.parametrize(
@@ -348,7 +505,7 @@ def test_a_large_image_is_rejected_before_the_decode(
         pytest.fail("the image was decoded")
 
     monkeypatch.setattr("PIL.ImageFile.ImageFile.load", no_decode)
-    assert_rejected(big_png(side, side))
+    assert_rejected(big_png(side, side), "4096 pixels")
 
 
 def test_a_broken_raster_file_is_rejected() -> None:

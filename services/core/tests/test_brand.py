@@ -38,6 +38,8 @@ FIRST = {
     "privacy_url": None,
     "custom_domain": None,
 }
+# Visitors do not need these values.
+STAFF_ONLY = {"sender_name", "sender_email", "custom_domain"}
 FULL = FIRST | {
     "product_name": "Acme Leads",
     "accent": "#ffffff",
@@ -131,6 +133,10 @@ def upload(api: TestClient, data: bytes) -> str:
     return key
 
 
+def public_part(values: dict[str, Any]) -> dict[str, Any]:
+    return {name: value for name, value in values.items() if name not in STAFF_ONLY}
+
+
 def error_code(response: httpx2.Response) -> tuple[int, str]:
     return response.status_code, response.json()["error"]["code"]
 
@@ -147,13 +153,13 @@ def test_the_first_public_brand_is_prooflead(visitor: Visitor) -> None:
     response = visitor.get(PUBLIC)
 
     assert response.status_code == 200
-    assert response.json() == FIRST
+    assert response.json() == public_part(FIRST)
 
 
 def test_the_public_brand_does_not_show_a_draft(api: TestClient, visitor: Visitor) -> None:
     save(api)
 
-    assert visitor.get(PUBLIC).json() == FIRST
+    assert visitor.get(PUBLIC).json() == public_part(FIRST)
 
 
 # Access
@@ -384,6 +390,28 @@ def test_a_low_contrast_is_rejected(api: TestClient) -> None:
     assert api.put(f"{ADMIN}/draft", json=body | {"accent_ink": "#767676"}).status_code == 200
 
 
+def test_a_draft_cannot_name_a_file_that_nobody_uploaded(api: TestClient) -> None:
+    key, missing = upload(api, png()), f"{'0' * 64}.png"
+    body = FULL | {"version": None, "logo_dark_key": key, "favicon_key": missing}
+
+    response = api.put(f"{ADMIN}/draft", json=body)
+
+    assert error_code(response) == (422, "unknown_asset")
+    assert set(response.json()["error"]["fields"]) == {"favicon_key"}
+    assert api.get(ADMIN).json()["draft"] is None
+
+
+def test_only_a_new_file_is_checked(api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = upload(api, png())
+    draft = save(api, logo_dark_key=key)
+
+    async def no_read(*args: object) -> None:
+        pytest.fail("storage was read")
+
+    monkeypatch.setattr("prooflead.storage.S3Storage.get", no_read)
+    save(api, draft["version"], logo_dark_key=key, favicon_key=key)
+
+
 # Publish and restore
 
 
@@ -395,7 +423,7 @@ def test_publish_changes_the_public_brand(api: TestClient, visitor: Visitor) -> 
     assert published["id"] == draft["id"]
     assert published["status"] == "published"
     assert published["published_at"]
-    assert visitor.get(PUBLIC).json() == FULL
+    assert visitor.get(PUBLIC).json() == public_part(FULL)
     overview = api.get(ADMIN).json()
     assert (overview["published"], overview["draft"]) == (published, None)
     assert [item["product_name"] for item in overview["archived"]] == ["ProofLead"]
@@ -410,7 +438,26 @@ def test_publish_needs_the_draft_that_the_page_shows(api: TestClient, visitor: V
     response = api.post(f"{ADMIN}/publish", json={"version": first["version"]})
 
     assert error_code(response) == (409, "version_conflict")
-    assert visitor.get(PUBLIC).json() == FIRST
+    assert visitor.get(PUBLIC).json() == public_part(FIRST)
+
+
+def test_only_one_of_many_publishes_at_one_time_wins(
+    api: TestClient, visitor: Visitor, brand_urls: DatabaseUrls
+) -> None:
+    version = save(api)["version"]
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        responses = list(
+            pool.map(lambda _: api.post(f"{ADMIN}/publish", json={"version": version}), range(5))
+        )
+
+    assert sorted(item.status_code for item in responses) == [200] + [409] * 4
+    assert visitor.get(PUBLIC).json() == public_part(FULL)
+    assert len(api.get(ADMIN).json()["archived"]) == 1
+    assert [row["action"] for row in audit_rows(brand_urls)] == [
+        "brand.draft.save",
+        "brand.publish",
+    ]
 
 
 def test_restore_publishes_an_old_brand_as_a_new_version(api: TestClient, visitor: Visitor) -> None:
@@ -424,7 +471,7 @@ def test_restore_publishes_an_old_brand_as_a_new_version(api: TestClient, visito
     restored = response.json()
     assert restored["id"] not in (old["id"], published["id"])
     assert restored["version"] > draft["version"]
-    assert visitor.get(PUBLIC).json() == FIRST
+    assert visitor.get(PUBLIC).json() == public_part(FIRST)
     overview = api.get(ADMIN).json()
     assert (overview["published"], overview["draft"]) == (restored, draft)
     assert [item["id"] for item in overview["archived"]] == [published["id"], old["id"]]
@@ -456,6 +503,7 @@ def test_a_published_asset_is_public(api: TestClient, visitor: Visitor) -> None:
         "default-src 'none'; style-src 'unsafe-inline'"
     )
     assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
 @pytest.mark.parametrize("field", ["logo_dark_key", "logo_light_key", "favicon_key"])
@@ -471,6 +519,7 @@ def test_an_asset_is_public_only_after_its_brand_is(
     assert (preview.status_code, preview.headers["content-type"]) == (200, "image/png")
     assert preview.headers["x-content-type-options"] == "nosniff"
     assert preview.headers["content-security-policy"].startswith("default-src 'none'")
+    assert preview.headers["cache-control"] == "private, no-store"
 
     publish(api, draft["version"])
     assert visitor.get(path).status_code == 200

@@ -4,8 +4,10 @@ A raster file is decoded and encoded again, so only its pixels stay.
 An SVG file is written again from an allow-list, so a part that we do not know goes away.
 """
 
+import codecs
 import io
 import re
+import warnings
 from dataclasses import dataclass
 from xml.etree.ElementTree import Element, SubElement, tostring
 
@@ -16,6 +18,7 @@ from prooflead.errors import ApiError
 
 MAX_BYTES = 512 * 1024
 MAX_SIDE = 4096
+MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,8 @@ def clean_logo(data: bytes) -> CleanImage:
         content, extension = _clean_raster(data)
     else:
         content, extension = _clean_svg(data), "svg"
+    if len(content) > MAX_OUTPUT_BYTES:
+        raise _invalid("This image is too large after the server cleans it. Use a simpler one.")
     return CleanImage(content, CONTENT_TYPES[extension], extension)
 
 
@@ -54,6 +59,8 @@ def _clean_raster(data: bytes) -> tuple[bytes, str]:
         # The open image has a large decoder. It is gone when _decode returns.
         if decoded := _decode(data):
             return _encode(*decoded)
+    except Image.DecompressionBombError:
+        pass  # Pillow refuses the size before we can read it.
     except Exception:
         # Pillow raises many error types for a broken file.
         raise _invalid("This file is not a usable image.") from None
@@ -62,9 +69,14 @@ def _clean_raster(data: bytes) -> tuple[bytes, str]:
 
 def _decode(data: bytes) -> tuple[Image.Image, str | None] | None:
     """The first frame without metadata, and the format. None if the image is too large."""
-    # This reads only the header. The formats that are not in the list stay closed.
-    with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
-        kind = image.format
+    with warnings.catch_warnings():
+        # Pillow warns about a large size. We refuse that size with our own message.
+        warnings.simplefilter("ignore")
+        # This reads only the header. The formats that are not in the list stay closed.
+        opened = Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP"))
+    with opened as image:
+        # An MPO file is a JPEG file with more pictures after the first one.
+        kind = "JPEG" if image.format == "MPO" else image.format
         if max(image.size) > MAX_SIDE:
             return None
         # A camera can store a turned photo with a note. The note goes away, so turn the pixels.
@@ -94,14 +106,26 @@ _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 _MAX_ELEMENTS = 5_000
 _MAX_DEPTH = 50
 _MAX_VISITS = 100_000
-_MAX_CHARACTERS = 2 * 1024 * 1024
 _MAX_VALUE = 1_000
+_MAX_NAMESPACES = 100
 
 _ELEMENTS = frozenset(
-    "svg g defs symbol use path rect circle ellipse line polyline polygon text tspan"
+    "svg g switch defs symbol use path rect circle ellipse line polyline polygon text tspan"
     " linearGradient radialGradient stop clipPath mask".split()
 )
 _TEXT_ELEMENTS = frozenset({"text", "tspan"})
+# A shape without its main attribute draws nothing.
+_SHAPES = {
+    "path": "d",
+    "polygon": "points",
+    "polyline": "points",
+    "rect": "width",
+    "circle": "r",
+    "ellipse": None,
+    "line": None,
+}
+# A browser draws the content of these only if a link names them.
+_HIDDEN = frozenset("defs symbol clipPath mask linearGradient radialGradient".split())
 # CSS can set these too.
 _STYLE_ATTRIBUTES = frozenset(
     "clip-path clip-rule color display dominant-baseline fill fill-opacity fill-rule"
@@ -120,11 +144,15 @@ _FUNCTIONS = frozenset(
     "rgb rgba hsl hsla matrix translate scale rotate skewx skewy".split()
 )  # Not url().
 
+_TOO_COMPLEX = "This SVG file is too complex."
+_NOT_AN_IMAGE = "This file is not a PNG, JPEG, WebP or SVG image."
+
 _ID = r"[A-Za-z_][A-Za-z0-9_.-]*"
 _NAME = re.compile(_ID)
 _LOCAL_LINK = re.compile(rf"#({_ID})")
 _LOCAL_URL = re.compile(rf"url\(\s*[\"']?#({_ID})[\"']?\s*\)")
 _SHAPE = re.compile(r"[0-9A-Za-z\s.,+-]*", re.ASCII)
+_LONG_NAMESPACE = re.compile(r"""xmlns[^=]*=\s*(?:"[^"]{200}|'[^']{200})""")
 # No colon, slash, quote or backslash. So there is no address and no CSS escape.
 _PLAIN = re.compile(r"[A-Za-z0-9_\s#%.,+()-]*", re.ASCII)
 _SELECTOR = re.compile(r"[.#]?[A-Za-z_][A-Za-z0-9_-]*")
@@ -137,8 +165,14 @@ def _clean_value(value: str) -> str | None:
     value = value.strip()
     if len(value) > _MAX_VALUE:
         return None
-    if link := _LOCAL_URL.fullmatch(value):
-        return f"url(#{link[1]})"
+    if link := _LOCAL_URL.match(value):
+        # A colour can follow, for a browser that does not find the link.
+        fallback = _clean_plain(value[link.end() :].strip())
+        return f"url(#{link[1]}) {fallback}" if fallback else f"url(#{link[1]})"
+    return _clean_plain(value)
+
+
+def _clean_plain(value: str) -> str | None:
     if not _PLAIN.fullmatch(value):
         return None
     for before in value.split("(")[:-1]:
@@ -148,12 +182,21 @@ def _clean_value(value: str) -> str | None:
     return value
 
 
+def _without_important(value: str) -> str:
+    value = value.strip()
+    if value.lower().endswith("important"):
+        before = value[: -len("important")].rstrip()
+        if before.endswith("!"):
+            return before[:-1]
+    return value
+
+
 def _declarations(css: str) -> _Declarations:
     found = {}
     for item in css.split(";"):
         name, _, value = item.partition(":")
         name = name.strip().lower()
-        if name in _STYLE_ATTRIBUTES and (clean := _clean_value(value)):
+        if name in _STYLE_ATTRIBUTES and (clean := _clean_value(_without_important(value))):
             found[name] = clean
     return found
 
@@ -169,7 +212,7 @@ class _Styles:
     def __init__(self, root: Element) -> None:
         # For each selector and property: the place of the last rule in the file, and its value.
         self._rules: dict[str, dict[str, tuple[int, str]]] = {}
-        css = "\n".join("".join(item.itertext()) for item in root.iter(f"{{{_SVG}}}style"))
+        css = "\n".join(item.text or "" for item in root.iter(f"{{{_SVG}}}style"))
         place = 0
         for block in _without_comments(css).split("}"):
             selectors, _, body = block.partition("{")
@@ -202,21 +245,17 @@ class _SvgCopy:
 
     def __init__(self, root: Element) -> None:
         self._styles = _Styles(root)
-        self._elements = 0
         self._characters = 0
         # With a plain attribute the namespace needs no prefix.
         self.root = Element("svg", {"xmlns": _SVG})
-        self._fill(self.root, root, "svg", 1)
+        self._fill(self.root, root, "svg")
 
     def _count(self, *texts: str) -> None:
         self._characters += sum(map(len, texts))
-        if self._characters > _MAX_CHARACTERS:
-            raise _invalid("This SVG file is too complex.")
+        if self._characters > MAX_OUTPUT_BYTES:
+            raise _invalid(_TOO_COMPLEX)
 
-    def _fill(self, target: Element, source: Element, name: str, depth: int) -> None:
-        self._elements += 1
-        if self._elements > _MAX_ELEMENTS or depth > _MAX_DEPTH:
-            raise _invalid("This SVG file is too complex.")
+    def _fill(self, target: Element, source: Element, name: str) -> None:
         for key, value in self._attributes(source, name).items():
             self._count(key, value)
             target.set(key, value)
@@ -228,7 +267,7 @@ class _SvgCopy:
             if namespace != f"{{{_SVG}" or child_name not in _ELEMENTS:
                 continue
             copy = SubElement(target, child_name)
-            self._fill(copy, child, child_name, depth + 1)
+            self._fill(copy, child, child_name)
             if name in _TEXT_ELEMENTS:
                 copy.tail = child.tail
                 self._count(child.tail or "")
@@ -250,35 +289,96 @@ class _SvgCopy:
         return found | self._styles.of(source, name)
 
 
-def _check_growth(root: Element) -> None:
+def _links(element: Element) -> list[str]:
+    found = []
+    for key, value in element.items():
+        link = _LOCAL_LINK.fullmatch(value) if key == "href" else _LOCAL_URL.match(value)
+        if link:
+            found.append(link[1])
+    return found
+
+
+def _check_drawing(root: Element) -> None:
     """Follows each link as a browser does. A small file can draw millions of elements."""
     targets: dict[str, Element] = {}
     for element in root.iter():
         targets.setdefault(element.get("id", ""), element)
+    # For each element: the elements that its links name.
+    linked = {
+        element: [targets[name] for name in _links(element) if name in targets]
+        for element in root.iter()
+    }
     visits = 0
     waiting = [root]
     while waiting:
         element = waiting.pop()
         visits += 1
         if visits > _MAX_VISITS:  # A link to a parent also ends here.
-            raise _invalid("This SVG file is too complex.")
+            raise _invalid(_TOO_COMPLEX)
         waiting.extend(element)
-        for key, value in element.items():
-            link = _LOCAL_LINK.fullmatch(value) if key == "href" else _LOCAL_URL.fullmatch(value)
-            if link and link[1] in targets:
-                waiting.append(targets[link[1]])
+        waiting.extend(linked[element])
+    if not _draws(root, linked):
+        raise _invalid("This SVG file has nothing to draw.")
+
+
+def _draws(root: Element, linked: dict[Element, list[Element]]) -> bool:
+    waiting = [root]
+    while waiting:
+        element = waiting.pop()
+        if element.tag in _SHAPES:
+            attribute = _SHAPES[element.tag]
+            if attribute is None or element.get(attribute, "").strip():
+                return True
+        elif element.tag in _TEXT_ELEMENTS and "".join(element.itertext()).strip():
+            return True
+        elif element.tag == "use":
+            for target in linked[element]:
+                # A link shows the content of a symbol. It does not show other hidden elements.
+                if target.tag == "symbol":
+                    waiting.extend(target)
+                else:
+                    waiting.append(target)
+        if element.tag not in _HIDDEN:
+            waiting.extend(element)
+    return False
+
+
+def _parse_svg(data: bytes) -> Element:
+    """The tree of a file that is not too complex. All later steps depend on these limits."""
+    try:
+        utf_16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        # The parser gets text. So it reads the same characters as the checks here.
+        text = data.decode("utf-16" if utf_16 else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise _invalid(_NOT_AN_IMAGE) from None
+    # The parser copies a namespace address into each name, and a default value of the
+    # document type into each element. Both can use much memory, so check them first.
+    if text.count("xmlns") > _MAX_NAMESPACES or "<!ATTLIST" in text:
+        raise _invalid(_TOO_COMPLEX)
+    if _LONG_NAMESPACE.search(text):
+        raise _invalid(_TOO_COMPLEX)
+    try:
+        # This refuses entities. It does not read an external document type.
+        root: Element = fromstring(text)
+    except (SyntaxError, ValueError):
+        raise _invalid(_NOT_AN_IMAGE) from None
+    if root.tag != f"{{{_SVG}}}svg":
+        raise _invalid(_NOT_AN_IMAGE)
+    count = 0
+    level = [root]
+    for _ in range(_MAX_DEPTH):
+        count += len(level)
+        level = [child for element in level for child in element]
+    if level or count > _MAX_ELEMENTS:
+        raise _invalid(_TOO_COMPLEX)
+    if any(len(style) for style in root.iter(f"{{{_SVG}}}style")):
+        raise _invalid("A style element of this SVG file contains other elements.")
+    return root
 
 
 def _clean_svg(data: bytes) -> bytes:
-    try:
-        # This refuses entities. It does not read an external document type.
-        source: Element = fromstring(data)
-    except (SyntaxError, ValueError, LookupError):
-        raise _invalid("This file is not a PNG, JPEG, WebP or SVG image.") from None
-    if source.tag != f"{{{_SVG}}}svg":
-        raise _invalid("This file is not a PNG, JPEG, WebP or SVG image.")
-    root = _SvgCopy(source).root
-    _check_growth(root)
+    root = _SvgCopy(_parse_svg(data)).root
+    _check_drawing(root)
     return tostring(root, encoding="unicode").encode()
 
 

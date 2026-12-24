@@ -92,8 +92,8 @@ HttpsUrl = Annotated[str, StringConstraints(max_length=500), AfterValidator(_htt
 AssetKey = Annotated[str, AfterValidator(_asset_key)]
 
 
-class BrandValues(BaseModel):
-    """What staff can change. No value has a default, so a page cannot clear one by accident."""
+class PublicBrand(BaseModel):
+    """What a visitor can see."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -104,10 +104,15 @@ class BrandValues(BaseModel):
     accent: Color
     accent_ink: Color
     support_email: Email | None
-    sender_name: Name | None
-    sender_email: Email | None
     terms_url: HttpsUrl | None
     privacy_url: HttpsUrl | None
+
+
+class BrandValues(PublicBrand):
+    """What staff can change. No value has a default, so a page cannot clear one by accident."""
+
+    sender_name: Name | None
+    sender_email: Email | None
     custom_domain: Host | None
 
 

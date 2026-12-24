@@ -15,9 +15,9 @@ from prooflead.brand.models import (
     AssetOut,
     BrandOut,
     BrandOverview,
-    BrandValues,
     DraftPublish,
     DraftSave,
+    PublicBrand,
 )
 from prooflead.db import AccessContext, Database, StaffRole
 from prooflead.errors import ApiError
@@ -57,17 +57,21 @@ def _no_asset() -> ApiError:
     return ApiError(404, "not_found", "This file does not exist.")
 
 
-async def _asset_response(request: Request, key: str) -> Response:
+async def _asset_response(request: Request, key: str, cache_control: str) -> Response:
     storage: Storage = request.app.state.storage
     data = await storage.get(key)
     if data is None:
         raise _no_asset()
-    return Response(data, media_type=CONTENT_TYPES[key.rpartition(".")[2]], headers=_ASSET_HEADERS)
+    return Response(
+        data,
+        media_type=CONTENT_TYPES[key.rpartition(".")[2]],
+        headers=_ASSET_HEADERS | {"cache-control": cache_control},
+    )
 
 
 @public_router.get("")
-async def public_brand(session: PublicSession) -> BrandValues:
-    return BrandValues.model_validate(await service.published_brand(session))
+async def public_brand(session: PublicSession) -> PublicBrand:
+    return PublicBrand.model_validate(await service.published_brand(session))
 
 
 @public_router.get("/assets/{key}")
@@ -80,7 +84,8 @@ async def public_asset(key: str, request: Request) -> Response:
         public = await service.is_public_asset(session, key)
     if not public:
         raise _no_asset()
-    return await _asset_response(request, key)
+    # The key is the hash of the content, so the file never changes.
+    return await _asset_response(request, key, "public, max-age=31536000, immutable")
 
 
 @admin_router.get("")
@@ -89,8 +94,11 @@ async def brand_overview(session: StaffSession) -> BrandOverview:
 
 
 @admin_router.put("/draft")
-async def save_draft(body: DraftSave, ctx: Superadmin, session: StaffSession) -> BrandOut:
-    return BrandOut.model_validate(await service.save_draft(session, ctx, body))
+async def save_draft(
+    body: DraftSave, request: Request, ctx: Superadmin, session: StaffSession
+) -> BrandOut:
+    storage: Storage = request.app.state.storage
+    return BrandOut.model_validate(await service.save_draft(session, storage, ctx, body))
 
 
 async def _read_upload(request: Request) -> bytes:
@@ -117,7 +125,7 @@ async def upload_asset(request: Request, ctx: Superadmin) -> AssetOut:
 async def preview_asset(key: str, request: Request, ctx: Superadmin) -> Response:
     if not ASSET_KEY.fullmatch(key):
         raise _no_asset()
-    return await _asset_response(request, key)
+    return await _asset_response(request, key, "private, no-store")
 
 
 @admin_router.post("/publish")
