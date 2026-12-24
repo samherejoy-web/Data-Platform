@@ -58,6 +58,7 @@ def test_logs_do_not_contain_exception_messages(capsys: pytest.CaptureFixture[st
     assert json.loads(output)["error"] == "ValueError"
 
 
+@pytest.mark.usefixtures("signed_in")
 def test_request_id_is_in_the_header_and_the_log(
     app: FastAPI, client: TestClient, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -119,9 +119,17 @@ async def test_staff_without_two_factor_login_has_no_staff_access(database: Data
 
 
 # An account table is safe when row security is on, is forced and has a policy.
+# Each expression of each policy must use the account or the staff setting.
+# A missing expression takes the value of the other one, as PostgreSQL does.
+_SETTING = "'app[.](account_id|staff)'"
+_USING = "pg_get_expr(p.polqual, p.polrelid)"
+_CHECK = "pg_get_expr(p.polwithcheck, p.polrelid)"
 ACCOUNT_TABLES = text(
-    "SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity"
+    "SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity"  # noqa: S608 - constants only
     " AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid)"
+    " AND NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND NOT ("
+    f" coalesce({_USING}, {_CHECK}, '') ~ {_SETTING}"
+    f" AND coalesce({_CHECK}, {_USING}, '') ~ {_SETTING}))"
     " FROM pg_class c"
     " JOIN pg_namespace n ON n.oid = c.relnamespace"
     " JOIN pg_attribute a ON a.attrelid = c.oid"
@@ -142,7 +150,7 @@ async def test_every_account_table_has_forced_row_security(database: Database) -
     assert [table for table, ok in tables.items() if not ok] == []
 
 
-async def test_an_account_table_without_a_policy_is_found(
+async def test_an_account_table_with_a_weak_policy_is_found(
     make_database: Callable[[], DatabaseUrls],
 ) -> None:
     urls = await asyncio.to_thread(make_database)
@@ -152,6 +160,15 @@ async def test_an_account_table_without_a_policy_is_found(
         "CREATE TABLE core.no_policy (account_id text)",
         "ALTER TABLE core.no_policy ENABLE ROW LEVEL SECURITY",
         "ALTER TABLE core.no_policy FORCE ROW LEVEL SECURITY",
+        "CREATE TABLE core.open_read (account_id text)",
+        "ALTER TABLE core.open_read ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE core.open_read FORCE ROW LEVEL SECURITY",
+        "CREATE POLICY anyone ON core.open_read USING (true)",
+        "CREATE TABLE core.open_write (account_id text)",
+        "ALTER TABLE core.open_write ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE core.open_write FORCE ROW LEVEL SECURITY",
+        "CREATE POLICY anyone ON core.open_write"
+        " USING (account_id = current_setting('app.account_id', true)) WITH CHECK (true)",
     )
     database = Database(urls.app)
 
@@ -160,7 +177,11 @@ async def test_an_account_table_without_a_policy_is_found(
     finally:
         await database.dispose()
 
-    assert [table for table, ok in tables.items() if not ok] == ["no_policy"]
+    assert sorted(table for table, ok in tables.items() if not ok) == [
+        "no_policy",
+        "open_read",
+        "open_write",
+    ]
 
 
 async def test_a_lost_connection_is_replaced(
