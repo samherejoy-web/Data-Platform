@@ -13,8 +13,10 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from prooflead.config import Settings
+from prooflead.db import Database
 from prooflead.errors import add_error_handlers
 from prooflead.logging import RequestMiddleware, configure_logging
+from prooflead.views import routes as views
 
 CHECK_TIMEOUT_SECONDS = 2
 
@@ -61,17 +63,22 @@ async def _probe(dependency: str, check: Awaitable[None]) -> str:
 
 def create_app(settings: Settings) -> FastAPI:
     configure_logging()
+    # The health check opens a new connection each time. Requests use a pool.
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    database = Database(settings.database_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
         await engine.dispose()
+        await database.dispose()
 
     # No public API documents: only health and brand routes can work without a token.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.database = database
     app.add_middleware(RequestMiddleware)
     add_error_handlers(app)
+    app.include_router(views.router)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

@@ -33,12 +33,23 @@ jobs:
           --health-interval 5s
           --health-retries 20
     env:
-      PL_TEST_DATABASE_URL: postgresql+asyncpg://prooflead:local-only-postgres-password@127.0.0.1:5432/prooflead
+      PL_TEST_DATABASE_URL: postgresql+asyncpg://pl_app:local-only-app-password@127.0.0.1:5432/prooflead
+      PL_TEST_MIGRATION_DATABASE_URL: postgresql+asyncpg://pl_owner:local-only-owner-password@127.0.0.1:5432/prooflead
+      PL_TEST_SUPERUSER_DATABASE_URL: postgresql+asyncpg://prooflead:local-only-postgres-password@127.0.0.1:5432/prooflead
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
+      # A service container cannot mount files from the repository, so this step makes the roles.
+      - run: sh services/core/db/roles.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPASSWORD: local-only-postgres-password
+          POSTGRES_USER: prooflead
+          POSTGRES_DB: prooflead
+          PL_OWNER_PASSWORD: local-only-owner-password
+          PL_APP_PASSWORD: local-only-app-password
       - run: uv run --locked pytest -q
         working-directory: services/core
 

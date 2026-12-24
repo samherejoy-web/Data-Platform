@@ -12,6 +12,10 @@ RUN uv sync --locked --no-dev --no-editable
 FROM python:3.13.18-slim-trixie
 RUN useradd --system --uid 10001 --no-create-home prooflead
 COPY --from=build /app/.venv /app/.venv
+# The migrate service runs Alembic from this image.
+WORKDIR /app
+COPY alembic.ini ./
+COPY migrations ./migrations
 USER 10001
 EXPOSE 8000
 # No access log: it would record query strings, which can hold personal data.

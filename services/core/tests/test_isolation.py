@@ -1,0 +1,156 @@
+import asyncio
+from collections.abc import Callable
+
+import pytest
+from alembic import command
+from conftest import DatabaseUrls, alembic_config, scalars
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+from prooflead.db import AccessContext, Database, Role, StaffRole
+
+
+def member(account_id: str | None) -> AccessContext:
+    return AccessContext("user-1", account_id, Role.member, None, False)
+
+
+STAFF = AccessContext("staff-1", None, None, StaffRole.support, True)
+ADD_VIEW = text(
+    "INSERT INTO core.saved_views (account_id, owner_id, name, filters, columns)"
+    " VALUES (:account, 'user-1', :name, '{}', '[]')"
+)
+NAMES = text("SELECT name FROM core.saved_views ORDER BY name")
+
+
+@pytest.fixture
+async def two_accounts(database: Database) -> Database:
+    for account in ("a", "b"):
+        async with database.session(member(account)) as session:
+            await session.execute(ADD_VIEW, {"account": account, "name": f"view {account}"})
+    return database
+
+
+async def test_the_application_role_has_no_way_around_row_security(database: Database) -> None:
+    async with database.session(member("a")) as session:
+        role = (
+            await session.execute(
+                text(
+                    "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles"
+                    " WHERE rolname = current_user"
+                )
+            )
+        ).one()
+        owned = await session.scalar(
+            text("SELECT count(*) FROM pg_class WHERE relowner = current_user::regrole")
+        )
+
+    assert tuple(role) == ("pl_app", False, False)
+    assert owned == 0
+
+
+async def test_an_account_sees_only_its_rows(two_accounts: Database) -> None:
+    async with two_accounts.session(member("a")) as session:
+        assert (await session.scalars(NAMES)).all() == ["view a"]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE core.saved_views SET name = 'changed' WHERE account_id = 'b' RETURNING id",
+        "DELETE FROM core.saved_views WHERE account_id = 'b' RETURNING id",
+    ],
+)
+async def test_an_account_cannot_change_rows_of_another(
+    two_accounts: Database, statement: str
+) -> None:
+    async with two_accounts.session(member("a")) as session:
+        assert (await session.execute(text(statement))).all() == []
+
+    async with two_accounts.session(member("b")) as session:
+        assert (await session.scalars(NAMES)).all() == ["view b"]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "INSERT INTO core.saved_views (account_id, owner_id, name, filters, columns)"
+        " VALUES ('b', 'user-1', 'planted', '{}', '[]')",
+        "UPDATE core.saved_views SET account_id = 'b'",
+    ],
+)
+async def test_an_account_cannot_put_a_row_into_another(
+    two_accounts: Database, statement: str
+) -> None:
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with two_accounts.session(member("a")) as session:
+            await session.execute(text(statement))
+
+
+async def test_the_next_session_does_not_keep_the_account(two_accounts: Database) -> None:
+    async with two_accounts.session(member("a")) as session:
+        first = await session.scalar(text("SELECT pg_backend_pid()"))
+
+    async with two_accounts.session(member(None)) as session:
+        assert await session.scalar(text("SELECT pg_backend_pid()")) == first
+        assert (await session.scalars(NAMES)).all() == []
+
+
+async def test_only_staff_can_change_account_settings(database: Database) -> None:
+    async with database.session(STAFF) as session:
+        await session.execute(text("INSERT INTO core.account_settings (account_id) VALUES ('a')"))
+    approve = text("UPDATE core.account_settings SET status = 'approved' RETURNING account_id")
+    read = text("SELECT account_id, status, plan FROM core.account_settings")
+
+    async with database.session(member("a")) as session:
+        assert (await session.execute(approve)).all() == []
+        assert [tuple(row) for row in await session.execute(read)] == [("a", "pending", "free")]
+    async with database.session(member("b")) as session:
+        assert (await session.execute(read)).all() == []
+
+
+async def test_staff_without_two_factor_login_has_no_staff_access(database: Database) -> None:
+    no_mfa = AccessContext("staff-1", None, None, StaffRole.superadmin, False)
+
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with database.session(no_mfa) as session:
+            await session.execute(
+                text("INSERT INTO core.account_settings (account_id) VALUES ('a')")
+            )
+
+
+async def test_every_account_table_has_forced_row_security(database: Database) -> None:
+    async with database.session(member(None)) as session:
+        rows = await session.execute(
+            text(
+                "SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity"
+                " FROM pg_class c"
+                " JOIN pg_namespace n ON n.oid = c.relnamespace"
+                " JOIN pg_attribute a ON a.attrelid = c.oid"
+                " WHERE n.nspname = 'core' AND c.relkind IN ('r', 'p')"
+                " AND a.attname = 'account_id' AND NOT a.attisdropped"
+            )
+        )
+        forced = {table: ok for table, ok in rows}
+
+    assert {"account_settings", "saved_views"} <= set(forced)
+    assert [table for table, ok in forced.items() if not ok] == []
+
+
+def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls]) -> None:
+    urls = make_database()
+    config = alembic_config(urls.owner)
+    tables = text(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'core'"
+        " AND tablename <> 'alembic_version' ORDER BY tablename"
+    )
+
+    command.upgrade(config, "head")
+    command.downgrade(config, "base")
+    assert asyncio.run(scalars(urls.superuser, tables)) == []
+    command.upgrade(config, "head")
+
+    assert asyncio.run(scalars(urls.superuser, tables)) == [
+        "account_settings",
+        "audit_log",
+        "saved_views",
+    ]

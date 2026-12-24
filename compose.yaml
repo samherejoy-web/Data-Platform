@@ -8,8 +8,13 @@ services:
       POSTGRES_USER: prooflead
       POSTGRES_DB: prooflead
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      PL_OWNER_PASSWORD: ${PL_OWNER_PASSWORD:?set it in .env}
+      PL_APP_PASSWORD: ${PL_APP_PASSWORD:?set it in .env}
     ports: ["127.0.0.1:5432:5432"]
-    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Creates the roles pl_owner and pl_app when the volume is new.
+      - ./services/core/db/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
     healthcheck:
       # -h uses TCP, which stays closed while the first start creates the database.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "prooflead", "-d", "prooflead"]
@@ -44,12 +49,23 @@ services:
       retries: 20
     mem_limit: 512m
 
+  # Runs once before core starts. Only this service gets the pl_owner password.
+  migrate:
+    image: prooflead-core
+    pull_policy: never
+    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    environment:
+      PL_MIGRATION_DATABASE_URL: postgresql+asyncpg://pl_owner:${PL_OWNER_PASSWORD}@postgres:5432/prooflead
+    depends_on:
+      postgres: {condition: service_healthy}
+    mem_limit: 256m
+
   core:
     build: ./services/core
+    image: prooflead-core
     environment:
       PL_ENV: ${PL_ENV:-local}
-      PL_DATABASE_URL: postgresql+asyncpg://prooflead:${POSTGRES_PASSWORD}@postgres:5432/prooflead
-      PL_MIGRATION_DATABASE_URL: postgresql+asyncpg://prooflead:${POSTGRES_PASSWORD}@postgres:5432/prooflead
+      PL_DATABASE_URL: postgresql+asyncpg://pl_app:${PL_APP_PASSWORD}@postgres:5432/prooflead
       PL_REDIS_URL: redis://valkey:6379/0
       PL_OPENSEARCH_URL: ${PL_OPENSEARCH_URL:-}
       PL_S3_ENDPOINT: http://storage:8333
@@ -62,6 +78,7 @@ services:
       postgres: {condition: service_healthy}
       valkey: {condition: service_healthy}
       storage: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     healthcheck:
       test:
         - CMD

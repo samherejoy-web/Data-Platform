@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from pydantic import ValidationError
@@ -55,12 +56,22 @@ def test_production_rejects_an_empty_secret(make_settings: Callable[..., Setting
 
 def test_every_example_password_is_known() -> None:
     values = example_values()
+    secrets = {
+        value for name, value in values.items() if name.endswith(("_PASSWORD", "_KEY")) and value
+    }
+    url_passwords = {
+        urlsplit(value).password for name, value in values.items() if name.endswith("DATABASE_URL")
+    }
 
-    assert {
-        values["POSTGRES_PASSWORD"],
-        values["PL_S3_ACCESS_KEY"],
-        values["PL_S3_SECRET_KEY"],
-    } <= EXAMPLE_SECRETS
+    assert secrets | url_passwords <= EXAMPLE_SECRETS
+    assert {values["PL_OWNER_PASSWORD"], values["PL_APP_PASSWORD"]} <= url_passwords
+
+
+def test_the_application_does_not_need_the_migration_url(
+    make_settings: Callable[..., Settings],
+) -> None:
+    # The core container does not get the password of the schema owner.
+    assert production(make_settings, migration_database_url="").migration_database_url == ""
 
 
 def test_settings_read_the_pl_prefix(monkeypatch: pytest.MonkeyPatch) -> None:

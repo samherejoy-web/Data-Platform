@@ -1,0 +1,111 @@
+"""The audit log. Each row holds the hash of the row before it, so a change shows."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from prooflead.db import AccessContext
+
+_FIRST_HASH = bytes(32)
+# Any fixed number. All writers of the log take the same lock.
+_LOCK = text("SELECT pg_advisory_xact_lock(7266001)")
+_LAST = text("SELECT id, hash FROM core.audit_log ORDER BY id DESC LIMIT 1")
+# The database supplies the time. jsonb can change the form of a value, for example of
+# a large number, so we hash the values that the database returns.
+_PREPARE = text(
+    "SELECT clock_timestamp() AS at,"
+    " CAST(:before AS jsonb) AS before, CAST(:after AS jsonb) AS after"
+)
+_INSERT = text(
+    "INSERT INTO core.audit_log"
+    " (id, at, actor_id, staff_role, action, target, before, after, reason, prev_hash, hash)"
+    " VALUES (:id, :at, :actor_id, :staff_role, :action, :target,"
+    " CAST(:before AS jsonb), CAST(:after AS jsonb), :reason, :prev_hash, :hash)"
+)
+_ALL = text(
+    "SELECT id, at, actor_id, staff_role, action, target, before, after, reason,"
+    " prev_hash, hash FROM core.audit_log ORDER BY id"
+)
+
+
+@dataclass(frozen=True)
+class ChainResult:
+    ok: bool
+    first_bad_id: int | None
+
+
+def _to_json(value: dict[str, Any] | None) -> str | None:
+    return None if value is None else json.dumps(value, allow_nan=False)
+
+
+def _hash(previous: bytes, row: dict[str, Any]) -> bytes:
+    at: datetime = row["at"]
+    canonical = json.dumps(
+        row | {"at": at.astimezone(UTC).isoformat()},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(previous + canonical.encode()).digest()
+
+
+async def record(
+    session: AsyncSession,
+    ctx: AccessContext,
+    action: str,
+    target: str,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    reason: str | None = None,
+) -> int:
+    """Adds one row in the transaction of the caller, and returns its ID.
+
+    The lock stays until that transaction ends. Call this near the end of it.
+    """
+    await session.execute(_LOCK)
+    last = (await session.execute(_LAST)).one_or_none()
+    stored = (
+        await session.execute(_PREPARE, {"before": _to_json(before), "after": _to_json(after)})
+    ).one()
+    row: dict[str, Any] = {
+        "id": last.id + 1 if last else 1,
+        "at": stored.at,
+        "actor_id": ctx.user_id,
+        "staff_role": str(ctx.staff) if ctx.staff else None,
+        "action": action,
+        "target": target,
+        "before": stored.before,
+        "after": stored.after,
+        "reason": reason,
+    }
+    previous = last.hash if last else _FIRST_HASH
+    await session.execute(
+        _INSERT,
+        row
+        | {
+            "before": _to_json(stored.before),
+            "after": _to_json(stored.after),
+            "prev_hash": previous,
+            "hash": _hash(previous, row),
+        },
+    )
+    return int(row["id"])
+
+
+async def verify_chain(session: AsyncSession) -> ChainResult:
+    """Checks every row. It cannot find rows that are missing from the end."""
+    previous = _FIRST_HASH
+    result = await session.stream(_ALL)
+    async for stored in result.mappings():
+        row = dict(stored)
+        prev_hash, row_hash = row.pop("prev_hash"), row.pop("hash")
+        if prev_hash != previous or row_hash != _hash(previous, row):
+            await result.close()
+            return ChainResult(ok=False, first_bad_id=row["id"])
+        previous = row_hash
+    return ChainResult(ok=True, first_bad_id=None)

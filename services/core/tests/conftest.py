@@ -1,11 +1,23 @@
-from collections.abc import Callable, Iterator
+import asyncio
+import os
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import TextClause, make_url, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from prooflead.app import create_app
 from prooflead.config import Settings
+from prooflead.db import Database
+
+ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
 
 # Nothing listens on port 1, so every connection there fails at once.
 CLOSED = "127.0.0.1:1"
@@ -40,3 +52,105 @@ def app(make_settings: Callable[..., Settings]) -> FastAPI:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
+
+
+@dataclass(frozen=True)
+class DatabaseUrls:
+    app: str  # pl_app
+    owner: str  # pl_owner
+    superuser: str
+
+
+async def run_as(url: str, *statements: str) -> None:
+    """Runs each statement on its own, outside a transaction."""
+    engine = create_async_engine(url, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as connection:
+            for statement in statements:
+                await connection.execute(text(statement))
+    finally:
+        await engine.dispose()
+
+
+async def scalars(url: str, statement: TextClause) -> list[object]:
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as connection:
+            return list(await connection.scalars(statement))
+    finally:
+        await engine.dispose()
+
+
+def _server_url(variable: str) -> str:
+    # No skip: a test run without a database must not look like a pass.
+    url = os.environ.get(variable)
+    if not url:
+        pytest.fail(f"{variable} is not set. Run make test-core.", pytrace=False)
+    return url
+
+
+def alembic_config(owner_url: str) -> Config:
+    config = Config(ALEMBIC_INI)
+    config.attributes["url"] = owner_url
+    return config
+
+
+@pytest.fixture(scope="session")
+def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
+    """Makes empty databases for the tests, and drops them after the run."""
+    servers = [
+        make_url(_server_url(name))
+        for name in (
+            "PL_TEST_DATABASE_URL",
+            "PL_TEST_MIGRATION_DATABASE_URL",
+            "PL_TEST_SUPERUSER_DATABASE_URL",
+        )
+    ]
+    maintenance = servers[2].render_as_string(hide_password=False)
+    names: list[str] = []
+
+    def make() -> DatabaseUrls:
+        name = f"prooflead_test_{uuid.uuid4().hex[:12]}"
+        asyncio.run(
+            run_as(
+                maintenance,
+                f"CREATE DATABASE {name}",
+                f"GRANT CREATE ON DATABASE {name} TO pl_owner",
+            )
+        )
+        names.append(name)
+        return DatabaseUrls(
+            *(url.set(database=name).render_as_string(hide_password=False) for url in servers)
+        )
+
+    yield make
+    for name in names:
+        asyncio.run(run_as(maintenance, f"DROP DATABASE {name} WITH (FORCE)"))
+
+
+@pytest.fixture(scope="session")
+def migrated_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls:
+    urls = make_database()
+    command.upgrade(alembic_config(urls.owner), "head")
+    return urls
+
+
+@pytest.fixture
+def database_urls(migrated_database: DatabaseUrls) -> DatabaseUrls:
+    """The migrated database with no rows."""
+    asyncio.run(
+        run_as(
+            migrated_database.superuser,
+            "SET session_replication_role = replica",  # The audit triggers stay off.
+            "TRUNCATE core.account_settings, core.saved_views, core.audit_log",
+        )
+    )
+    return migrated_database
+
+
+@pytest.fixture
+async def database(database_urls: DatabaseUrls) -> AsyncIterator[Database]:
+    # One connection, so that each session reuses it.
+    one = Database(database_urls.app, pool_size=1, max_overflow=0)
+    yield one
+    await one.dispose()

@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 EXAMPLE_SECRETS = frozenset(
     {
         "local-only-postgres-password",
+        "local-only-owner-password",
+        "local-only-app-password",
         "local-only-s3-access-key",
         "local-only-s3-secret-key",
     }
@@ -23,7 +25,8 @@ class Settings(BaseSettings):
     env: Literal["local", "test", "staging", "production"]
     # URLs can hold a password, so repr does not show them.
     database_url: str = Field(repr=False)
-    migration_database_url: str = Field(repr=False)
+    # Only migrations use this URL. The application container does not get it.
+    migration_database_url: str = Field(default="", repr=False)
     redis_url: str = Field(repr=False)
     opensearch_url: str = ""  # Empty means that OpenSearch is off.
     s3_endpoint: str
@@ -38,10 +41,12 @@ class Settings(BaseSettings):
             return self
         secrets = {
             "database_url": unquote(urlsplit(self.database_url).password or ""),
-            "migration_database_url": unquote(urlsplit(self.migration_database_url).password or ""),
             "s3_access_key": self.s3_access_key.get_secret_value(),
             "s3_secret_key": self.s3_secret_key.get_secret_value(),
         }
+        if self.migration_database_url:
+            password = urlsplit(self.migration_database_url).password or ""
+            secrets["migration_database_url"] = unquote(password)
         bad = [name for name, value in secrets.items() if not value or value in EXAMPLE_SECRETS]
         if bad:
             raise ValueError(f"Replace the example or empty secret in: {', '.join(bad)}")
