@@ -61,7 +61,7 @@ const CreateAPIKeyForm = ({
       try {
         createApiKeySchema.parse(values);
       } catch (error: any) {
-        return error.formErrors.fieldErrors;
+        return z.flattenError(error).fieldErrors;
       }
     },
     onSubmit: async (values) => {

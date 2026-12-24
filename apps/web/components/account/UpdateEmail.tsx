@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { useFormik } from 'formik';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'next-i18next';
@@ -27,7 +28,7 @@ const UpdateEmail = ({ user, allowEmailChange }: UpdateEmailProps) => {
       try {
         updateAccountSchema.parse(values);
       } catch (error: any) {
-        return error.formErrors.fieldErrors;
+        return z.flattenError(error).fieldErrors;
       }
     },
     onSubmit: async (values) => {

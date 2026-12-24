@@ -44,7 +44,7 @@ export default async function handler(
 
     res.setHeader(
       'Set-Cookie',
-      'next-auth.session-token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; HttpOnly; Secure; SameSite=Lax'
+      `${sessionTokenCookieName}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; HttpOnly; Secure; SameSite=Lax`
     );
 
     return res.status(200).json({ success: true });

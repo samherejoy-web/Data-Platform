@@ -1,8 +1,4 @@
-import { useRouter } from 'next/router';
-
 export function useCustomSignOut() {
-  const router = useRouter();
-
   const signOut = async () => {
     try {
       const response = await fetch('/api/auth/custom-signout', {
@@ -16,7 +12,9 @@ export function useCustomSignOut() {
         throw new Error('Signout failed');
       }
 
-      router.push('/auth/login');
+      // A full page load clears the session in the browser. Without it, the login page
+      // still sees the old session and sends the user to the dashboard again and again.
+      window.location.assign('/auth/login');
     } catch (error) {
       console.error('Error during sign out:', error);
     }

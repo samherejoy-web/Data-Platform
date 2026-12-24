@@ -31,7 +31,7 @@ const TeamSettings = ({ team }: { team: Team }) => {
       try {
         updateTeamSchema.parse(values);
       } catch (error: any) {
-        return error.formErrors.fieldErrors;
+        return z.flattenError(error).fieldErrors;
       }
     },
     onSubmit: async (values) => {
