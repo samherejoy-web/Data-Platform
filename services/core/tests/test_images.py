@@ -217,6 +217,10 @@ def test_an_svg_that_grows_is_rejected_quickly(data: bytes) -> None:
         svg(f'<path fill="url({" " * 500_000}" d="M0 0"/>'),
         svg(f'<path id="{"a" * 500_000}!" d="M0 0"/>'),
         svg(f'<path d="M0 0" class="{"a " * 250_000}"/>'),
+        svg(
+            "<style>" + ".a{fill:#111;stroke:#222}" * 4_900 + "</style>" + '<g class="a"/>' * 4_900
+        ),
+        svg('<g fill="#111" stroke="#222" color="#333" opacity="1" mask="none"/>' * 4_900),
     ],
 )
 def test_long_values_do_not_slow_the_cleaner(data: bytes) -> None:

@@ -51,23 +51,31 @@ def clean_logo(data: bytes) -> CleanImage:
 
 def _clean_raster(data: bytes) -> tuple[bytes, str]:
     try:
-        # This reads only the header. The formats that are not in the list stay closed.
-        with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
-            if max(image.size) <= MAX_SIDE:
-                return _encode_again(image)
+        # The open image has a large decoder. It is gone when _decode returns.
+        if decoded := _decode(data):
+            return _encode(*decoded)
     except Exception:
         # Pillow raises many error types for a broken file.
         raise _invalid("This file is not a usable image.") from None
     raise _invalid(f"An image can have at most {MAX_SIDE} pixels on one side.")
 
 
-def _encode_again(image: Image.Image) -> tuple[bytes, str]:
-    kind = image.format
-    # A camera can store a turned photo with a note. The note goes away, so turn the pixels.
-    upright = ImageOps.exif_transpose(image)
-    transparent = kind != "JPEG" and upright.has_transparency_data
-    pixels = upright.convert("RGBA" if transparent else "RGB")
+def _decode(data: bytes) -> tuple[Image.Image, str | None] | None:
+    """The first frame without metadata, and the format. None if the image is too large."""
+    # This reads only the header. The formats that are not in the list stay closed.
+    with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
+        kind = image.format
+        if max(image.size) > MAX_SIDE:
+            return None
+        # A camera can store a turned photo with a note. The note goes away, so turn the pixels.
+        ImageOps.exif_transpose(image, in_place=True)
+        transparent = kind != "JPEG" and image.has_transparency_data
+        pixels = image.convert("RGBA" if transparent else "RGB")
     pixels.info.clear()  # Pillow would write some of the metadata again.
+    return pixels, kind
+
+
+def _encode(pixels: Image.Image, kind: str | None) -> tuple[bytes, str]:
     output = io.BytesIO()
     if kind == "JPEG":
         pixels.save(output, "JPEG", quality=90)
@@ -159,27 +167,33 @@ class _Styles:
     """The rules of all style elements. Only simple selectors work: name, .class and #id."""
 
     def __init__(self, root: Element) -> None:
-        self._rules: dict[str, list[tuple[int, _Declarations]]] = {}
+        # For each selector and property: the place of the last rule in the file, and its value.
+        self._rules: dict[str, dict[str, tuple[int, str]]] = {}
         css = "\n".join("".join(item.itertext()) for item in root.iter(f"{{{_SVG}}}style"))
-        order = 0
+        place = 0
         for block in _without_comments(css).split("}"):
             selectors, _, body = block.partition("{")
             declarations = _declarations(body)
             for selector in selectors.split(","):
-                order += 1
-                if order > _MAX_ELEMENTS:
+                place += 1
+                if place > _MAX_ELEMENTS:
                     raise _invalid("This SVG file has too many style rules.")
                 if _SELECTOR.fullmatch(name := selector.strip()):
-                    self._rules.setdefault(name, []).append((order, declarations))
+                    self._rules.setdefault(name, {}).update(
+                        {key: (place, value) for key, value in declarations.items()}
+                    )
 
     def of(self, source: Element, name: str) -> _Declarations:
-        classes = {f".{item}" for item in source.get("class", "").split(maxsplit=20)[:20]}
-        found: _Declarations = {}
-        # A class wins over an element name, and an ID wins over a class.
-        for selectors in ({name}, classes, {f"#{source.get('id')}"}):
-            rules = [rule for item in selectors for rule in self._rules.get(item, ())]
-            for _, declarations in sorted(rules, key=lambda rule: rule[0]):
-                found |= declarations
+        found = {key: value for key, (_, value) in self._rules.get(name, {}).items()}
+        # A class wins over an element name. Of two classes, the later rule wins.
+        of_classes: dict[str, tuple[int, str]] = {}
+        for item in set(source.get("class", "").split(maxsplit=20)[:20]):
+            for key, rule in self._rules.get(f".{item}", {}).items():
+                of_classes[key] = max(rule, of_classes.get(key, rule))
+        found |= {key: value for key, (_, value) in of_classes.items()}
+        # An ID wins over a class, and the style attribute wins over all rules.
+        of_id = self._rules.get(f"#{source.get('id')}", {})
+        found |= {key: value for key, (_, value) in of_id.items()}
         return found | _declarations(_without_comments(source.get("style", "")))
 
 
