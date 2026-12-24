@@ -94,7 +94,6 @@ class FieldService:
 
     async def update(self, field_id: uuid.UUID, data: FieldUpdate, version: int) -> FieldDef:
         field = await self._load(field_id, version)
-        before = _snapshot(field)
         changes = {
             name: value
             for name, value in data.model_dump(exclude_unset=True, exclude={"version"}).items()
@@ -107,7 +106,11 @@ class FieldService:
         )
         if field.type in CONTACT_TYPES:
             changes.pop("personal_data", None)
-        if changes.get("filterable") and not field.filterable:
+        changes = {name: value for name, value in changes.items() if value != getattr(field, name)}
+        if not changes:
+            return field
+        before = _snapshot(field)
+        if changes.get("filterable"):
             await self._check_filterable_limit()
         for name, value in changes.items():
             setattr(field, name, value)

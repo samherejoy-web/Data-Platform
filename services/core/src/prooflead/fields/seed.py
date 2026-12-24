@@ -31,7 +31,7 @@ _PERSON = {
         other_profile_urls keyword_list Other profile URLs
         languages keyword_list Languages
         years_of_experience integer Years of experience
-        time_in_role keyword Time in role
+        time_in_role integer Time in role (months)
     """,
     "Person location": """
         city* keyword City
@@ -40,16 +40,17 @@ _PERSON = {
         postal_code keyword Postal code
         time_zone keyword Time zone
     """,
-    "System": """
-        source_class* keyword Source class
-        source_name* keyword Source name
-        import_batch* keyword Import batch
-        collected_date* date Collected date
-        created_date* date Created date
-        updated_date* date Updated date
-        data_score* integer Data score
-    """,
 }
+# A person record and a company record have the same system fields.
+_SYSTEM = """
+    source_class* keyword Source class
+    source_name* keyword Source name
+    import_batch* keyword Import batch
+    collected_date* date Collected date
+    created_date* date Created date
+    updated_date* date Updated date
+    data_score* integer Data score
+"""
 _COMPANY = {
     "Company": """
         company_name* keyword Company name
@@ -195,6 +196,14 @@ def _listed(entity: Entity, groups: dict[str, str]) -> Iterator[FieldDef]:
             )
 
 
+def _system(entity: Entity, prefix: str) -> Iterator[FieldDef]:
+    for field in _listed(entity, {"System": _SYSTEM}):
+        field.key = prefix + field.key
+        # The company fields have the same switches as the person fields.
+        field.personal_data = True
+        yield field
+
+
 def _contacts(
     group: str, names: dict[str, str], parts: tuple[tuple[str, FieldType, str], ...]
 ) -> Iterator[FieldDef]:
@@ -207,9 +216,11 @@ def _contacts(
 def starting_fields() -> list[FieldDef]:
     return [
         *_listed(Entity.person, _PERSON),
+        *_system(Entity.person, ""),
         *_contacts("Email", _EMAILS, _EMAIL_PARTS),
         *_contacts("Phone", _PHONES, _PHONE_PARTS),
         *_listed(Entity.company, _COMPANY),
+        *_system(Entity.company, "company_"),
     ]
 
 

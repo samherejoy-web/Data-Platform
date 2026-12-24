@@ -436,6 +436,11 @@ def coerce(field_type: str, raw: object) -> tuple[object, str | None]:
     [
         ("integer", "1,200", 1200),
         ("integer", " -15 ", -15),
+        ("integer", "1,200,000", 1200000),
+        ("integer", "1,20,000", 120000),
+        ("integer", "12,00,000", 1200000),
+        ("integer", "-10,00,00,000", -100000000),
+        ("decimal", "1,20,000.50", Decimal("120000.50")),
         ("integer", 7, 7),
         ("integer", 7.0, 7),
         ("decimal", "1,200.50", Decimal("1200.50")),
@@ -467,6 +472,10 @@ def test_coerce_accepts(field_type: str, raw: object, value: object) -> None:
         ("integer", "1.5"),
         ("integer", 1.5),
         ("integer", "12,00"),
+        ("integer", "1,2,3"),
+        ("integer", "123,45,000"),
+        ("integer", "1,20,00"),
+        ("integer", "1,200,00,000"),
         ("integer", "1_000"),
         ("integer", "9223372036854775808"),
         ("integer", "9" * 5000),
@@ -499,6 +508,103 @@ def test_coerce_rejects(field_type: str, raw: object) -> None:
 
     assert value is None
     assert error
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u0c38\u0c3e\u0c2b\u0c4d\u200c\u0c1f\u0c4d",  # Telugu
+        "\u0d05\u0d35\u0d7b \u0d28\u0d4d\u200d",  # Malayalam, an old chillu form
+        "\u0915\u094d\u200d\u0937",  # Hindi, a half form
+        "\u0930\u094d\u200c\u0915",  # Hindi, a visible virama
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u06c1",  # Urdu
+        "\u0995\u09cd\u200d",  # Bengali
+        "\u0a15\u0a4d\u200d",  # Gurmukhi
+        "\u0a95\u0acd\u200d",  # Gujarati
+        "\u0b15\u0b4d\u200c",  # Odia
+        "\u0b95\u0bcd\u200c",  # Tamil
+        "\u0c95\u0ccd\u200d",  # Kannada
+    ],
+)
+@pytest.mark.parametrize("field_type", ["text", "keyword"])
+def test_coerce_keeps_joiners_that_carry_spelling(field_type: str, text: str) -> None:
+    assert coerce(field_type, text) == (text, None)
+
+
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [
+        ("Sen\u200dior", "Senior"),
+        ("Sen\u200cior", "Senior"),
+        ("\u200d\u0915", "\u0915"),  # Nothing comes before the joiner.
+        ("\u0915 \u200c\u0915", "\u0915 \u0915"),  # A space comes before it.
+        ("\u0967\u200d", "\u0967"),  # A digit is not a letter or a mark.
+        ("\u0915\u200d\u200d\u200c", "\u0915\u200d"),  # Only one directly after the letter.
+        ("\u0915\u200b\u2060\ufeff", "\u0915"),
+    ],
+)
+def test_coerce_removes_other_joiners(raw: str, value: str) -> None:
+    assert coerce("text", raw) == (value, None)
+
+
+@pytest.mark.parametrize("hidden", ["\u00ad", "\u200b", "\u200c", "\u200d", "\u2062", "\u202e"])
+@pytest.mark.parametrize("name", ["label", "group_name"])
+def test_customer_text_has_no_invisible_characters(api: TestClient, name: str, hidden: str) -> None:
+    body = {name: f"Veri{hidden}fied email"}
+    assert_error(api.post(ADMIN, json=FIELD | body), 422, "invalid_request", name)
+    assert_error(api.post(ADMIN, json=FIELD | {name: f"Shoe{hidden}"}), 422, "invalid_request")
+    field = create(api)
+    response = api.patch(f"{ADMIN}/{field['id']}", json={"version": 1} | body)
+    assert_error(response, 422, "invalid_request", name)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"label": None},
+        {"label": " Shoe size ", "synonyms": ["Shoe"], "visible": True, "min_plan": None},
+        {"personal_data": False},
+    ],
+    ids=["empty", "null", "same", "same-switch"],
+)
+def test_an_update_that_changes_nothing_writes_nothing(
+    api: TestClient, database_urls: DatabaseUrls, changes: dict[str, object]
+) -> None:
+    field = create(api, synonyms=["Shoe"])
+    path = f"{ADMIN}/{field['id']}"
+
+    response = api.patch(path, json={"version": 1} | changes)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == field
+    assert api.get(ADMIN).json() == [field]
+    assert audit_actions(database_urls) == ["field.create"]
+    assert_error(api.patch(path, json={"version": 2} | changes), 409, "version_conflict")
+
+
+async def test_two_saves_of_one_field_keep_the_first(database_urls: DatabaseUrls) -> None:
+    database = Database(database_urls.app, pool_size=2, max_overflow=0)
+    async with database.session(STAFF) as session:
+        field_id = (await FieldService(session, STAFF).create(FieldCreate(**FIELD))).id
+
+    async def second() -> None:
+        async with database.session(STAFF) as session:
+            await FieldService(session, STAFF).update(field_id, FieldUpdate(label="Second"), 1)
+
+    async with database.session(STAFF) as session:
+        await FieldService(session, STAFF).update(field_id, FieldUpdate(label="First"), 1)
+        task = asyncio.create_task(second())
+        # The second save must wait until this transaction ends.
+        done, _ = await asyncio.wait({task}, timeout=0.5)
+        assert not done
+    with pytest.raises(ApiError) as error:
+        await task
+    await database.dispose()
+
+    assert error.value.code == "version_conflict"
+    saved = text("SELECT concat_ws('|', label, version) FROM core.field_defs")
+    assert await scalars(database_urls.superuser, saved) == ["First|2"]
 
 
 def test_coerce_does_not_fail_on_a_huge_number() -> None:

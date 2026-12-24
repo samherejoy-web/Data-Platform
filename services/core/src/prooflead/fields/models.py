@@ -79,20 +79,50 @@ class FieldDef(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-_ZERO_WIDTH = frozenset("\u180e\u200b\u200c\u200d\u2060\ufeff")
+_ZERO_WIDTH = frozenset("\u180e\u200b\u2060\ufeff")
+# The zero-width non-joiner and joiner. In some scripts they are part of the spelling.
+_JOINERS = frozenset("\u200c\u200d")
+_JOINER_SCRIPTS = (
+    ("\u0600", "\u06ff"),  # Arabic, also for Urdu
+    ("\u0750", "\u077f"),  # Arabic Supplement
+    ("\u0870", "\u08ff"),  # Arabic Extended
+    ("\u0900", "\u0dff"),  # Devanagari to Sinhala: all major Indian scripts
+    ("\u1cd0", "\u1cff"),  # Vedic Extensions
+    ("\ua8e0", "\ua8ff"),  # Devanagari Extended
+    ("\uabc0", "\uabff"),  # Meetei Mayek
+    ("\ufb50", "\ufdff"),  # Arabic Presentation Forms-A
+    ("\ufe70", "\ufefc"),  # Arabic Presentation Forms-B
+)
+
+
+def _takes_joiner(char: str) -> bool:
+    """A letter or a mark of a script that uses joiners."""
+    return unicodedata.category(char)[0] in "LM" and any(
+        first <= char <= last for first, last in _JOINER_SCRIPTS
+    )
 
 
 def clean_text(value: str) -> str:
     """Removes control characters, zero-width characters and lone surrogates.
 
+    A joiner stays only directly after a letter or a mark that can take it.
     A line break or a tab becomes a space, so that words stay apart.
     """
-    spaced = re.sub(r"[\t\n\v\f\r]+", " ", value)
-    return "".join(
-        char
-        for char in spaced
-        if char not in _ZERO_WIDTH and unicodedata.category(char) not in ("Cc", "Cs")
-    ).strip()
+    kept: list[str] = []
+    for char in re.sub(r"[\t\n\v\f\r]+", " ", value):
+        if char in _JOINERS:
+            if kept and _takes_joiner(kept[-1]):
+                kept.append(char)
+        elif char not in _ZERO_WIDTH and unicodedata.category(char) not in ("Cc", "Cs"):
+            kept.append(char)
+    return "".join(kept).strip()
+
+
+def _no_invisible(value: str) -> str:
+    # An invisible format character can hide a word that is not allowed.
+    if any(unicodedata.category(char) == "Cf" for char in value):
+        raise ValueError("invisible characters are not allowed")
+    return value
 
 
 def _customer_text(value: str) -> str:
@@ -105,6 +135,7 @@ def _customer_text(value: str) -> str:
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,47}$")]
 Label = Annotated[
     str,
+    AfterValidator(_no_invisible),
     AfterValidator(clean_text),
     AfterValidator(_customer_text),
     StringConstraints(min_length=1, max_length=80),

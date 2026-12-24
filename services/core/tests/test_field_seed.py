@@ -14,6 +14,7 @@ sub_department person_linkedin_url other_profile_urls languages years_of_experie
 city state country postal_code time_zone
 source_class source_name import_batch collected_date created_date updated_date data_score
 """.split()
+SYSTEM = PEOPLE[-7:]
 EMAILS = [
     email + part
     for email in ("primary_email", "secondary_email", "third_email")
@@ -24,7 +25,8 @@ PHONES = [
     for phone in ("mobile_phone", "work_phone", "home_phone", "other_phone")
     for part in ("", "_extension", "_line_type", "_format_status", "_shared")
 ]
-COMPANIES = """
+COMPANIES = (
+    """
 company_name legal_name alternate_names website domain company_linkedin_url facebook_url x_url
 logo_url description founded_year company_phone
 company_street company_city company_state company_country company_postal_code company_location_count
@@ -36,6 +38,8 @@ parent_company parent_domain ultimate_parent gcc_unit gcc_city gcc_functions
 cin gst_state registration_date
 signal_types latest_signal_date open_jobs job_titles_in_demand job_locations
 """.split()
+    + [f"company_{key}" for key in SYSTEM]
+)
 
 
 async def column(urls: DatabaseUrls, query: str) -> list[object]:
@@ -54,7 +58,7 @@ async def test_the_seed_creates_every_field(database_urls: DatabaseUrls) -> None
     [columns] = await column(
         database_urls, "SELECT count(*) FROM core.field_defs WHERE storage = 'column'"
     )
-    assert isinstance(columns, int) and 40 <= columns <= 50
+    assert isinstance(columns, int) and 40 <= columns <= 55
     [filterable] = await column(
         database_urls, "SELECT count(*) FROM core.field_defs WHERE filterable"
     )
@@ -73,6 +77,32 @@ async def test_the_seed_creates_every_field(database_urls: DatabaseUrls) -> None
         "SELECT min(position) = 1 AND max(position) = count(DISTINCT position)"
         " AND count(*) = count(DISTINCT position) FROM core.field_defs GROUP BY entity",
     ) == [True, True]
+
+
+async def test_company_system_fields_match_the_person_fields(database_urls: DatabaseUrls) -> None:
+    await seed(database_urls.owner)
+    query = (
+        "SELECT concat_ws('|', {key}, type, storage, filterable, sortable, visible,"
+        " exportable, personal_data) FROM core.field_defs WHERE entity = '{entity}'"
+        " AND group_name = 'System' ORDER BY 1"
+    )
+
+    person = await column(database_urls, query.format(key="key", entity="person"))
+    company = await column(
+        database_urls, query.format(key="replace(key, 'company_', '')", entity="company")
+    )
+
+    assert len(person) == len(SYSTEM)
+    assert company == person
+
+
+async def test_time_in_role_is_a_number_of_months(database_urls: DatabaseUrls) -> None:
+    await seed(database_urls.owner)
+
+    assert await column(
+        database_urls,
+        "SELECT concat_ws('|', type, label) FROM core.field_defs WHERE key = 'time_in_role'",
+    ) == ["integer|Time in role (months)"]
 
 
 async def test_the_seed_changes_no_existing_field(database_urls: DatabaseUrls) -> None:

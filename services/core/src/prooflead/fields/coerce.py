@@ -13,8 +13,9 @@ from prooflead.fields.models import FieldType, clean_text
 # The range of the PostgreSQL bigint type.
 _MAX_INTEGER = 2**63 - 1
 _MAX_NUMBER_LENGTH = 40
-# A comma is accepted only between groups of three digits.
-_DIGITS = r"[+-]?(\d{1,3}(,\d{3})+|\d+)"
+# A comma is accepted only between groups of three digits, or in the Indian form:
+# groups of two digits and then one group of three, for example 12,00,000.
+_DIGITS = r"[+-]?(\d{1,3}(,\d{3})+|\d{1,2}(,\d{2})+,\d{3}|\d+)"
 _INTEGER = re.compile(_DIGITS, re.ASCII)
 _DECIMAL = re.compile(_DIGITS + r"(\.\d+)?", re.ASCII)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
