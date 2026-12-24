@@ -153,7 +153,7 @@ def database_urls(migrated_database: DatabaseUrls) -> DatabaseUrls:
         run_as(
             migrated_database.superuser,
             "SET session_replication_role = replica",  # The audit triggers stay off.
-            "TRUNCATE core.account_settings, core.saved_views, core.audit_log",
+            "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs",
         )
     )
     return migrated_database

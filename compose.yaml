@@ -53,7 +53,10 @@ services:
   migrate:
     image: prooflead-core:0.1.0
     pull_policy: never
-    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    command:
+      - sh
+      - -c
+      - /app/.venv/bin/alembic upgrade head && /app/.venv/bin/python -m prooflead.fields.seed
     environment:
       PL_MIGRATION_DATABASE_URL: postgresql+asyncpg://pl_owner:${PL_OWNER_PASSWORD}@postgres:5432/prooflead
     depends_on:

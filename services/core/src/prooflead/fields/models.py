@@ -1,0 +1,194 @@
+"""The field_defs table and the request and response bodies."""
+
+import re
+import unicodedata
+import uuid
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
+from sqlalchemy import DateTime, FetchedValue, String
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Mapped, mapped_column
+
+from prooflead.db import Base, Version
+
+
+class Entity(StrEnum):
+    person = "person"
+    company = "company"
+
+
+class FieldType(StrEnum):
+    text = "text"
+    keyword = "keyword"
+    keyword_list = "keyword_list"
+    integer = "integer"
+    decimal = "decimal"
+    boolean = "boolean"
+    date = "date"
+    url = "url"
+    email = "email"
+    phone = "phone"
+
+
+# A filter or a sort on these types would show contact values without payment.
+CONTACT_TYPES = frozenset({FieldType.email, FieldType.phone})
+
+
+class FieldStatus(StrEnum):
+    active = "active"
+    archived = "archived"
+    purged = "purged"
+
+
+class Storage(StrEnum):
+    column = "column"
+    attributes = "attributes"
+
+
+class FieldDef(Base):
+    __tablename__ = "field_defs"
+    # Read the values that the database sets as part of the INSERT and UPDATE.
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy reads it
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=FetchedValue())
+    key: Mapped[str]
+    label: Mapped[str]
+    entity: Mapped[str]
+    type: Mapped[str]
+    group_name: Mapped[str]
+    synonyms: Mapped[list[str]] = mapped_column(ARRAY(String))
+    position: Mapped[int]
+    status: Mapped[str] = mapped_column(server_default=FetchedValue())
+    storage: Mapped[str]
+    filterable: Mapped[bool]
+    sortable: Mapped[bool]
+    visible: Mapped[bool]
+    exportable: Mapped[bool]
+    personal_data: Mapped[bool]
+    min_plan: Mapped[str | None]
+    version: Mapped[int] = mapped_column(server_default=FetchedValue())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+_ZERO_WIDTH = frozenset("\u180e\u200b\u200c\u200d\u2060\ufeff")
+
+
+def clean_text(value: str) -> str:
+    """Removes control characters, zero-width characters and lone surrogates.
+
+    A line break or a tab becomes a space, so that words stay apart.
+    """
+    spaced = re.sub(r"[\t\n\v\f\r]+", " ", value)
+    return "".join(
+        char
+        for char in spaced
+        if char not in _ZERO_WIDTH and unicodedata.category(char) not in ("Cc", "Cs")
+    ).strip()
+
+
+def _customer_text(value: str) -> str:
+    # Product rule: customer text never says that contact data is checked as true.
+    if re.search("verif(y|ied|ies|ication)", value, re.IGNORECASE):
+        raise ValueError("this word is not allowed")
+    return value
+
+
+Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,47}$")]
+Label = Annotated[
+    str,
+    AfterValidator(clean_text),
+    AfterValidator(_customer_text),
+    StringConstraints(min_length=1, max_length=80),
+]
+Synonym = Annotated[str, AfterValidator(clean_text), StringConstraints(min_length=1, max_length=80)]
+Synonyms = Annotated[list[Synonym], Field(max_length=100)]
+Plan = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
+Reason = Annotated[str, AfterValidator(clean_text), StringConstraints(min_length=5, max_length=500)]
+
+
+class FieldCreate(BaseModel):
+    """A new field from staff. Its values go in the attributes column."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: Key
+    label: Label
+    entity: Entity
+    type: FieldType
+    group_name: Label
+    synonyms: Synonyms = []
+    filterable: bool = False
+    sortable: bool = False
+    visible: bool = True
+    exportable: bool = True
+    personal_data: bool = False
+    min_plan: Plan | None = None
+
+
+class FieldUpdate(BaseModel):
+    """A value that is missing or null does not change. A null min_plan removes the plan.
+
+    The key, entity, type and storage are not here, so a request to change them fails.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: Label | None = None
+    group_name: Label | None = None
+    synonyms: Synonyms | None = None
+    filterable: bool | None = None
+    sortable: bool | None = None
+    visible: bool | None = None
+    exportable: bool | None = None
+    personal_data: bool | None = None
+    min_plan: Plan | None = None
+
+
+class FieldPatch(FieldUpdate):
+    version: Version
+
+
+class FieldRestore(BaseModel):
+    version: Version
+
+
+class FieldArchive(BaseModel):
+    version: Version
+    reason: Reason
+
+
+class FieldOrder(BaseModel):
+    entity: Entity
+    ids: list[uuid.UUID] = Field(max_length=500)
+
+
+class FieldOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    key: str
+    label: str
+    entity: Entity
+    type: FieldType
+    group_name: str
+    synonyms: list[str]
+    position: int
+    status: FieldStatus
+    storage: Storage
+    filterable: bool
+    sortable: bool
+    visible: bool
+    exportable: bool
+    personal_data: bool
+    min_plan: str | None
+    version: int
+    archived_at: datetime | None
