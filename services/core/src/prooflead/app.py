@@ -18,6 +18,7 @@ from prooflead.db import Database
 from prooflead.errors import add_error_handlers
 from prooflead.fields import routes as fields
 from prooflead.logging import RequestMiddleware, configure_logging
+from prooflead.rates import routes as rates
 from prooflead.views import routes as views
 
 CHECK_TIMEOUT_SECONDS = 2
@@ -84,6 +85,7 @@ def create_app(settings: Settings) -> FastAPI:
     add_error_handlers(app)
     app.include_router(views.router)
     app.include_router(fields.router)
+    app.include_router(rates.router)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:
