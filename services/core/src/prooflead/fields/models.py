@@ -118,9 +118,18 @@ def clean_text(value: str) -> str:
     return "".join(kept).strip()
 
 
+# The characters that Unicode marks as Default_Ignorable. Many of them are not in category Cf.
+# Marks that a reader can see, for example of Indian scripts, are not in this list.
+_IGNORABLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
 def _no_invisible(value: str) -> str:
-    # An invisible format character can hide a word that is not allowed.
-    if any(unicodedata.category(char) == "Cf" for char in value):
+    # An invisible character can hide a word that is not allowed.
+    if _IGNORABLE.search(value) or any(unicodedata.category(char) == "Cf" for char in value):
         raise ValueError("invisible characters are not allowed")
     return value
 

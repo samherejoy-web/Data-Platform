@@ -1,10 +1,11 @@
 import asyncio
-from collections.abc import Callable, Iterator
+import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from conftest import DatabaseUrls, claims, run_as, sign
+from conftest import DatabaseUrls, claims, run_as, scalars, sign
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
@@ -12,6 +13,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from prooflead.app import create_app
 from prooflead.config import Settings
@@ -41,24 +43,6 @@ INSERT = text(
     "INSERT INTO core.rate_versions (starts_at, card, created_by, reason)"
     " VALUES (now() + interval '1 hour', '{}', 'staff-1', 'A test row') RETURNING id"
 )
-
-
-@pytest.fixture(autouse=True)
-def only_the_first_version(database_urls: DatabaseUrls) -> Iterator[None]:
-    """The migration row must stay, so conftest does not empty this table."""
-
-    def clean() -> None:
-        asyncio.run(
-            run_as(
-                database_urls.superuser,
-                "SET session_replication_role = replica",  # The delete trigger stays off.
-                "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
-            )
-        )
-
-    clean()
-    yield
-    clean()
 
 
 @pytest.fixture
@@ -259,6 +243,19 @@ async def test_a_future_version_is_active_only_after_its_start(database: Databas
         assert (await active(session, now + timedelta(hours=2))).id == later
 
 
+async def test_a_quote_uses_the_new_price_only_after_the_start(database: Database) -> None:
+    at = datetime.now(UTC) + timedelta(hours=1)
+    await add_version(database, f"'{at.isoformat()}'", json.dumps(DEARER))
+
+    async def price(when: datetime) -> int:
+        async with database.session(MEMBER) as session:
+            version = await active(session, when)
+        return quote(RateCard.model_validate(version.card), "free", 100, 0, 0, 0)
+
+    assert await price(at - timedelta(microseconds=1)) == 100
+    assert await price(at) == 200
+
+
 async def test_of_two_versions_with_one_start_time_the_newer_wins(database: Database) -> None:
     at = datetime.now(UTC) + timedelta(hours=1)
     await add_version(database, f"'{at.isoformat()}'")
@@ -397,6 +394,57 @@ def test_a_started_version_cannot_be_deleted(client: TestClient) -> None:
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "already_started"
     assert len(versions(client)) == 2
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [
+        # The audit log waits. The delete ran already.
+        "SELECT pg_advisory_xact_lock(7266001)",
+        # The delete waits.
+        "SELECT id FROM core.rate_versions ORDER BY id DESC LIMIT 1 FOR UPDATE",
+    ],
+    ids=["audit-lock", "row-lock"],
+)
+def test_a_version_that_starts_during_the_delete_stays(
+    client: TestClient, database_urls: DatabaseUrls, hold: str
+) -> None:
+    start = datetime.now(UTC) + timedelta(seconds=2)
+    version = create(client, starts_at=start.isoformat()).json()
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    started = text("SELECT pg_sleep_until(CAST(:start AS timestamptz))")
+
+    async def hold_until_the_start(delete: Callable[[], Any]) -> Any:
+        engine = create_async_engine(database_urls.superuser)
+        try:
+            async with engine.connect() as blocker, engine.connect() as watcher:
+                await blocker.execute(text(hold))
+                request = asyncio.create_task(asyncio.to_thread(delete))
+                async with asyncio.timeout(5):
+                    while not await watcher.scalar(waiting):
+                        # A new transaction reads new activity.
+                        await watcher.rollback()
+                        await asyncio.sleep(0.01)
+                assert datetime.now(UTC) < start, "the request came too late for this test"
+                await watcher.execute(started, {"start": start + timedelta(milliseconds=50)})
+                await blocker.rollback()
+                return await request
+        finally:
+            await engine.dispose()
+
+    path = f"/v1/admin/rates/{version['id']}"
+    response = asyncio.run(hold_until_the_start(lambda: client.delete(path, headers=staff())))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "already_started"
+    assert versions(client)[0]["id"] == version["id"]
+    actions = asyncio.run(
+        scalars(database_urls.superuser, text("SELECT action FROM core.audit_log ORDER BY id"))
+    )
+    assert actions == ["rate.create"]
 
 
 @pytest.mark.parametrize("version_id", ["0", "x", str(2**63)])

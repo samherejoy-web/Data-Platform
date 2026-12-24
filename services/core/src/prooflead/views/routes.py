@@ -1,15 +1,14 @@
 """Saved views. Every member of an account can read and change them."""
 
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from prooflead.auth import require_account
-from prooflead.db import AccessContext, Database
+from prooflead.auth import require_account, session_for
+from prooflead.db import AccessContext
 from prooflead.errors import ApiError
 from prooflead.views.models import SavedView, ViewCreate, ViewOut, ViewUpdate
 
@@ -19,18 +18,9 @@ _LOCK_ACCOUNT = text("SELECT pg_advisory_xact_lock(hashtext('saved_views'), hash
 
 router = APIRouter(prefix="/v1/views")
 
-
-Context = Annotated[AccessContext, Depends(require_account())]
-
-
-async def account_session(request: Request, ctx: Context) -> AsyncIterator[AsyncSession]:
-    database: Database = request.app.state.database
-    async with database.session(ctx) as session:
-        yield session
-
-
-# "function" scope commits before the response goes out.
-Session = Annotated[AsyncSession, Depends(account_session, scope="function")]
+_need_account = require_account()
+Context = Annotated[AccessContext, Depends(_need_account)]
+Session = Annotated[AsyncSession, session_for(_need_account)]
 
 
 def _not_found() -> ApiError:

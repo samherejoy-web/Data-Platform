@@ -13,12 +13,14 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from prooflead.auth import TokenMiddleware
+from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
 from prooflead.db import Database
 from prooflead.errors import add_error_handlers
 from prooflead.fields import routes as fields
 from prooflead.logging import RequestMiddleware, configure_logging
 from prooflead.rates import routes as rates
+from prooflead.storage import S3Storage
 from prooflead.views import routes as views
 
 CHECK_TIMEOUT_SECONDS = 2
@@ -34,14 +36,6 @@ async def _check_database(engine: AsyncEngine) -> None:
 async def _check_redis(url: str) -> None:
     async with Redis.from_url(url) as client:
         await client.ping()
-
-
-async def _check_storage(endpoint: str) -> None:
-    # An S3 server refuses an anonymous request. Any answer below 500 shows that it runs.
-    async with httpx2.AsyncClient(trust_env=False) as client:
-        response = await client.get(endpoint)
-    if response.status_code >= 500:
-        response.raise_for_status()
 
 
 async def _check_opensearch(url: str) -> None:
@@ -69,6 +63,7 @@ def create_app(settings: Settings) -> FastAPI:
     # The health check opens a new connection each time. Requests use a pool.
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     database = Database(settings.database_url)
+    storage = S3Storage(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -79,11 +74,14 @@ def create_app(settings: Settings) -> FastAPI:
     # No public API documents: only health and brand routes can work without a token.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.database = database
+    app.state.storage = storage
     # The last middleware runs first. So each refusal gets a request ID and a log line.
     app.add_middleware(TokenMiddleware, key=load_public_key(settings.token_public_key))
     app.add_middleware(RequestMiddleware)
     add_error_handlers(app)
     app.include_router(views.router)
+    app.include_router(brand.public_router)
+    app.include_router(brand.admin_router)
     app.include_router(fields.router)
     app.include_router(rates.router)
 
@@ -96,7 +94,7 @@ def create_app(settings: Settings) -> FastAPI:
         probes = {
             "database": _check_database(engine),
             "redis": _check_redis(settings.redis_url),
-            "storage": _check_storage(settings.s3_endpoint),
+            "storage": storage.check(),
         }
         if settings.opensearch_url:
             probes["opensearch"] = _check_opensearch(settings.opensearch_url)

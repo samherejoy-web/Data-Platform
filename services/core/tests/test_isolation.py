@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 import pytest
 from alembic import command
-from conftest import DatabaseUrls, alembic_config, run_as, scalars
+from conftest import DatabaseUrls, alembic_config, remove_test_rows, run_as, scalars
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -196,6 +196,28 @@ async def test_a_lost_connection_is_replaced(
         assert await session.scalar(text("SELECT pg_backend_pid()")) != first
 
 
+async def test_the_empty_database_keeps_only_the_first_rows(
+    make_database: Callable[[], DatabaseUrls],
+) -> None:
+    urls = await asyncio.to_thread(make_database)
+    await asyncio.to_thread(command.upgrade, alembic_config(urls.owner), "head")
+    await run_as(
+        urls.superuser,
+        "INSERT INTO core.rate_versions (card, created_by, reason)"
+        " VALUES ('{}', 'staff-1', 'A test row')",
+        "UPDATE core.brand_versions SET status = 'archived'",
+        "INSERT INTO core.brand_versions (status, version, product_name, accent, accent_ink)"
+        " VALUES ('published', 2, 'Acme', '#ffffff', '#000000')",
+    )
+
+    await remove_test_rows(urls)
+
+    rates = text("SELECT created_by FROM core.rate_versions")
+    brands = text("SELECT product_name || ' ' || status FROM core.brand_versions")
+    assert await scalars(urls.superuser, rates) == ["system"]
+    assert await scalars(urls.superuser, brands) == ["ProofLead published"]
+
+
 def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls]) -> None:
     urls = make_database()
     config = alembic_config(urls.owner)
@@ -212,6 +234,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
     assert asyncio.run(scalars(urls.superuser, tables)) == [
         "account_settings",
         "audit_log",
+        "brand_versions",
         "field_defs",
         "rate_versions",
         "saved_views",

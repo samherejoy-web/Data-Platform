@@ -100,7 +100,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-    mem_limit: 384m
+    # One uploaded image of 4096 x 4096 pixels can need 260 MB.
+    mem_limit: 512m
 
   opensearch:
     image: opensearchproject/opensearch:3.10.1
