@@ -1,4 +1,5 @@
 import { type Page, type Locator, expect } from '@playwright/test';
+import { confirmEmail } from '../helper';
 
 export class JoinPage {
   private readonly nameBox: Locator;
@@ -6,7 +7,6 @@ export class JoinPage {
   private readonly emailBox: Locator;
   private readonly passwordBox: Locator;
   private readonly createAccountButton: Locator;
-  private readonly createAccountSuccessMessage: string;
   constructor(
     public readonly page: Page,
     public readonly user: {
@@ -18,13 +18,11 @@ export class JoinPage {
   ) {
     this.nameBox = this.page.getByPlaceholder('Your Name');
     this.teamNameBox = this.page.getByPlaceholder('Team Name');
-    this.emailBox = this.page.getByPlaceholder('example@boxyhq.com');
+    this.emailBox = this.page.getByPlaceholder('name@company.example');
     this.passwordBox = this.page.getByPlaceholder('Password');
     this.createAccountButton = page.getByRole('button', {
       name: 'Create Account',
     });
-    this.createAccountSuccessMessage =
-      'You have successfully created your account.';
   }
 
   async goto() {
@@ -40,11 +38,7 @@ export class JoinPage {
     await this.emailBox.fill(this.user.email);
     await this.passwordBox.fill(this.user.password);
     await this.createAccountButton.click();
-    await this.page.waitForURL('/auth/login');
-    await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.createAccountSuccessMessage))
-    ).toBeVisible();
+    await this.page.waitForURL('/auth/confirm-email');
+    await confirmEmail(this.user.email);
   }
 }

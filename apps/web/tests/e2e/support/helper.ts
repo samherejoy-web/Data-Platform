@@ -11,15 +11,6 @@ export const team = {
   slug: 'example',
 } as const;
 
-export const secondTeam = {
-  name: 'BoxyHQ',
-  slug: 'boxyhq',
-} as const;
-
-export async function cleanup() {
-  await prisma.teamMember.deleteMany();
-  await prisma.team.deleteMany();
-  await prisma.user.deleteMany();
-  await prisma.session.deleteMany();
-  await prisma.$disconnect();
-}
+// flow.spec.ts tests the confirmation by email. The other tests use this short way.
+export const confirmEmail = (email: string) =>
+  prisma.user.update({ where: { email }, data: { emailVerified: new Date() } });

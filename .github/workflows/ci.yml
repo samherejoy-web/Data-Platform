@@ -53,6 +53,29 @@ jobs:
       - run: uv run --locked pytest -q
         working-directory: services/core
 
+  web-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+      - run: make lint-web
+
+  web-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+      - run: cd apps/web && npm ci --ignore-scripts && npx playwright install-deps chromium
+      # The Compose file starts PostgreSQL and the mail catcher, with new local secrets.
+      - run: make test-web
+
   secret-scan:
     runs-on: ubuntu-24.04
     steps:
@@ -75,3 +98,8 @@ jobs:
           version: "0.14.0"
       - run: uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit@2.10.1 --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: apps/web

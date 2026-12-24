@@ -1,20 +1,13 @@
 import type { Page, Locator } from '@playwright/test';
 import { expect } from '@playwright/test';
+import { confirmEmail } from '../helper';
 import { pageHeading, loggedInPath } from './consts';
 
 export class LoginPage {
-  private readonly IDP_LOGIN_URL: string;
-  private readonly ACS_URL: string;
-
   private readonly emailBox: Locator;
   private readonly passwordBox: Locator;
   private readonly signInButton: Locator;
-  private readonly continueWithSSOButton: Locator;
-  private readonly continueWithSSOLink: Locator;
-  private readonly ssoEmailBox: Locator;
-  private readonly slugInput: Locator;
   private readonly welcomeBackHeading: Locator;
-  private readonly multipleTeamErrorText: Locator;
   private readonly createNewAccountButton: Locator;
   private readonly yourNameInput: Locator;
   private readonly yourEmailInput: Locator;
@@ -22,32 +15,16 @@ export class LoginPage {
   private readonly createAccountButton: Locator;
   private readonly successfullyCreatedText: Locator;
   private readonly logInUsingExistingButton: Locator;
-  private readonly idpSignInButton: Locator;
   private readonly joinTeamButton: Locator;
-  private readonly mockSAMLLoginHeading: Locator;
   private readonly pageHeading: Locator;
 
   constructor(public readonly page: Page) {
-    this.IDP_LOGIN_URL = `${process.env.MOCKSAML_ORIGIN}/saml/login`;
-    this.ACS_URL = `${process.env.JACKSON_URL || process.env.APP_URL}/api/oauth/saml`;
-
     this.emailBox = this.page.getByPlaceholder('Email');
     this.passwordBox = this.page.getByPlaceholder('Password');
     this.signInButton = this.page.getByRole('button', { name: 'Sign in' });
-    this.continueWithSSOButton = this.page.getByRole('button', {
-      name: 'Continue with SSO',
-    });
-    this.continueWithSSOLink = this.page.getByRole('link', {
-      name: 'Continue with SSO',
-    });
-    this.ssoEmailBox = this.page.getByPlaceholder('user@boxyhq.com');
-    this.slugInput = this.page.getByPlaceholder('boxyhq');
     this.welcomeBackHeading = this.page.getByText('Welcome back', {
       exact: true,
     });
-    this.multipleTeamErrorText = this.page.getByText(
-      'User belongs to multiple'
-    );
     this.createNewAccountButton = this.page.getByRole('button', {
       name: 'Create a new account',
     });
@@ -63,14 +40,8 @@ export class LoginPage {
     this.logInUsingExistingButton = this.page.getByRole('button', {
       name: 'Log in using an existing',
     });
-    this.idpSignInButton = this.page.getByRole('button', {
-      name: 'Sign In',
-    });
     this.joinTeamButton = this.page.getByRole('button', {
       name: 'Join the Team',
-    });
-    this.mockSAMLLoginHeading = this.page.getByRole('heading', {
-      name: 'SAML SSO Login',
     });
     this.pageHeading = this.page.getByRole('heading', {
       name: pageHeading,
@@ -80,10 +51,6 @@ export class LoginPage {
   async goto() {
     await this.page.goto('/auth/login');
     await this.page.waitForURL('/auth/login');
-  }
-
-  async isMultipleTeamErrorVisible() {
-    await expect(this.multipleTeamErrorText).toBeVisible();
   }
 
   async loggedInCheck(teamSlug: string) {
@@ -98,43 +65,9 @@ export class LoginPage {
     await this.signInButton.click();
   }
 
-  async ssoLogin(email: string, errorCase = false) {
-    await this.continueWithSSOLink.click();
-    await expect(
-      this.page.getByRole('heading', { name: 'Sign in with SAML SSO' })
-    ).toBeVisible();
-    await this.ssoEmailBox.fill(email);
-    await this.continueWithSSOButton.click();
-    if (!errorCase) {
-      // MockSAML page
-      await expect(this.mockSAMLLoginHeading).toBeVisible();
-      await this.signInButton.click();
-    }
-  }
-
-  async ssoLoginWithSlug(teamSlug: string) {
-    await this.slugInput.fill(teamSlug);
-    await this.continueWithSSOButton.click();
-    await expect(this.mockSAMLLoginHeading).toBeVisible();
-    await this.signInButton.click();
-    await expect(this.pageHeading).toBeVisible();
-  }
-
-  async idpInitiatedLogin() {
-    await this.page.goto(this.IDP_LOGIN_URL);
-    await this.page
-      .getByPlaceholder('https://sso.eu.boxyhq.com/api')
-      .fill(this.ACS_URL);
-    await this.idpSignInButton.click();
-  }
-
   async logout(name: string) {
     await this.page.locator('button').filter({ hasText: name }).click();
     await this.page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(this.welcomeBackHeading).toBeVisible();
-  }
-
-  async isLoggedOut() {
     await expect(this.welcomeBackHeading).toBeVisible();
   }
 
@@ -182,6 +115,8 @@ export class LoginPage {
     await this.yourPasswordInput.fill(password);
     await this.createAccountButton.click();
     await expect(this.successfullyCreatedText).toBeVisible();
+    // An invitation by link does not show that the user owns the address.
+    await confirmEmail(email);
   }
 
   async acceptInvitationWithExistingAccount(email: string, password: string) {

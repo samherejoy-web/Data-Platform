@@ -1,52 +1,14 @@
-import type { Page, Locator } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
 export class SettingsPage {
-  private readonly newTeamMenu: Locator;
-  private readonly newTeamNameInput: Locator;
-  private readonly createTeamDialogButton: Locator;
-  private readonly removeTeamButton: Locator;
-  private readonly removeTeamConfirmPrompt: Locator;
   private readonly updateTeamSuccessMessage: string;
-  private readonly createTeamSuccessMessage: string;
-  private readonly removeTeamSuccessMessage: string;
-  private readonly deleteButton: Locator;
 
   constructor(
     public readonly page: Page,
     public readonly username: string
   ) {
-    this.newTeamMenu = this.page.getByRole('link', { name: 'New Team' });
-    this.newTeamNameInput = this.page.getByPlaceholder('Team Name');
-    this.createTeamDialogButton = this.page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Create Team' });
-    this.removeTeamButton = this.page.getByRole('button', {
-      name: 'Remove Team',
-    });
-    this.removeTeamConfirmPrompt = this.page.getByText(
-      `Are you sure you want to delete the team? Deleting the team will delete all resources and data associated with the team forever.`
-    );
     this.updateTeamSuccessMessage = 'Changes saved successfully.';
-    this.createTeamSuccessMessage = 'Team created successfully.';
-    this.removeTeamSuccessMessage = 'Team removed successfully.';
-
-    this.deleteButton = page.getByRole('button', { name: 'Delete' });
-  }
-
-  async logout() {
-    await this.page
-      .locator('button')
-      .filter({ hasText: this.username })
-      .click();
-    await this.page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(
-      this.page.getByRole('heading', { name: 'Welcome back' })
-    ).toBeVisible();
-  }
-
-  async isLoggedIn() {
-    await this.page.waitForSelector('text=All Products');
   }
 
   async isSettingsPageVisible() {
@@ -141,38 +103,6 @@ export class SettingsPage {
 
   async checkDomain(domain: string) {
     await expect(this.page.locator('input[name="domain"]')).toHaveValue(domain);
-  }
-
-  async createNewTeam(teamName: string) {
-    await this.page.getByText('Example').first().click();
-    await this.newTeamMenu.click();
-    await expect(
-      this.page.getByRole('heading', { name: 'Create Team' })
-    ).toBeVisible();
-    await this.newTeamNameInput.fill(teamName);
-    await this.createTeamDialogButton.click();
-    await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.createTeamSuccessMessage))
-    ).toBeVisible();
-  }
-
-  async removeTeam(teamSlug: string) {
-    this.goto(teamSlug);
-    this.removeTeamButton.click();
-    await expect(this.removeTeamConfirmPrompt).toBeVisible();
-    this.deleteButton.click();
-    await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.removeTeamSuccessMessage))
-    ).toBeVisible();
-  }
-
-  async gotoSection(pageName: 'security' | 'api-keys') {
-    await this.page.goto(`/settings/${pageName}`);
-    await this.page.waitForURL(`/settings/${pageName}`);
   }
 
   async goto(teamSlug?: string) {

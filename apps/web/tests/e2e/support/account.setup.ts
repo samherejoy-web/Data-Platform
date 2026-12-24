@@ -1,29 +1,9 @@
-import { test as base } from '@playwright/test';
-import { team, user } from '../support/helper';
-import { JoinPage, LoginPage } from './fixtures';
+import { test as setup } from '@playwright/test';
+import { JoinPage } from './fixtures';
+import { team, user } from './helper';
 
-type LoginFixture = {
-  loginPage: LoginPage;
-  joinPage: JoinPage;
-};
-
-const setup = base.extend<LoginFixture>({
-  joinPage: async ({ page }, use) => {
-    const joinPage = new JoinPage(page, user, team.name);
-
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    await use(joinPage);
-  },
-  loginPage: async ({ page }, use) => {
-    const loginPage = new LoginPage(page);
-
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    await use(loginPage);
-  },
-});
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-setup('Sign up', async ({ joinPage, page, loginPage }) => {
+setup('Sign up', async ({ page }) => {
+  const joinPage = new JoinPage(page, user, team.name);
   await joinPage.goto();
   await joinPage.signUp();
 });
