@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from conftest import DatabaseUrls, run_as
+from conftest import DatabaseUrls, claims, run_as, sign
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
@@ -12,7 +12,6 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from test_auth import PUBLIC_KEY, bearer, claims, sign
 
 from prooflead.app import create_app
 from prooflead.config import Settings
@@ -64,11 +63,15 @@ def only_the_first_version(database_urls: DatabaseUrls) -> Iterator[None]:
 
 @pytest.fixture
 def app(make_settings: Callable[..., Settings], database_urls: DatabaseUrls) -> FastAPI:
-    return create_app(make_settings(database_url=database_urls.app, token_public_key=PUBLIC_KEY))
+    return create_app(make_settings(database_url=database_urls.app))
 
 
-def staff(role: str = "finance", mfa: bool = True) -> dict[str, str]:
-    return bearer(sign(claims(sub="staff-1", acc=None, role=None, staff=role, mfa=mfa)))
+def token_headers(**changes: object) -> dict[str, str]:
+    return {"authorization": f"Bearer {sign(claims(**changes))}"}
+
+
+def staff(role: str | None = "finance", mfa: bool = True) -> dict[str, str]:
+    return token_headers(sub="staff-1", acc=None, role=None, staff=role, mfa=mfa)
 
 
 def create(client: TestClient, **changes: object) -> Any:
@@ -83,7 +86,7 @@ def versions(client: TestClient) -> Any:
 
 
 def public_card(client: TestClient) -> Any:
-    response = client.get("/v1/rates", headers=bearer(sign(claims())))
+    response = client.get("/v1/rates", headers=token_headers())
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -450,7 +453,7 @@ ADMIN_ROUTES = [
     ],
 )
 def test_admin_routes_need_the_right_staff(
-    client: TestClient, method: str, path: str, role: str, mfa: bool, code: str
+    client: TestClient, method: str, path: str, role: str | None, mfa: bool, code: str
 ) -> None:
     body = {"card": CARD, "reason": "New email price"}
 
