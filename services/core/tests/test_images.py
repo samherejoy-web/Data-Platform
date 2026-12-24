@@ -75,7 +75,8 @@ def local(name: str) -> str:
         b'<?xml-stylesheet href="http://evil.example/x.css"?>' + svg(PATH),
         svg(PATH + '<h:script xmlns:h="http://www.w3.org/1999/xhtml">alert(1)</h:script>'),
         svg(PATH + '<g xml:base="https://evil.example/"/>'),
-        b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://evil.example/svg.dtd">' + svg(PATH),
+        b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://evil.example/svg.dtd">'
+        + svg(PATH),
     ],
 )
 def test_the_dangerous_parts_of_an_svg_go_away(data: bytes) -> None:
@@ -324,11 +325,15 @@ def test_a_side_of_4096_pixels_is_accepted() -> None:
 
 def big_png(width: int, height: int) -> bytes:
     def chunk(name: bytes, body: bytes) -> bytes:
-        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+        return (
+            struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+        )
 
     header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     # The pixel data is not valid. A decode would find that, so the size check must be first.
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", b"x") + chunk(b"IEND", b"")
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", b"x") + chunk(b"IEND", b"")
+    )
 
 
 @pytest.mark.parametrize("side", [5_000, 12_000, 60_000])
