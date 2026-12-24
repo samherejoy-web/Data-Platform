@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from prooflead.auth import TokenMiddleware
 from prooflead.config import Settings, load_public_key
 from prooflead.db import Database
 from prooflead.errors import add_error_handlers
@@ -77,7 +78,8 @@ def create_app(settings: Settings) -> FastAPI:
     # No public API documents: only health and brand routes can work without a token.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.database = database
-    app.state.token_key = load_public_key(settings.token_public_key)
+    # The last middleware runs first. So each refusal gets a request ID and a log line.
+    app.add_middleware(TokenMiddleware, key=load_public_key(settings.token_public_key))
     app.add_middleware(RequestMiddleware)
     add_error_handlers(app)
     app.include_router(views.router)

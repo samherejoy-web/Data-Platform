@@ -28,7 +28,7 @@ def routes(app: FastAPI) -> None:
         raise ApiError(409, "version_conflict", "The record changed.", {"version": "Old."})
 
 
-pytestmark = pytest.mark.usefixtures("routes")
+pytestmark = pytest.mark.usefixtures("routes", "signed_in")
 
 
 def test_unknown_error_hides_detail(client: TestClient) -> None:

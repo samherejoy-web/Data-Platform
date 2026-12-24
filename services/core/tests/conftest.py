@@ -1,10 +1,14 @@
 import asyncio
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import httpx2
+import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -34,6 +38,52 @@ def new_key_pair() -> tuple[Ed25519PrivateKey, str]:
     return private, public.decode()
 
 
+# The key pair of the web app in the tests.
+PRIVATE_KEY, PUBLIC_KEY = new_key_pair()
+
+
+@dataclass(frozen=True)
+class At:
+    """A time in seconds from now. The test calculates it when it makes the token."""
+
+    seconds: float
+    kind: type = int
+
+
+def claims(**changes: object) -> dict[str, Any]:
+    """The claims of a good token. A change with the value ... removes the claim."""
+    now = int(time.time())
+    values: dict[str, Any] = {
+        "iss": "prooflead-web",
+        "aud": "prooflead-core",
+        "sub": "user-1",
+        "acc": "a",
+        "role": "member",
+        "staff": None,
+        "mfa": False,
+        "iat": now,
+        "exp": now + 60,
+        "jti": uuid.uuid4().hex,
+    }
+    for name, value in changes.items():
+        values[name] = value.kind(now + value.seconds) if isinstance(value, At) else value
+    return {name: value for name, value in values.items() if value is not ...}
+
+
+def sign(payload: dict[str, Any], key: Ed25519PrivateKey = PRIVATE_KEY) -> str:
+    return jwt.encode(payload, key, algorithm="EdDSA")
+
+
+def signed(**changes: object) -> Callable[[httpx2.Request], httpx2.Request]:
+    """Client auth that signs a new token for each request, so that no token gets old."""
+
+    def add(request: httpx2.Request) -> httpx2.Request:
+        request.headers["authorization"] = f"Bearer {sign(claims(**changes))}"
+        return request
+
+    return add
+
+
 @pytest.fixture
 def make_settings() -> Callable[..., Settings]:
     def make(**overrides: object) -> Settings:
@@ -47,7 +97,7 @@ def make_settings() -> Callable[..., Settings]:
             "s3_bucket": "test-bucket",
             "s3_access_key": "test-access",
             "s3_secret_key": "test-secret",
-            "token_public_key": "",
+            "token_public_key": PUBLIC_KEY,
         }
         return Settings.model_validate(values | overrides)
 
@@ -63,6 +113,11 @@ def app(make_settings: Callable[..., Settings]) -> FastAPI:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def signed_in(client: TestClient) -> None:
+    client.auth = signed()
 
 
 @dataclass(frozen=True)

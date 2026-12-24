@@ -1,5 +1,7 @@
 """Who sends a request. The web app signs one short-lived token for each call.
 
+TokenMiddleware checks the token of each request before the application gets it.
+So a route is closed by default, and the service does not read a body without a token.
 Every failed check gives the same 401 answer. The code does not log the cause or the token.
 """
 
@@ -10,14 +12,19 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from starlette._utils import get_route_path  # The router uses this function.
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from prooflead.db import AccessContext, Role, StaffRole
-from prooflead.errors import ApiError
+from prooflead.errors import ApiError, error_response
 
 ISSUER = "prooflead-web"
 AUDIENCE = "prooflead-core"
 MAX_LIFETIME_SECONDS = 60
 CLOCK_TOLERANCE_SECONDS = 5
+# These paths, and all paths below them, need no token.
+OPEN_PATHS = ("/health", "/v1/brand/public")
 
 # Visible ASCII only. PostgreSQL refuses some other characters.
 _Id = Annotated[str, StringConstraints(pattern=r"^[!-~]{1,200}$")]
@@ -65,17 +72,55 @@ def _read(token: str, key: Ed25519PublicKey) -> _Claims:
     return _Claims.model_validate(payload)
 
 
-async def current(request: Request) -> AccessContext:
-    key: Ed25519PublicKey | None = request.app.state.token_key
-    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+def _authenticate(scope: Scope, key: Ed25519PublicKey | None) -> AccessContext | None:
+    """The context of a good token, or None."""
+    scheme, _, token = Headers(scope=scope).get("authorization", "").partition(" ")
     if key is None or scheme.lower() != "bearer":
-        raise _unauthorized()
+        return None
     try:
         claims = _read(token, key)
     except Exception:
         # A bad token can also cause errors that are not from PyJWT. All of them refuse access.
-        raise _unauthorized() from None
+        return None
     return AccessContext(claims.sub, claims.acc, claims.role, claims.staff, claims.mfa)
+
+
+def _is_open(path: str) -> bool:
+    # A full segment must match. "/healthz" is not below "/health".
+    return any(path == item or path.startswith(f"{item}/") for item in OPEN_PATHS)
+
+
+class TokenMiddleware:
+    """Refuses a request without a good token. It keeps the context in the request state."""
+
+    def __init__(self, app: ASGIApp, key: Ed25519PublicKey | None) -> None:
+        self.app = app
+        self.key = key
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # "lifespan" is the start and stop of the server. All other types are requests.
+        if scope["type"] == "lifespan" or _is_open(get_route_path(scope)):
+            await self.app(scope, receive, send)
+            return
+        ctx = _authenticate(scope, self.key)
+        if ctx is None:
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})  # Policy violation.
+                return
+            error = _unauthorized()
+            response = error_response(error.status, error.code, error.message)
+            await response(scope, receive, send)
+            return
+        scope.setdefault("state", {})["access"] = ctx
+        await self.app(scope, receive, send)
+
+
+async def current(request: Request) -> AccessContext:
+    # An open path has no context, so this dependency also refuses it.
+    ctx: AccessContext | None = getattr(request.state, "access", None)
+    if ctx is None:
+        raise _unauthorized()
+    return ctx
 
 
 Current = Annotated[AccessContext, Depends(current)]

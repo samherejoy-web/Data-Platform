@@ -53,7 +53,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def need_a_public_key(self) -> Self:
-        if self.env not in ("local", "test") and load_public_key(self.token_public_key) is None:
+        # Local work and tests can have no key. A value that is not a key is always a fault.
+        needed = self.env not in ("local", "test") or self.token_public_key != ""
+        if needed and load_public_key(self.token_public_key) is None:
             raise ValueError("Set PL_TOKEN_PUBLIC_KEY to an Ed25519 public key in PEM format")
         return self
 
