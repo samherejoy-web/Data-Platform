@@ -46,6 +46,8 @@ const generateCSP = (): string => {
 const unAuthenticatedRoutes = [
   '/api/health',
   '/api/auth/**',
+  // The proxy checks the session itself. It answers with JSON, not with the login page.
+  '/api/core/**',
   '/api/oauth/**',
   '/api/scim/v2.0/**',
   '/api/invitations/*',

@@ -101,7 +101,8 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
     name,
     email,
     password: await hashPassword(password),
-    emailVerified: invitation ? new Date() : null,
+    // Only an invitation by email shows that the user owns the address.
+    emailVerified: invitation?.sentViaEmail ? new Date() : null,
   });
 
   // Create team if user is not invited

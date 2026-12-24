@@ -50,3 +50,10 @@ export async function validateMembershipOperation(
     );
   }
 }
+
+// An admin must not make an owner with an invitation.
+export function validateInvitationRole(inviterRole: Role, role: Role) {
+  if (role === Role.OWNER && inviterRole !== Role.OWNER) {
+    throw new ApiError(403, 'Only an owner can invite an owner.');
+  }
+}

@@ -12,6 +12,7 @@ import {
 import { addTeamMember, throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { validateInvitationRole } from '@/lib/rbac';
 import { extractEmailDomain, isEmailAllowed } from '@/lib/email/utils';
 import { Invitation, Role } from '@prisma/client';
 import { countTeamMembers } from 'models/teamMember';
@@ -71,6 +72,8 @@ const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
     sentViaEmail: boolean;
     domains?: string;
   };
+
+  validateInvitationRole(teamMember.role, role);
 
   let invitation: undefined | Invitation = undefined;
 

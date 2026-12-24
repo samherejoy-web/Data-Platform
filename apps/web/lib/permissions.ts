@@ -26,6 +26,10 @@ export const availableRoles = [
     name: 'Member',
   },
   {
+    id: Role.BILLING,
+    name: 'Billing',
+  },
+  {
     id: Role.ADMIN,
     name: 'Admin',
   },
@@ -96,6 +100,16 @@ export const permissions: RolePermissions = {
     {
       resource: 'team',
       actions: ['read', 'leave'],
+    },
+  ],
+  BILLING: [
+    {
+      resource: 'team',
+      actions: ['read', 'leave'],
+    },
+    {
+      resource: 'team_payments',
+      actions: '*',
     },
   ],
 };
