@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from prooflead.auth import current
+from prooflead.auth import require_account
 from prooflead.db import AccessContext, Database
 from prooflead.errors import ApiError
 from prooflead.views.models import SavedView, ViewCreate, ViewOut, ViewUpdate
@@ -20,13 +20,7 @@ _LOCK_ACCOUNT = text("SELECT pg_advisory_xact_lock(hashtext('saved_views'), hash
 router = APIRouter(prefix="/v1/views")
 
 
-def account_context(ctx: Annotated[AccessContext, Depends(current)]) -> AccessContext:
-    if ctx.account_id is None:
-        raise ApiError(403, "forbidden", "Select an account first.")
-    return ctx
-
-
-Context = Annotated[AccessContext, Depends(account_context)]
+Context = Annotated[AccessContext, Depends(require_account())]
 
 
 async def account_session(request: Request, ctx: Context) -> AsyncIterator[AsyncSession]:

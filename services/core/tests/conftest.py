@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import TextClause, make_url, text
@@ -21,6 +23,15 @@ ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
 
 # Nothing listens on port 1, so every connection there fails at once.
 CLOSED = "127.0.0.1:1"
+
+
+def new_key_pair() -> tuple[Ed25519PrivateKey, str]:
+    """A new key pair for one test. The public key is PEM text."""
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return private, public.decode()
 
 
 @pytest.fixture

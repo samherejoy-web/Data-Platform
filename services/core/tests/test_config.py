@@ -3,6 +3,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from conftest import new_key_pair
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 from pydantic import ValidationError
 
 from prooflead.config import EXAMPLE_SECRETS, Settings
@@ -22,6 +25,7 @@ def production(make_settings: Callable[..., Settings], **overrides: object) -> S
         "migration_database_url": "postgresql+asyncpg://u:Rq7-long-random@db/prooflead",
         "s3_access_key": "Zk3-long-random",
         "s3_secret_key": "Mv9-long-random",
+        "token_public_key": new_key_pair()[1],
     }
     return make_settings(**(real | overrides))
 
@@ -88,3 +92,30 @@ def test_settings_repr_hides_secrets(make_settings: Callable[..., Settings]) -> 
     text = repr(production(make_settings))
 
     assert "long-random" not in text
+
+
+def rsa_public_key() -> str:
+    public = generate_private_key(public_exponent=65537, key_size=2048).public_key()
+    return public.public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+
+
+@pytest.mark.parametrize("env", ["staging", "production"])
+@pytest.mark.parametrize("key", ["", "not a key", rsa_public_key()], ids=["empty", "text", "rsa"])
+def test_production_needs_an_ed25519_public_key(
+    make_settings: Callable[..., Settings], env: str, key: str
+) -> None:
+    with pytest.raises(ValidationError, match="PL_TOKEN_PUBLIC_KEY"):
+        production(make_settings, env=env, token_public_key=key)
+
+
+def test_the_public_key_can_be_on_one_line(make_settings: Callable[..., Settings]) -> None:
+    one_line = new_key_pair()[1].replace("\n", "\\n")
+
+    assert production(make_settings, token_public_key=one_line).env == "production"
+
+
+@pytest.mark.parametrize("env", ["local", "test"])
+def test_local_work_needs_no_public_key(make_settings: Callable[..., Settings], env: str) -> None:
+    assert make_settings(env=env, token_public_key="").token_public_key == ""

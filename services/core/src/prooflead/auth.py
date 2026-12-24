@@ -1,10 +1,109 @@
-"""Who sends a request. The token checks do not exist yet, so no request gets access."""
+"""Who sends a request. The web app signs one short-lived token for each call.
 
-from fastapi import Request
+Every failed check gives the same 401 answer. The code does not log the cause or the token.
+"""
 
-from prooflead.db import AccessContext
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any, Self
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from fastapi import Depends, Request
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from prooflead.db import AccessContext, Role, StaffRole
 from prooflead.errors import ApiError
+
+ISSUER = "prooflead-web"
+AUDIENCE = "prooflead-core"
+MAX_LIFETIME_SECONDS = 60
+CLOCK_TOLERANCE_SECONDS = 5
+
+# Visible ASCII only. PostgreSQL refuses some other characters.
+_Id = Annotated[str, StringConstraints(pattern=r"^[!-~]{1,200}$")]
+_Time = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class _Claims(BaseModel):
+    # Strict: a claim of the wrong type is an error, not a value to convert.
+    model_config = ConfigDict(strict=True)
+
+    sub: _Id
+    jti: _Id
+    iat: _Time
+    exp: _Time
+    mfa: bool
+    acc: _Id | None = None
+    # A JSON string is never an enum instance, so these two fields are not strict.
+    role: Annotated[Role, Field(strict=False)] | None = None
+    staff: Annotated[StaffRole, Field(strict=False)] | None = None
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        if (self.acc is None) != (self.role is None):
+            raise ValueError("an account and a role go together")
+        if self.exp - self.iat > MAX_LIFETIME_SECONDS:
+            raise ValueError("the lifetime is too long")
+        return self
+
+
+def _unauthorized() -> ApiError:
+    return ApiError(401, "unauthorized", "Sign in to continue.")
+
+
+def _read(token: str, key: Ed25519PublicKey) -> _Claims:
+    # PyJWT checks the signature, the issuer, the audience and the clock.
+    payload = jwt.decode(
+        token,
+        key,
+        algorithms=["EdDSA"],
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        leeway=CLOCK_TOLERANCE_SECONDS,
+        options={"require": ["iss", "aud", "sub", "iat", "exp", "jti"], "strict_aud": True},
+    )
+    return _Claims.model_validate(payload)
 
 
 async def current(request: Request) -> AccessContext:
-    raise ApiError(401, "unauthorized", "Sign in to continue.")
+    key: Ed25519PublicKey | None = request.app.state.token_key
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if key is None or scheme.lower() != "bearer":
+        raise _unauthorized()
+    try:
+        claims = _read(token, key)
+    except Exception:
+        # A bad token can also cause errors that are not from PyJWT. All of them refuse access.
+        raise _unauthorized() from None
+    return AccessContext(claims.sub, claims.acc, claims.role, claims.staff, claims.mfa)
+
+
+Current = Annotated[AccessContext, Depends(current)]
+Dependency = Callable[[AccessContext], Coroutine[Any, Any, AccessContext]]
+
+
+def require_account(*roles: Role) -> Dependency:
+    """Needs an account. With roles, the user must have one of them."""
+
+    async def check(ctx: Current) -> AccessContext:
+        if ctx.account_id is None:
+            raise ApiError(403, "forbidden", "Select an account first.")
+        if roles and ctx.role not in roles:
+            raise ApiError(403, "forbidden", "Your role does not allow this.")
+        return ctx
+
+    return check
+
+
+def require_staff(*roles: StaffRole) -> Dependency:
+    """Needs a staff role and two-factor login. With no roles, each staff role passes."""
+
+    async def check(ctx: Current) -> AccessContext:
+        # The role check comes first: two-factor login does not help the wrong role.
+        if ctx.staff is None or (roles and ctx.staff not in roles):
+            raise ApiError(403, "forbidden", "Your role does not allow this.")
+        if not ctx.mfa:
+            raise ApiError(403, "mfa_required", "Use two-factor login to continue.")
+        return ctx
+
+    return check

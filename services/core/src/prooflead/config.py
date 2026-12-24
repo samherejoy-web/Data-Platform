@@ -3,6 +3,9 @@
 from typing import Literal, Self
 from urllib.parse import unquote, urlsplit
 
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,6 +19,18 @@ EXAMPLE_SECRETS = frozenset(
         "local-only-s3-secret-key",
     }
 )
+
+
+def load_public_key(pem: str) -> Ed25519PublicKey | None:
+    """The Ed25519 key in PEM text, or None if there is none.
+
+    The text "\\n" counts as a line break, so that the key fits on one line.
+    """
+    try:
+        key = load_pem_public_key(pem.replace("\\n", "\n").encode())
+    except (ValueError, UnsupportedAlgorithm):
+        return None
+    return key if isinstance(key, Ed25519PublicKey) else None
 
 
 class Settings(BaseSettings):
@@ -33,7 +48,14 @@ class Settings(BaseSettings):
     s3_bucket: str
     s3_access_key: SecretStr
     s3_secret_key: SecretStr
+    # Checks the tokens of the web app. Without it, no token passes.
     token_public_key: str = ""
+
+    @model_validator(mode="after")
+    def need_a_public_key(self) -> Self:
+        if self.env not in ("local", "test") and load_public_key(self.token_public_key) is None:
+            raise ValueError("Set PL_TOKEN_PUBLIC_KEY to an Ed25519 public key in PEM format")
+        return self
 
     @model_validator(mode="after")
     def reject_public_secrets(self) -> Self:
