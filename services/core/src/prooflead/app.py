@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from prooflead import audit_routes
 from prooflead.auth import TokenMiddleware
 from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
@@ -84,6 +85,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(brand.admin_router)
     app.include_router(fields.router)
     app.include_router(rates.router)
+    app.include_router(audit_routes.router)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:
