@@ -6,11 +6,10 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from conftest import DatabaseUrls, run_as, scalars
+from conftest import DatabaseUrls, run_as, scalars, signed
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from test_auth import PUBLIC_KEY, bearer, claims, sign
 
 from prooflead.app import create_app
 from prooflead.config import Settings
@@ -30,9 +29,10 @@ FIELD: dict[str, Any] = {
 STAFF = AccessContext("staff-1", None, None, StaffRole.superadmin, True)
 
 
-def token(**changes: object) -> dict[str, str]:
+def staff(**changes: object) -> Any:
+    """Client auth for a superadmin. A change makes a different person."""
     values: dict[str, object] = {"acc": None, "role": None, "staff": "superadmin", "mfa": True}
-    return bearer(sign(claims(**values | changes)))
+    return signed(**values | changes)
 
 
 USER: dict[str, object] = {"acc": "a", "role": "member", "staff": None, "mfa": False}
@@ -42,9 +42,8 @@ USER: dict[str, object] = {"acc": "a", "role": "member", "staff": None, "mfa": F
 def api(
     make_settings: Callable[..., Settings], database_urls: DatabaseUrls
 ) -> Iterator[TestClient]:
-    settings = make_settings(database_url=database_urls.app, token_public_key=PUBLIC_KEY)
-    with TestClient(create_app(settings)) as client:
-        client.headers.update(token())
+    with TestClient(create_app(make_settings(database_url=database_urls.app))) as client:
+        client.auth = staff()
         yield client
 
 
@@ -106,19 +105,19 @@ async def fill(database_urls: DatabaseUrls, count: int, filterable: bool = False
 def test_admin_routes_need_the_right_staff(
     api: TestClient, method: str, path: str, who: dict[str, object]
 ) -> None:
-    response = api.request(method, path, json={}, headers=token(**who))
+    response = api.request(method, path, json={}, auth=staff(**who))
 
     assert response.status_code == 403, response.text
 
 
 def test_operations_can_manage_fields(api: TestClient) -> None:
-    response = api.post(ADMIN, json=FIELD, headers=token(staff="operations"))
+    response = api.post(ADMIN, json=FIELD, auth=staff(staff="operations"))
 
     assert response.status_code == 201, response.text
 
 
 def test_the_field_list_needs_a_token(api: TestClient) -> None:
-    del api.headers["authorization"]
+    api.auth = None
 
     assert api.get("/v1/fields").status_code == 401
 
@@ -130,10 +129,10 @@ def test_create_and_read(api: TestClient) -> None:
     assert first | FIELD == first
     assert (first["storage"], first["status"], first["version"]) == ("attributes", "active", 1)
     assert (first["synonyms"], second["position"]) == (["Shoe", "Size"], first["position"] + 1)
-    response = api.get("/v1/fields", headers=token(**USER))
+    response = api.get("/v1/fields", auth=staff(**USER))
     assert response.status_code == 200
     assert response.json() == [first, second]
-    assert api.get("/v1/fields?entity=company", headers=token(**USER)).json() == []
+    assert api.get("/v1/fields?entity=company", auth=staff(**USER)).json() == []
 
 
 def test_users_see_only_visible_and_active_fields(api: TestClient) -> None:
@@ -141,7 +140,7 @@ def test_users_see_only_visible_and_active_fields(api: TestClient) -> None:
     hidden = create(api, key="hidden_one", visible=False)
     old = archive(api, create(api, key="old_one"))
 
-    assert api.get("/v1/fields", headers=token(**USER)).json() == [shown]
+    assert api.get("/v1/fields", auth=staff(**USER)).json() == [shown]
     assert api.get("/v1/fields").json() == [shown]
     assert api.get(ADMIN).json() == [shown, hidden]
     assert api.get(f"{ADMIN}?status=archived").json() == [old]
@@ -497,6 +496,13 @@ def test_coerce_accepts(field_type: str, raw: object, value: object) -> None:
 )
 def test_coerce_rejects(field_type: str, raw: object) -> None:
     value, error = coerce(field_type, raw)
+
+    assert value is None
+    assert error
+
+
+def test_coerce_does_not_fail_on_a_huge_number() -> None:
+    value, error = coerce("integer", 10**5000)
 
     assert value is None
     assert error

@@ -38,6 +38,9 @@ class _Invalid(Exception):
 
 
 def _text(raw: object) -> str:
+    # Python refuses to write a very long integer as text.
+    if isinstance(raw, int) and raw.bit_length() > 1000:
+        raise _Invalid("This number is too large.")
     if isinstance(raw, bool) or not isinstance(raw, str | int):
         raise _Invalid("This value is not text.")
     return clean_text(str(raw))
