@@ -213,5 +213,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "account_settings",
         "audit_log",
         "brand_versions",
+        "field_defs",
+        "rate_versions",
         "saved_views",
     ]
