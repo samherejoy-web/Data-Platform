@@ -1,0 +1,89 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x '/usr/local/py-utils/venvs/code-review-graph/bin/python' ]; then '/usr/local/py-utils/venvs/code-review-graph/bin/python' -P -m code_review_graph hook-update; elif command -v code-review-graph >/dev/null 2>&1; then code-review-graph hook-update; fi; cat >/dev/null || true",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat >/dev/null || true; if [ -x '/usr/local/py-utils/venvs/code-review-graph/bin/python' ]; then if git rev-parse --git-dir >/dev/null 2>&1; then '/usr/local/py-utils/venvs/code-review-graph/bin/python' -P -m code_review_graph status --repo \"$(git rev-parse --show-toplevel 2>/dev/null)\" || true; else echo 'Not a git repo, skipping'; fi; elif command -v code-review-graph >/dev/null 2>&1; then if git rev-parse --git-dir >/dev/null 2>&1; then code-review-graph status --repo \"$(git rev-parse --show-toplevel 2>/dev/null)\" || true; else echo 'Not a git repo, skipping'; fi; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "superpowers@superpowers-dev": true,
+    "document-skills@anthropic-agent-skills": true,
+    "example-skills@anthropic-agent-skills": true,
+    "ui-ux-pro-max@ui-ux-pro-max-skill": true,
+    "impeccable@impeccable": true,
+    "agent-browser@agent-browser": true,
+    "taskmaster@taskmaster": true,
+    "claude-mem@thedotmack": true,
+    "asd-ste100@asd-ste100-skill": true
+  },
+  "extraKnownMarketplaces": {
+    "superpowers-dev": {
+      "source": {
+        "source": "github",
+        "repo": "obra/superpowers"
+      }
+    },
+    "anthropic-agent-skills": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/skills"
+      }
+    },
+    "thedotmack": {
+      "source": {
+        "source": "github",
+        "repo": "thedotmack/claude-mem"
+      }
+    },
+    "ui-ux-pro-max-skill": {
+      "source": {
+        "source": "github",
+        "repo": "nextlevelbuilder/ui-ux-pro-max-skill"
+      }
+    },
+    "impeccable": {
+      "source": {
+        "source": "github",
+        "repo": "pbakaus/impeccable"
+      }
+    },
+    "agent-browser": {
+      "source": {
+        "source": "github",
+        "repo": "vercel-labs/agent-browser"
+      }
+    },
+    "taskmaster": {
+      "source": {
+        "source": "github",
+        "repo": "eyaltoledano/claude-task-master"
+      }
+    },
+    "asd-ste100-skill": {
+      "source": {
+        "source": "github",
+        "repo": "danyuchn/asd-ste100-skill"
+      }
+    }
+  }
+}

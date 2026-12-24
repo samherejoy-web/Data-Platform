@@ -1,0 +1,1077 @@
+================================================================================
+PROOFLEAD (working title) - MVP SPEC ADDENDUM v1.1
+Data providers, signal engine, suppression uploads, indexing and caching,
+AI orchestration (Groq), and graph layer (Neo4j)
+December 16, 2026 | Extends ProofLead_MVP_Spec.txt (v1.0)
+================================================================================
+
+HOW THIS ADDENDUM RELATES TO v1.0
+- v1.0 stays in force. Where this file conflicts with v1.0, this file wins and
+  the conflict is listed in Section 1.3.
+- Edge cases use new ID prefixes: [PV] providers, [SG] signals, [SU]
+  suppression uploads, [IX] indexing, [CA] caching, [GR] graph, [AI] LLM
+  orchestration, [LG] legal/provenance.
+- [CONFIRM] = verify with the vendor or counsel before relying on it.
+  [LEGAL] = needs a privacy or IP lawyer. Vendor prices and features were
+  checked in December 2026 and change often; re-check before budgeting.
+- As before, no document can guarantee "every" edge case. The weekly review
+  loop in v1.0 Section 17.5 applies to everything here.
+
+================================================================================
+1. DECISIONS AND SCOPE CHANGES
+================================================================================
+
+1.1 What you asked for and how it is handled
+    OpenWeb Ninja .......... YES. Jobs, Google search and Maps style data APIs.
+    Apify actors ........... YES, with a vetting rule (Section 3.4). Only
+                             actors whose target sites permit that use.
+    Exa ................... YES. Company/people search, monitors, list-building.
+    Parallel Web .......... YES. Search, Extract, Task, FindAll, Monitor,
+                             Entity Search.
+    Firecrawl ............. YES, for company websites and sources that permit
+                             crawling (Section 3.5).
+    Google dorks for
+    LinkedIn searches ..... NO (see 1.2).
+    Signal searches ....... YES, on permitted public sources (Section 4).
+    Suppression uploads ... YES: email, domain, LinkedIn person URL, LinkedIn
+                             company URL, company name (+ phone) (Section 5).
+    Indexing + caching .... YES (Sections 6 and 7).
+    Groq + orchestrator ... YES (Section 8).
+    Neo4j ................. YES, as a derived projection with a narrow job
+                             (Section 9).
+
+1.2 The one thing I left out, and why
+    Using Google dorks, Apify LinkedIn actors or any other method to pull
+    LinkedIn profile content breaches LinkedIn's terms, and LinkedIn has a
+    record of suing and cutting off companies that do this. It also tends to
+    get your own payment, hosting and marketplace accounts closed (Stripe,
+    AWS, data marketplaces vet this), and it contradicts the "data you can
+    defend" promise of the product. Automated Google queries also breach
+    Google's terms unless done through an official or licensed API.
+    What replaces it:
+      - LinkedIn profile and company URLs are used ONLY as identifiers you
+        already hold or that a customer uploads (matching, dedupe,
+        suppression). The system never fetches LinkedIn pages.
+      - Role-change and hiring signals come from permitted sources: job
+        aggregators through licensed APIs (OpenWeb Ninja JSearch), company
+        career and newsroom pages (Firecrawl), news and press (Exa, Parallel),
+        funding and filings, and customer-provided CRM data (Phase 2).
+      - If you later want LinkedIn-derived data, use LinkedIn's official
+        partner programs or a licensed provider with contract rights.
+    Ask your lawyer before changing this rule [LEGAL].
+
+1.3 Conflicts with v1.0 and their resolution
+    - v1.0 Section 1.4 "no scraping of third-party sites": narrowed to "no
+      scraping of sites whose terms forbid it, and never LinkedIn". Permitted
+      sources are tracked in a Source Registry (Section 3.3).
+    - v1.0 Section 9 (suppression): extended with account-level lists and new
+      match types (Section 5). Global rules from v1.0 remain unchanged.
+    - v1.0 Section 3 (architecture): extended with provider adapters, a
+      signal engine, AI layer, cache layer and graph projection (Section 2).
+
+================================================================================
+2. UPDATED ARCHITECTURE
+================================================================================
+
+2.1 Diagram (new parts marked *)
+
+   Web app | Public API | MCP server
+                |
+         API gateway (auth, limits, idempotency)
+                |
+   +------------+------------------------------------------------+
+   |  CORE SERVICE (as v1.0)                                     |
+   |  + suppression v2 service *                                 |
+   |  + taxonomy and title service *                             |
+   |  + signal service *                                         |
+   +--+---------+----------+----------+-----------+--------------+
+      |         |          |          |           |
+  PostgreSQL  OpenSearch  Redis     Neo4j *     Object store
+  (system of  (search +   (cache *,  (graph      (uploads, raw
+   record)     vectors *)  queues)   projection)  snapshots)
+                              |
+        ORCHESTRATOR * (Temporal or similar durable workflows)
+          |            |             |               |
+   Provider layer *  AI layer *   Verification    Graph/Index sync
+   (adapters:        (Groq via    (v1.0)          (outbox consumers)
+   OpenWeb Ninja,    gateway,
+   Apify, Exa,       prompts,
+   Parallel,         evals)
+   Firecrawl)
+
+2.2 New principles
+    2.2.1 System of record stays PostgreSQL. OpenSearch, Redis and Neo4j are
+          derived stores that can be rebuilt from Postgres plus the event log.
+    2.2.2 LLMs classify, extract and rank. They NEVER create contact data
+          (emails, phones, names, titles) that is then sold. Any value an LLM
+          produces needs a source URL or an existing record behind it.
+    2.2.3 Web-found personal contact details are not auto-added to the
+          sellable dataset (Section 10).
+    2.2.4 Every external call goes through one gateway with a budget, cache,
+          circuit breaker, log and kill switch.
+    2.2.5 Suppression applies to every derived store and every provider call
+          (we do not send suppressed people's data to search vendors).
+
+================================================================================
+3. PROVIDER LAYER
+================================================================================
+
+3.1 Role of each provider (what to use it for)
+
+   PROVIDER        USE FOR                                   AVOID USING FOR
+   --------------  ----------------------------------------  --------------------
+   OpenWeb Ninja   Job postings and salary signals (JSearch  LinkedIn content;
+   (and Apify      via Google for Jobs aggregation; listed   anything that
+   listing of it)  from about $0.75 per 1,000 requests on    needs guaranteed
+                   Apify, verify current price); Google      accuracy without
+                   search and Maps style business data.      cross-checking.
+   Exa             Company and people search by plain        Exact structured
+                   language, news and launch monitors,       filters, total
+                   list-building; typical Search about $7    counts, pagination
+                   per 1,000 requests, deep about $12;       (the API is
+                   Monitors for scheduled watches; contact   semantic, not
+                   enrichment is sold per email and phone.   SQL-like).
+   Parallel Web    Fast search (Fast mode about $1 per       Large exact-count
+                   1,000), Extract for full page content,    queries.
+                   Task for structured research per row,
+                   FindAll for dataset building, Monitor
+                   for change alerts with webhooks, Entity
+                   Search for people and company lookups.
+   Firecrawl       Scrape, map and crawl of company sites,   Sites that forbid
+                   career pages, newsrooms, press pages,     it; login walls.
+                   into clean text for extraction.
+   Apify actors    Gaps the above do not cover (for example  LinkedIn actors;
+                   business directories that permit use).    unvetted actors.
+
+   Cost anchors: Exa sells email enrichment at about $0.02 per email and
+   phone enrichment at about $0.07 per number. Your own verified-record
+   prices must compare well against that, and you should check whether
+   buying from them is ever cheaper than verifying your own records.
+   [CONFIRM all prices before modelling margins.]
+
+3.2 Adapter interface (all providers implement the same contract)
+    ProviderPort:
+      capabilities(): [SEARCH, EXTRACT, MONITOR, JOBS, COMPANY, PEOPLE]
+      call(request, budget_token, trace_id) -> NormalizedResult
+      estimate_cost(request) -> micros
+      health() -> OK | DEGRADED | DOWN
+    NormalizedResult: items[], each with
+      {entity_type, entity_hints, url, fetched_at, provider, provider_call_id,
+       license_class, text_excerpt (max 500 chars), raw_ref (object store key),
+       confidence_hint}
+    Raw responses are stored (encrypted, 30-day retention) for audit and
+    debugging, never exposed to buyers.
+
+3.3 Source Registry (the legal control point)
+    Table: sources(domain, allowed_use, tos_class, robots_policy, rate_limit,
+    last_reviewed_at, reviewer, notes).
+    tos_class: ALLOWED, ALLOWED_API_ONLY, RESTRICTED, FORBIDDEN.
+    Rules:
+      - A crawl or scrape task for a domain not in the registry as ALLOWED
+        is rejected.
+      - FORBIDDEN list at launch includes linkedin.com (all subdomains) and
+        any site the lawyer flags.
+      - Registry changes need a reviewer and an audit log entry.
+      - Source-level purge: a function that removes all stored signals,
+        excerpts and snapshots from a domain on request or after a complaint.
+
+3.4 Apify actor vetting checklist (each actor must pass before use)
+    [ ] Target site is ALLOWED in the Source Registry.
+    [ ] Actor maintainer, update history and usage are reviewed; pinned to a
+        specific build; no auto-update.
+    [ ] Output schema mapped to NormalizedResult.
+    [ ] Cost per run capped; run time capped; memory capped.
+    [ ] No credentials of yours are stored inside third-party actors.
+    [ ] Actor does not collect personal data beyond what the use case needs.
+
+3.5 Crawling rules (Firecrawl and any crawler)
+    - Identify the user agent with contact info; honour robots.txt and site
+      terms unless a written permission exists [verify tool defaults].
+    - Per-domain concurrency of 1 and a delay of at least 2 seconds, adaptive
+      on 429 or 5xx responses.
+    - Incremental crawling by content hash; do not refetch unchanged pages.
+    - Max depth and page counts per task; no crawling of search result pages
+      of third-party sites.
+    - Store excerpts and extracted facts with the source URL, not whole copies
+      of copyrighted pages [LEGAL].
+
+3.6 Routing, failover and cost control
+    - Routing table by task type: company news -> Exa then Parallel; job
+      signals -> OpenWeb Ninja; page content -> Parallel Extract then
+      Firecrawl; monitors -> Exa or Parallel by cost per watch.
+    - Failover when health() is DOWN or error rate over 20 percent for 5
+      minutes; fall back to the next provider and flag results with the
+      fallback source.
+    - Budgets: per provider per day, per workflow run, per customer (for
+      on-demand signals). Hitting a budget pauses non-critical work first.
+    - Search-result cache TTLs (Section 7).
+
+3.7 Edge cases
+    [PV-E01] Provider returns an empty or partial result: treated as "no
+             evidence", never as "no such person or event".
+    [PV-E02] Provider pricing changes or free tier ends: budgets use
+             estimate_cost() from live pricing config; alert when actual
+             cost deviates more than 20 percent from the estimate.
+    [PV-E03] Rate limits (429): exponential backoff with jitter; per-provider
+             token buckets; queue instead of dropping.
+    [PV-E04] Provider outage mid-workflow: workflow retries later, activity
+             results are persisted so completed steps are never repeated.
+    [PV-E05] Two providers disagree (different headcounts, different dates):
+             store both with provider tags; choose by a documented precedence;
+             show lower confidence when they disagree by over 20 percent.
+    [PV-E06] Provider terms change or the vendor adds restrictions: contract
+             review calendar; kill switch per provider.
+    [PV-E07] Webhooks from monitors arrive late, duplicated or out of order:
+             verify signatures; dedupe by event id plus content hash;
+             order by event timestamp, not arrival time.
+    [PV-E08] Vendor leaks our queries (they see names and companies): send
+             minimum data, prefer company-level queries, use zero-retention
+             plans where available, sign DPAs [LEGAL] (Section 10).
+    [PV-E09] Vendor returns content in another language or script: language
+             detected; processed in-language or translated with a flag.
+    [PV-E10] Response bigger than limits (huge pages, PDFs): size caps,
+             truncated with a flag, extraction in chunks.
+    [PV-E11] Extracted text contains hidden instructions aimed at the AI
+             layer: handled by AI guardrails (Section 8.5).
+    [PV-E12] SSRF and redirect abuse in user-supplied URLs (for custom
+             signal watches): only registry-allowed domains, public IPs
+             only, no redirects to private ranges.
+    [PV-E13] Secrets: provider API keys in a secrets manager, rotated
+             quarterly, scoped per environment; staging uses separate keys
+             with low budgets.
+
+================================================================================
+4. SIGNAL ENGINE
+================================================================================
+
+4.1 Signal types for MVP (company-level first, person-level only from
+    permitted sources)
+    S1 HIRING_SURGE ........ job postings for a role family rise (OpenWeb Ninja)
+    S2 LEADERSHIP_CHANGE ... press/newsroom/company site announcements
+    S3 FUNDING ............. funding news
+    S4 EXPANSION ........... new office, new GCC unit, new city
+    S5 TECH_ADOPTION ....... mentions of tools in job posts and company pages
+    S6 REGULATORY_EVENT .... notices, tenders (public sources)
+    (More types in Phase 2. Each has a definition, examples and a golden test
+    set before launch.)
+
+4.2 Pipeline (each stage is an orchestrator activity)
+    collect -> normalise -> dedupe -> extract (AI, schema-bound) ->
+    entity-resolve to company_id (or person_id if allowed) -> score ->
+    store SignalEvent -> index + graph sync -> notify watchers
+
+    SignalEvent: id, type, company_id, person_id (nullable), occurred_at (date
+    of event), detected_at, source_url, source_domain, provider, excerpt (max
+    300 chars), extracted_facts_json, confidence (0-100), model_version,
+    evidence_hash, status (ACTIVE, STALE, RETRACTED).
+
+    Scoring: confidence = source reliability weight x extraction confidence x
+    recency factor x corroboration bonus (two independent sources). Weights
+    live in a table and are reviewed monthly.
+
+4.3 Freshness and expiry
+    Each type has a time-to-live: HIRING_SURGE 30 days, FUNDING 180 days,
+    LEADERSHIP_CHANGE 365 days, others by policy. Expired signals become
+    STALE and drop out of default results.
+
+4.4 Edge cases
+    [SG-E01] Same story syndicated on 50 sites: cluster by title similarity
+             and entity; count as one event with many sources.
+    [SG-E02] Rumours, speculation or opinion pieces ("may raise"): extraction
+             requires an explicit fact marker, otherwise discarded or marked
+             RUMOUR with low confidence.
+    [SG-E03] Date ambiguity ("last quarter", "3 days ago", 12/05 as day/month
+             versus month/day): resolve against the page's publish date and
+             locale; if unresolved, store detected_at only and mark
+             occurred_at unknown.
+    [SG-E04] Contradictory signals (layoffs and hiring in the same company):
+             both kept; UI shows both; no merging into a single "health"
+             score.
+    [SG-E05] Company name collisions ("Apple", "Meta", "Zoho" brand versus
+             a local firm): entity resolution requires domain or two
+             corroborating fields; otherwise the signal is parked in a
+             review queue.
+    [SG-E06] Retracted or corrected news: monitor sources for edits; a
+             retraction marks the signal RETRACTED and notifies subscribers.
+    [SG-E07] Paywalled or JS-heavy pages: Extract/Firecrawl with fallbacks;
+             if still unreadable, keep only the headline and URL.
+    [SG-E08] Non-English sources (Hindi, regional languages): language
+             detection; extraction in-language by the model; translated
+             excerpts flagged.
+    [SG-E09] Job postings repeated across boards: dedupe by company,
+             normalised title, location and posting text hash.
+    [SG-E10] Evergreen or recycled postings and ghost jobs: freshness test
+             (posted date, repost frequency); low confidence for old
+             reposts.
+    [SG-E11] Satire, fake news, press-release spam: source reliability tiers;
+             unknown domains start low and need corroboration.
+    [SG-E12] Signal about a suppressed company or person (account-level or
+             global): never delivered to that account (or anyone for global
+             suppression).
+    [SG-E13] Signals that reveal sensitive personal facts (health, family,
+             legal troubles of individuals): excluded by classifier and
+             review; the product does not track private individuals' lives.
+    [SG-E14] High-volume bursts (one big event): queue with backpressure;
+             budgets keep spending bounded.
+    [SG-E15] Time zones: occurred_at stored as a date plus source time zone;
+             all comparisons in UTC.
+    [SG-E16] Monitors that never fire: heartbeat check (a no-event watch is
+             verified with a periodic test query).
+    [SG-E17] Customer-created watches (their own accounts): cap per plan;
+             deduplicate identical watches across customers to reduce cost
+             (shared watch, separate subscriptions).
+    [SG-E18] Alert fatigue: digest mode, per-customer rate limits, minimum
+             confidence threshold.
+
+================================================================================
+5. SUPPRESSION v2 (uploads and matching)
+================================================================================
+
+5.1 Two scopes
+    GLOBAL (compliance): from data subjects, DROP, India requests, legal.
+        Hashed, append-only, applies to everyone (v1.0 Section 9).
+    ACCOUNT (customer-owned): a customer's own do-not-contact lists (existing
+        customers, competitors, past opt-outs, partners). Applies ONLY to that
+        account's searches, downloads, API and MCP calls. It cannot change
+        what other accounts see. (Reason: stops a competitor from suppressing
+        your whole dataset, and keeps the legal meaning of global entries
+        clean.)
+    Optional: a customer may submit an upload as a "data subject request
+    batch" which goes to the compliance queue for verification before
+    becoming GLOBAL.
+
+5.2 Supported key types
+    EMAIL .............. user@acme.com
+    DOMAIN ............. acme.com, @acme.com, *.acme.com
+    LINKEDIN_PERSON .... linkedin.com/in/<handle>
+    LINKEDIN_COMPANY ... linkedin.com/company/<slug> (also /school, /showcase)
+    COMPANY_NAME ....... free text
+    PHONE (extra) ...... E.164 or local format
+    Mixed files are allowed; each row is auto-typed (with confidence) and the
+    user confirms ambiguous rows in a preview.
+
+5.3 Canonicalisation per type
+    EMAIL: trim; lowercase domain; NFC; remove zero-width characters; keep
+        plus-tags but ALSO match the base address (name+tag@ matches name@) as
+        a configurable option (default ON for suppression).
+    DOMAIN: lowercase; strip scheme, path, "www."; accept "@acme.com" and
+        "*.acme.com"; IDN to punycode; reduce to registrable domain using the
+        Public Suffix List; option "include subdomains" default ON.
+        Guard: free-mail and shared domains (gmail.com, yahoo.com, outlook.com,
+        rediffmail.com, proton.me, icloud.com...) are BLOCKED as DOMAIN
+        suppressions (it would wipe out huge unrelated sets). The user is told
+        to upload individual emails instead.
+    LINKEDIN_PERSON: accept any of www., in., uk., m. subdomains and
+        locale prefixes; lowercase the handle; percent-decode unicode; strip
+        query string, fragment, trailing slash and tracking parameters; keep
+        only the "/in/<handle>" part. Numeric or encoded IDs (e.g. ACoAA...)
+        stored as a separate key type.
+    LINKEDIN_COMPANY: canonical "/company/<slug>"; "/school/" and "/showcase/"
+        mapped to their type with a note; numeric company IDs supported.
+    COMPANY_NAME: casefold; Unicode normalise; strip punctuation; remove legal
+        suffix noise (Pvt, Ltd, Private Limited, Inc, LLC, LLP, Corp, GmbH);
+        collapse spaces; keep an "original" copy. Alias table lets a customer
+        add alternate names.
+    PHONE: parse to E.164 using the contact's likely country (India default
+        for 10-digit 6-9 mobiles when the account's market is India; else
+        reject as ambiguous).
+
+5.4 Match levels for company names
+    L1 DOMAIN or registry ID match ........... auto-suppress
+    L2 LINKEDIN_COMPANY URL match ............ auto-suppress
+    L3 exact normalised name + same country .. auto-suppress
+    L4 fuzzy name (similarity over threshold)  -> NOT auto; shown in a review
+        list with samples; customer accepts or rejects per row. Setting
+        "aggressive mode" auto-suppresses L4 matches (account can switch it
+        on knowingly).
+    Optional "include subsidiaries and brands" uses the graph (Section 9) with
+    a depth limit of 3.
+    Recommendation shown in the UI: add the company's domain next to its
+    name; a name alone is the weakest key.
+
+5.5 Upload flow
+    1. Upload CSV, XLSX, TXT (one per line) or paste; up to 50 MB or 2 million
+       rows in the MVP (larger via signed upload for enterprise).
+    2. Streaming parser detects delimiter, encoding and header; maps columns.
+    3. Auto-typing of each cell; invalid rows reported with line numbers.
+    4. DRY RUN: counts by key type, number of records that WOULD be
+       suppressed (per type), sample of matches, ambiguous items, warnings
+       (free-mail domains, very common company names).
+    5. Confirm -> list version N created (immutable). Materialisation job runs
+       (Section 5.6). Old versions are kept for undo for 30 days.
+    6. Customer can download the list back, rename, delete, or replace it
+       (replace = new version).
+    7. Every action is audit-logged (who, when, version, row counts).
+
+5.6 Performance design
+    - Small lists (under 50k keys): keys held in Redis sets per account and
+      applied as an OpenSearch terms/must_not clause plus a delivery-time
+      check.
+    - Large lists: a materialisation worker joins keys to records
+      (email_hash, domain, company_id, linkedin hash) and writes the matched
+      record ids to a per-account suppression bitmap (roaring bitmap) in
+      Postgres/Redis. Search applies it as a filter; delivery re-checks the
+      raw keys.
+    - Incremental updates: when new records are ingested or merged, only the
+      new rows are matched against active lists (change-driven), not a full
+      rejoin.
+    - Per-account cache of "suppression version" in each cache key so any
+      change invalidates dependent cached results instantly.
+    - Account-level plaintext keys are stored encrypted (they are the
+      customer's own data and needed to show them what they uploaded); GLOBAL
+      entries stay hashed only.
+
+5.7 Edge cases
+    [SU-E01] Same key in many rows or lists: dedupe; the strongest scope wins.
+    [SU-E02] Conflict between customer lists (A suppresses acme.com, B
+             "allows" it): suppression always wins; there is no allow-override
+             at the account level in the MVP.
+    [SU-E03] Upload during an active download job: job pins the suppression
+             version at selection time, but the delivery-time check uses the
+             LATEST version, so newly uploaded suppressions still apply.
+    [SU-E04] Huge or malicious files: size caps, row caps, zip-bomb
+             protection, no formulas executed, CSV injection escaped on any
+             re-export, parsing in an isolated worker.
+    [SU-E05] Mixed junk (names, phone numbers, "N/A", headers repeated): row
+             level errors; valid rows continue; error report downloadable.
+    [SU-E06] Emails with display names ("Asha <asha@x.com>"), angle brackets,
+             mailto: prefixes, trailing punctuation: cleaned and logged.
+    [SU-E07] Domain written with a path or protocol: reduced to the domain.
+    [SU-E08] A domain that belongs to a large parent with many brands:
+             warning with the number of affected records and companies;
+             confirmation required above a threshold (default 10,000
+             records).
+    [SU-E09] LinkedIn URL that has been renamed, redirected or deleted:
+             we cannot resolve it without fetching LinkedIn (which we do not
+             do). We match on the stored handle and any aliases we already
+             hold; the report shows "unmatched" rather than pretending.
+    [SU-E10] Company LinkedIn URL with no company in our data: stored for
+             future matches; counts as 0 matches today.
+    [SU-E11] Company name with many matches ("Global Solutions Pvt Ltd"):
+             L3/L4 rules apply; warn with sample.
+    [SU-E12] Names in non-Latin scripts or transliteration variants: stored
+             both ways; matching uses transliteration plus alias list.
+    [SU-E13] Customer uploads a list belonging to their client (agency use):
+             workspaces support separate lists per client; lists never cross
+             workspaces.
+    [SU-E14] Employee leaves the customer organisation: lists belong to the
+             organisation account, not the user.
+    [SU-E15] Deleting a list: records become available again after
+             re-materialisation; deletion requires owner or admin and is
+             audit logged. A "compliance hold" type of list can be marked
+             undeletable by the customer owner.
+    [SU-E16] Replace vs append: choice offered; replacement shows a diff
+             (added, removed) before confirm.
+    [SU-E17] The same person with several identifiers (email A, LinkedIn URL
+             B): suppressing one expands to the merged person's linked
+             identifiers (as v1.0 F7-E02), for account lists too.
+    [SU-E18] Race: record ingested after list upload and delivered before the
+             incremental matcher runs: delivery-time raw-key check closes the
+             gap (INV-1 extends to account lists).
+    [SU-E19] Large list change causes heavy re-indexing: materialisation is
+             rate limited and incremental; a banner shows "applying (x
+             percent)"; in the meantime, delivery-time checks keep results
+             safe, search may briefly show suppressed items only to the
+             account's own count estimates, never contact details.
+    [SU-E20] Counts: preview counts for suppressed records are visible to the
+             customer, but never reveal suppressed records' contact fields.
+    [SU-E21] API and MCP: same enforcement; agent keys inherit the account's
+             lists; list management requires a separate scope.
+    [SU-E22] Rate limits and abuse: max lists per account, max uploads per
+             day; repeated huge uploads (probing our data through
+             before/after counts) are throttled and logged [PV abuse].
+    [SU-E23] Probing attack: an adversary uploads many single-key lists to
+             learn whether a person is in our data. Counts for lists below a
+             threshold are bucketed ("fewer than 10 matches") and
+             rate-limited.
+
+================================================================================
+6. INDEXING (OpenSearch and PostgreSQL)
+================================================================================
+
+6.1 PostgreSQL indexes (system of record)
+    - btree: records(email_hash), record_phones(e164),
+      companies(domain_primary), companies(registry_id).
+    - partial indexes WHERE status = 'ACTIVE'.
+    - hash index or btree on linkedin_url_hash.
+    - composite (country_code, company_id, seniority) for facet backfills.
+    - GIN trigram index on normalised company names for L3/L4 matching (pg_trgm).
+    - partition records by country_code, then hash; BRIN on created_at for
+      append-heavy tables (events, ledger).
+    - autovacuum tuned for hot tables; analyze after bulk loads.
+
+6.2 OpenSearch index design
+    - Alias "records_current" -> versioned index "records_v{n}". Reindex into
+      v{n+1} and swap the alias (blue/green). No in-place mapping changes.
+    - One document per sellable record, denormalised: company fields, title
+      fields, seniority, department, industry, city, country, flags,
+      confidence band, last_verified_at, source_class, signal summary,
+      account-independent fields only.
+    - Not indexed: raw contact values (email, phone). Only hashes and flags
+      (has_verified_email, line_type) are searchable. Contact values are read
+      from Postgres at delivery time (reduces exposure and speeds the index).
+    - Fields: keyword for filters (country, seniority, department,
+      industry_code), text with analysers for company and title,
+      edge-ngram subfield for autocomplete, synonyms filter for titles and
+      industries (loaded from the taxonomy table, versioned).
+    - Vector field for company descriptions (not people) for niche and
+      lookalike targeting, hybrid ranking of BM25 plus vector [CONFIRM
+      embedding provider and dimensions].
+    - Routing by country (or shard group) so most queries touch fewer shards.
+    - Sorting by confidence then freshness; "search_after" cursors, never deep
+      "from/size" paging; counts capped (for example "10,000+") unless an
+      exact count is requested via an async job.
+    - Refresh interval 30 seconds in production (bulk loads set it to -1 and
+      restore). Force-merge old read-only indices. Lifecycle policies for
+      signals and logs.
+    - Account-level suppression applied as a filter (terms lookup or bitmap
+      filter), never by post-filtering after paging (which breaks counts and
+      page sizes).
+
+6.3 Taxonomies (important for niche targeting)
+    TITLE: raw_title -> {normalised_title, seniority, department, function
+        tags, confidence, model_version}. Seniority levels: C-level, VP,
+        Director, Manager, Senior IC, IC, Intern, Unknown.
+    INDUSTRY: internal taxonomy mapped to a standard code set (for example
+        NAICS and SIC; India NIC mapping for India firms) [CONFIRM mapping
+        source and licences].
+    KEYWORDS/NICHE: curated tags (for example "digital lending", "EV
+        charging", "healthtech SaaS") with synonyms, assigned to companies by
+        rules plus AI extraction from company descriptions; every tag keeps
+        evidence (source URL or text snippet).
+    All taxonomy tables are versioned. A new version triggers an index and
+    cache rebuild plan (Section 7.4).
+
+6.4 Edge cases
+    [IX-E01] Title synonyms and abbreviations ("VP Eng", "SVP - Engg",
+             "Head of Engineering (India)"): rules first, then cached AI
+             normalisation; low-confidence ones flagged "approximate".
+    [IX-E02] Same title means different seniority by company size: a size-aware
+             adjustment table (for example "Manager" at a 5-person firm).
+    [IX-E03] Titles in Hindi or mixed scripts: language detection, stored raw,
+             mapped via transliteration table or AI fallback.
+    [IX-E04] Empty or junk titles ("--", "Self", "Freelance"): seniority
+             UNKNOWN; excluded from title-based niche searches by default.
+    [IX-E05] Reindex while live traffic runs: blue/green with dual write during
+             the switch; verify doc counts and sample queries before swapping;
+             rollback by flipping the alias back.
+    [IX-E06] Index drift (a record exists in Postgres but not in OpenSearch,
+             or vice versa): nightly reconciliation by id ranges and hashes;
+             discrepancies repaired automatically and counted (alert above a
+             threshold). Suppressed records found in the index are removed at
+             once (INV-8).
+    [IX-E07] Mapping explosions from free-form fields: strict mappings; no
+             dynamic fields.
+    [IX-E08] Very broad queries (no filter) or extremely selective ones
+             (zero results): broad queries rejected with guidance; zero
+             results return "closest filters" suggestions.
+    [IX-E09] Hot shards or skew (a huge country or company): routing keys and
+             shard sizing reviewed; segment replicas.
+    [IX-E10] Index size and memory: only searchable fields are indexed;
+             track heap and disk; plan capacity per 10 million records.
+    [IX-E11] Analyser changes alter results: freeze analysers per index
+             version; run query regression tests before the alias swap.
+    [IX-E12] Relevance for ties: deterministic tie-break (record id) so
+             pagination is stable.
+    [IX-E13] Autocomplete abuse (enumerating names via the prefix endpoint):
+             autocomplete returns taxonomy terms (titles, industries,
+             keywords), never person or company-contact data, and is rate
+             limited.
+
+================================================================================
+7. CACHING (Redis and edge)
+================================================================================
+
+7.1 Principles
+    - Cache descriptions of the world (taxonomies, facet counts, provider
+      results), not decisions (suppression, gates, credits).
+    - PERSONAL DATA is not cached in shared caches. Contact values appear
+      only inside short-lived encrypted job outputs.
+    - Every key carries a version: taxonomy_version, formula_version,
+      suppression_version (for account-scoped results).
+
+7.2 What to cache and how
+
+   DATA                        KEY SHAPE                       TTL / INVALIDATION
+   --------------------------  ------------------------------  ---------------------
+   Title normalisation         tn:{taxv}:{hash(raw_title)}     90 days; version bump
+   Industry mapping            ind:{taxv}:{code}               until taxonomy bump
+   Keyword/niche tag lists     kw:{taxv}:{tag}                 until taxonomy bump
+   Autocomplete (titles,       ac:{taxv}:{type}:{prefix}       1 day
+   industries, tags)
+   Facet counts (top filters)  fc:{indexv}:{hash(filters)}     15 min; rebuilt by job
+                                                               for top 1,000 combos
+   Company profile cards       co:{company_id}:{ver}           1 hour
+   (no contact details)
+   Provider search results     pv:{provider}:{hash(query)}     news 6h, jobs 12h,
+                                                               company facts 7d
+   LLM outputs                 llm:{task}:{model}:{prompt_ver} 30-90 days
+                               :{hash(input)}
+   Signal summaries per        sg:{company_id}:{ver}           until a new signal
+   company
+   Rate-limit counters         rl:{key}:{window}               window length
+   Verification results        vr:{type}:{hash(value)}         30 days (as v1.0)
+   (status only)
+   Search result pages         sr:{indexv}:{suppv}:{acct}:     60 seconds
+   (IDs only, no PII)          {hash(query+cursor)}
+
+7.3 Techniques
+    - Single-flight (request coalescing) per key to stop stampedes.
+    - TTL jitter (plus or minus 10 percent) to avoid synchronized expiry.
+    - Stale-while-revalidate for non-critical data (facets, autocomplete).
+    - Negative caching for "not found" with a short TTL (5 minutes) so misses
+      do not hammer providers or the model.
+    - Two tiers: in-process LRU (hot taxonomy) plus Redis. Redis cluster with
+      memory policy "volatile-lru"; separate logical caches for hot data and
+      queues so a flush of one never kills the other.
+    - Warm-up job after deploys and taxonomy releases.
+    - Compression for large values; max value size 512 KB.
+
+7.4 Invalidation
+    - Taxonomy release: bump taxonomy_version (keys change automatically);
+      background job recomputes top facets and re-normalises titles that
+      changed; old keys expire.
+    - Suppression change: account suppression_version bump invalidates
+      account-scoped keys immediately; GLOBAL suppression events trigger a
+      targeted purge by record id (reverse lookup set per record for cached
+      result lists, or a short TTL on result pages as the safety net).
+    - Index swap: indexv in keys makes old data unreachable.
+    - Manual purge tools for operators, with audit log.
+
+7.5 Edge cases
+    [CA-E01] Cached result contains a person suppressed a second ago: result
+             pages hold IDs only and the delivery/render path re-checks
+             suppression; cache TTL is 60 seconds at most.
+    [CA-E02] Cache poisoning via user-supplied values (titles, queries): keys
+             are hashes of normalised input; values validated before storing.
+    [CA-E03] Redis outage: the system degrades to direct database reads with
+             rate limits; gateway-level circuit breaker prevents overload;
+             provider calls fall back to no-cache mode only with budgets
+             enforced.
+    [CA-E04] Memory pressure: eviction order defined; critical queues are not
+             in the evictable cache.
+    [CA-E05] Thundering herd after cache flush: warm-up plus single-flight.
+    [CA-E06] Multi-tenant leakage (account A sees account B's filtered
+             results): account id and suppression version are mandatory key
+             parts for any account-affected value; tests assert it.
+    [CA-E07] Clock skew affecting TTL: Redis server time only.
+    [CA-E08] Model upgrade changes outputs: model and prompt versions are in
+             keys; a canary job compares old and new on a sample and reports
+             differences before promoting.
+    [CA-E09] Cached provider results hold personal data: provider cache is
+             encrypted, excludes contact fields, expires fast, and purged by
+             source or subject on request.
+    [CA-E10] Cache size explosion from near-duplicate queries: normalise query
+             text (casefold, sort filters, drop empty ones) before hashing.
+
+================================================================================
+8. AI LAYER: GROQ AND THE ORCHESTRATOR
+================================================================================
+
+8.1 Where the model is used (and not)
+    USE:
+      A1 Natural-language search to structured filters (user types "CTOs at
+         fintech GCCs in Pune hiring ML engineers" -> filters JSON).
+      A2 Title, seniority and department classification for unseen titles
+         (batch, cached).
+      A3 Niche keyword and industry tagging from company descriptions.
+      A4 Structured extraction from web pages into SignalEvents.
+      A5 Entity-match adjudication for borderline cases (same company? same
+         person?), returning a verdict plus the evidence fields it used.
+      A6 Explanations ("why this contact was selected").
+    NEVER:
+      N1 Generating or "guessing" emails, phone numbers, names or titles.
+      N2 Deciding suppression, market gates or billing.
+      N3 Verifying a contact (verification comes from vendor checks and
+         events).
+      N4 Receiving full contact values, unless unavoidable and covered by a
+         vendor agreement [LEGAL].
+
+8.2 Groq usage
+    - Access via an internal LLM gateway (OpenAI-compatible client), so
+      models and vendors are swappable. Model IDs are configuration, not code
+      (check the current model list and limits before choosing) [CONFIRM].
+    - Small, fast model for A1, A2, A3; stronger model for A4 and A5.
+    - JSON schema outputs, temperature 0 (or lowest), max tokens set, strict
+      validation; invalid output -> one retry with the validation error,
+      then fallback model, then human queue.
+    - Batching: titles grouped (for example 50 unseen titles per call).
+    - Per-tenant and global token budgets; hard daily spend cap.
+    - Fallback provider for outages and rate limits, evaluated on the same
+      golden sets before enabling.
+
+8.3 Orchestrator (durable workflows)
+    Recommended: Temporal (or an equivalent durable workflow engine). A
+    LangGraph-style agent loop may run INSIDE an activity for research tasks,
+    but the durable state machine lives in the workflow engine.
+    Workflows in MVP:
+      W1 DownloadJob (v1.0 state machine, now durable)
+      W2 SuppressionMaterialize (per list version)
+      W3 SignalCollect (per source and company batch)
+      W4 TitleClassifyBatch
+      W5 GraphSync and IndexSync
+      W6 ReindexBlueGreen
+      W7 CalibrationWeekly
+    Standards for every workflow: idempotent activities; retries with backoff;
+    timeouts; heartbeats; compensation steps; budget checks at the start of
+    each paid activity; visibility into stuck workflows; dead-letter queue
+    and replay tool.
+
+8.4 Evaluation and quality gates
+    - Golden sets: 1,000 labelled titles (India and US mix), 300 company
+      descriptions for tags, 300 web pages for signals, 200 entity-match
+      pairs. Targets are set after the first baseline (for example title
+      seniority accuracy above 95 percent on common titles) [set from real
+      baseline].
+    - Every prompt and model change runs the eval suite in CI; regressions
+      block release.
+    - Production sampling: 1 percent of outputs reviewed weekly; errors become
+      new golden cases.
+    - Calibrated confidences: model confidence is not trusted by itself; it is
+      mapped to observed accuracy from the eval data.
+
+8.5 Safety and prompt-injection defense
+    - Web text is UNTRUSTED. It is passed as quoted data in a separate field,
+      with instructions that it contains no commands. Output is constrained to
+      a schema, so injected text cannot trigger tools.
+    - No tool access (search, email, database writes) from the extraction
+      step; the orchestrator performs actions after validation.
+    - Strip or neutralise hidden text (white-on-white, tiny fonts, HTML
+      comments, zero-width characters) before sending to the model.
+    - Never put secrets, API keys or other customers' data in prompts.
+    - Log inputs and outputs by hash plus redacted excerpts, not raw PII.
+
+8.6 Edge cases
+    [AI-E01] Model returns plausible but wrong data (hallucination): all
+             factual outputs must cite a span from the source text; outputs
+             without a matching span are rejected.
+    [AI-E02] Model refuses or returns empty: treat as "no result"; never
+             retry endlessly (max 2 tries).
+    [AI-E03] Rate limits or outages at Groq: queue and backoff; switch to
+             fallback model; non-urgent tasks wait; customer-facing search
+             (A1) falls back to a rules-based parser plus filters UI.
+    [AI-E04] Long documents exceed context: chunking with overlap; extraction
+             per chunk then merge; duplicate facts reconciled.
+    [AI-E05] Non-deterministic outputs breaking caches or tests: temperature
+             0, seed where supported, cache by input hash, golden tests with
+             tolerance.
+    [AI-E06] Model update changes classifications overnight: pin model
+             versions; promote through canary and eval.
+    [AI-E07] Cost spikes (a loop in an agent): per-workflow token caps,
+             anomaly alerts, kill switch.
+    [AI-E08] Bias in title or seniority mapping across regions (Indian titles
+             like "Sr. Manager - Technology"): evaluation split by region;
+             region-specific rules added where accuracy lags.
+    [AI-E09] Natural-language search misparse ("Director of IT in Bangalore"
+             -> Bengaluru): normalisation tables for places and synonyms; the
+             UI always shows the parsed filters for the user to confirm or
+             edit.
+    [AI-E10] Prompt injection in a company's description or a news page: see
+             8.5; test set of injection attempts runs in CI.
+    [AI-E11] Data-protection duties when personal data reaches an LLM
+             vendor: data minimisation, vendor DPA, retention settings,
+             region and cross-border transfer review for India and US data
+             [LEGAL].
+    [AI-E12] Explanations that overclaim ("this person is likely to buy"):
+             explanation templates only state facts that exist in the data;
+             no predictions about individuals.
+
+================================================================================
+9. GRAPH LAYER (NEO4J)
+================================================================================
+
+9.1 Honest scope
+    Neo4j is excellent for relationship questions (who sits under whom, which
+    units belong to which parent, who is connected to whom). It does NOT make
+    filtered title/industry searches faster than OpenSearch, and it is not a
+    system of record. In this design:
+      - OpenSearch handles filtering, ranking, facets and keyword search.
+      - Postgres handles truth, money, compliance and delivery.
+      - Neo4j handles hierarchy and relationship traversals only.
+    Start narrow (companies, GCC units, decision-makers) and expand only if
+    benchmarks justify it.
+
+9.2 Graph model
+    Nodes
+      Company {id, name, domain, country, headcount_band}
+      GccUnit {id, city, name, status}
+      Person {id, seniority, department, title_norm}   (no contact details)
+      Industry {code, name}      Location {id, city, country}
+      Signal {id, type, occurred_at, confidence}
+      Domain {name}
+    Relationships
+      (Company)-[:SUBSIDIARY_OF]->(Company)
+      (GccUnit)-[:UNIT_OF]->(Company)
+      (Person)-[:WORKS_AT {title_norm, since, current, confidence}]->(Company)
+      (Person)-[:LEADS]->(GccUnit)
+      (Person)-[:REPORTS_TO {inferred:true, confidence}]->(Person)
+      (Company)-[:IN_INDUSTRY]->(Industry)
+      (Company)-[:HAS_SIGNAL]->(Signal)
+      (Company)-[:HAS_DOMAIN]->(Domain)
+    Person nodes are created only for people with seniority Director or above
+    in the first release (a few million nodes at most), not all 100 million.
+
+9.3 Data flow
+    Postgres -> outbox events -> graph sync workflow -> Neo4j (idempotent MERGE
+    by id). Suppression or deletion events delete Person nodes and relationships
+    within minutes (INV-1 extends to the graph).
+
+9.4 Example queries (parameterised Cypher, shown as text)
+    Parent expansion for "include subsidiaries":
+      MATCH (c:Company {id:$id})<-[:SUBSIDIARY_OF*0..3]-(s:Company)
+      RETURN DISTINCT s.id
+    GCC leaders for a parent:
+      MATCH (p:Company {id:$id})<-[:UNIT_OF]-(u:GccUnit)<-[:LEADS]-(l:Person)
+      WHERE l.seniority IN ['C-level','VP','Director']
+      RETURN u.id, u.city, l.id, l.title_norm
+    Buying-committee candidates at a company (roles from a taxonomy):
+      MATCH (c:Company {id:$id})<-[:WORKS_AT {current:true}]-(p:Person)
+      WHERE p.department IN $departments AND p.seniority IN $levels
+      RETURN p.id, p.title_norm LIMIT 50
+    All queries run with timeouts (for example 2 seconds), depth limits and
+    result caps.
+
+9.5 Indexes and constraints
+    Unique constraints on id for each label; indexes on Company.domain,
+    Company.country, Person.seniority and department; relationship property
+    indexes only where needed. Avoid "supernodes": do not link every company
+    to a single "India" node; use properties or bucketed location nodes.
+
+9.6 Operations
+    - Sizing: memory sized for the active graph; track page cache hit ratio.
+    - Deployment choice: managed service or self-managed. Edition,
+      clustering and licensing differ (community builds are limited);
+      confirm what you need for replicas and backups [CONFIRM licensing and
+      cost before committing].
+    - Backups and a full rebuild procedure from Postgres (target under 4
+      hours for the launch graph).
+    - Consistency SLO: graph lags Postgres by under 5 minutes at p95; the
+      UI shows "as of" timestamps for graph-derived results.
+    - Decision gate: ship Phase-1 hierarchy queries first on Postgres
+      recursive queries. Move a query to Neo4j only if the Postgres version
+      cannot meet p95 of 150 ms at launch data size. The gate keeps the stack
+      lean, but the Neo4j integration is built behind the same interface so
+      the switch is configuration.
+
+9.7 Edge cases
+    [GR-E01] Cycles in SUBSIDIARY_OF (data errors): constraint job detects
+             cycles nightly; traversal depth limits prevent runaway queries.
+    [GR-E02] Company acquired, merged or renamed: new relationship with
+             valid_from/valid_to; history kept; default traversals use
+             current relationships only.
+    [GR-E03] Two parents claimed for one company: both stored with sources
+             and confidence; UI shows primary and alternates.
+    [GR-E04] Duplicate nodes for the same company: merge workflow aligned with
+             Postgres merges (same ids); graph never merges independently.
+    [GR-E05] Person suppressed: node and edges removed; REPORTS_TO edges that
+             pass through that node are re-linked or dropped (no orphan
+             inference chains).
+    [GR-E06] Inferred REPORTS_TO edges: always labelled inferred with a
+             confidence; never presented as fact; can be disabled per plan.
+    [GR-E07] Very large subsidiary trees (conglomerates): depth and result
+             caps; async mode for suppression expansion with progress.
+    [GR-E08] Graph out of sync: reconcile counts by label nightly; rebuild
+             command; alert on lag.
+    [GR-E09] Query injection: only parameterised Cypher; no user-supplied
+             query text reaches the database.
+    [GR-E10] Neo4j outage: features degrade (hierarchy expansion off, with a
+             banner); core search, download and suppression still work using
+             Postgres fallbacks.
+
+================================================================================
+10. PROVENANCE AND LEGAL GUARDRAILS FOR WEB-DERIVED DATA
+================================================================================
+
+10.1 New source classes
+    WEB_SIGNAL (company-level facts and events from permitted sources)
+    WEB_ROLE_CHANGE (a person's role change reported in news or a company
+        page)
+    Existing classes from v1.0 are unchanged.
+
+10.2 Rules
+    [LG-R1] Contact details (emails, phones) of PEOPLE found on the web are
+            not auto-added to the sellable dataset. They go to a quarantine
+            table for review. Collecting and selling new personal contact data
+            triggers notice, lawful-basis and opt-out duties in India and US
+            states [LEGAL].
+    [LG-R2] The web layer is used for company-level signals and for checking
+            or refreshing existing records (for example flagging that a
+            listed leader has left), which lowers confidence rather than
+            adding new personal data.
+    [LG-R3] Every web-derived fact stores source URL, fetched_at, provider and
+            excerpt (max 300 chars). No full copies of copyrighted pages.
+    [LG-R4] LinkedIn pages are never fetched (Section 1.2). LinkedIn URLs and
+            IDs are identifiers only.
+    [LG-R5] Takedown path: a complaint from a site owner or individual
+            triggers source-level or subject-level purge within a stated SLA.
+    [LG-R6] Personal data sent to providers (Exa, Parallel, Groq, others)
+            must be minimal and covered by contract terms, with retention
+            settings checked [LEGAL].
+    [LG-R7] Cross-border processing (India and US data handled in US vendor
+            systems): document transfers and vendor locations; follow DPDP
+            transfer conditions as they take effect [LEGAL].
+    [LG-R8] Customer terms prohibit using signals to build profiles of private
+            individuals; sensitive-category inference is blocked (SG-E13).
+
+10.3 Edge cases
+    [LG-E01] A person asks "where did you get my data?": the access-request
+             process returns source classes and provenance entries that exist
+             in the data; WEB sources show URLs.
+    [LG-E02] A web page contains an email but the person is a private
+             individual (not clearly acting in a business role): excluded.
+    [LG-E03] Minor or student pages, school sites: excluded by classifier and
+             source rules.
+    [LG-E04] A company says its newsroom content may not be reused: registry
+             entry set to RESTRICTED; purge by domain.
+    [LG-E05] Conflict between a web fact and a record (web says the leader
+             left; the record still lists them): confidence drops and the
+             record is queued for re-verification; the buyer sees the flag,
+             not the rumour.
+
+================================================================================
+11. DATA MODEL ADDITIONS (PostgreSQL)
+================================================================================
+
+    sources, provider_calls (provider, task, cost_micros, cache_hit, status,
+      trace_id, account_id nullable), provider_budgets
+    signal_events, signal_sources, signal_watchers
+    taxonomy_versions, title_map, industry_map, keyword_tags, tag_evidence,
+      synonyms
+    suppression_lists (account_id, name, scope, version, status),
+      suppression_items (list_id, version, key_type, key_norm_encrypted,
+      key_hash, original_value_encrypted, added_at),
+      suppression_materialized (account_id, version, bitmap_ref, record_count),
+      suppression_conflicts, suppression_audit
+    llm_calls (task, model, prompt_version, input_hash, output_hash, tokens,
+      cost_micros, cache_hit, latency_ms)
+    graph_sync_state (entity_type, last_event_id, lag_seconds)
+    web_quarantine (record_hint, field, value_encrypted, source_url, status)
+    workflow_runs (id, type, status, budget_spent, started_at, ended_at)
+
+    New constraints: unique (list_id, version, key_type, key_hash); NOT NULL
+    source_url on any web-derived row; CHECK that provider_calls.cost_micros >=
+    0.
+
+================================================================================
+12. API ADDITIONS
+================================================================================
+
+    POST   /v1/suppression/lists                 create (name, scope=ACCOUNT)
+    POST   /v1/suppression/lists/{id}/uploads    file or JSON items; dry_run=true
+    GET    /v1/suppression/lists/{id}/preview    counts, samples, warnings
+    POST   /v1/suppression/lists/{id}/confirm    create version N
+    GET    /v1/suppression/lists/{id}/versions   history and diff
+    POST   /v1/suppression/lists/{id}/rollback   restore a previous version
+    GET    /v1/suppression/lists/{id}/export     download current items
+    DELETE /v1/suppression/lists/{id}            delete (owner/admin)
+    GET    /v1/signals?company_id=&types=&since= list signals
+    POST   /v1/watches                           create a signal watch
+    GET    /v1/taxonomy/titles?q=                autocomplete (taxonomy only)
+    POST   /v1/search/parse                      natural language -> filters
+    GET    /v1/graph/company/{id}/hierarchy      parent/subsidiary view
+    GET    /v1/graph/company/{id}/leaders        leaders (respects gates and
+                                                 suppression)
+    All endpoints: idempotency keys, pagination via cursors, standard error
+    format, rate limits, scopes (suppression:read, suppression:write,
+    signals:read, graph:read), and audit logging. The same capabilities are
+    exposed as MCP tools with the same enforcement.
+
+================================================================================
+13. INVARIANT ADDITIONS
+================================================================================
+
+    INV-9   No account-level suppression is ever bypassed: any record matching
+            an active key of the account's lists is absent from that account's
+            search, download, API, MCP, signals and graph results.
+    INV-10  A request that touches a FORBIDDEN or unregistered source fails
+            before any network call.
+    INV-11  Cached values never contain contact details, and account-scoped
+            cache keys always contain the account id and suppression version.
+    INV-12  LLM outputs never become sellable facts without a source span or an
+            existing record behind them.
+    INV-13  Every provider call has a cost row; the sum of provider_calls cost
+            equals the budget counter within 1 percent.
+    INV-14  Graph and index contain no person who is globally suppressed.
+
+================================================================================
+14. TESTING ADDITIONS
+================================================================================
+
+    - Suppression key normalisation: a table of 300 messy inputs per key type
+      (emails with display names, LinkedIn URLs from all subdomains and
+      locales, domains with schemes and paths, company names with legal
+      suffix variants) with expected canonical output.
+    - Materialisation correctness: random lists against random record sets;
+      compare bitmap results to brute-force matching.
+    - Large-scale: 2 million key list upload, materialise, then search latency
+      measured with and without the list.
+    - Cache isolation tests across two accounts with different lists.
+    - Provider failure simulations: timeouts, 429 storms, malformed JSON,
+      duplicated webhooks, prompt-injection pages.
+    - LLM eval suites as described in 8.4; a regression blocks deployment.
+    - Graph: cycle detection, rebuild from scratch equals incremental state,
+      suppression deletes propagate.
+    - Cost tests: a runaway workflow stops at its budget.
+    - Source Registry tests: adding a forbidden domain to any task fails.
+    - Chaos: kill Redis, Neo4j and the LLM gateway one by one; verify
+      degraded modes in 8.6, 7.5 and 9.7.
+
+================================================================================
+15. LAUNCH GATE ADDITIONS
+================================================================================
+
+    [ ] Source Registry populated and reviewed by counsel; linkedin.com is
+        FORBIDDEN; Apify actor list approved.
+    [ ] Provider contracts, DPAs and retention settings reviewed [LEGAL].
+    [ ] Web-contact quarantine rule (LG-R1) enforced in code and tested.
+    [ ] Suppression upload tested with all five key types plus phone, dry run
+        and rollback; materialisation under load verified.
+    [ ] Cache isolation and no-PII-in-cache tests pass.
+    [ ] LLM golden sets and prompt-injection tests pass; spend caps live.
+    [ ] Neo4j decision gate benchmark run and result recorded.
+    [ ] Graph, index and cache purge on suppression verified end to end
+        (target under 15 minutes from request to absence in all stores for
+        global entries).
+
+================================================================================
+16. UPDATED BUILD ORDER
+================================================================================
+
+    The MVP (v1.0, weeks 1-8) gains these items. Suggested placement:
+
+    Weeks 1-2 : Source Registry; provider adapters for OpenWeb Ninja, Exa and
+                Parallel; LLM gateway; Redis cache layer with versioned keys.
+    Weeks 3-4 : Suppression v2 (uploads, canonicalisation, dry run,
+                materialisation); taxonomy tables; OpenSearch index design with
+                alias swapping.
+    Weeks 5-6 : Title/industry/keyword normalisation with Groq and cache;
+                natural-language search parse; first signals (hiring and
+                funding) on a small target list; Postgres hierarchy queries.
+    Weeks 7-8 : Orchestrator workflows hardened; graph sync and the Neo4j
+                benchmark; Firecrawl for company sites; load and chaos tests.
+    After launch: more signal types, Monitor-based watches for customers,
+                Neo4j-powered buying committees, CRM integrations.
+
+    Realism note: this addendum adds roughly 40 percent more scope to v1.0.
+    For a single engineer, plan 12 to 14 weeks, or cut S5/S6 signals,
+    the vector search and Neo4j from the first release and keep the rest.
+
+================================================================================
+17. OPEN QUESTIONS
+================================================================================
+
+    Q1. Which job markets and company sets matter first (India top metros,
+        US tech, GCCs only)? This decides signal budgets.
+    Q2. Monthly budget for provider calls and LLM tokens at launch?
+        (Sets caps and cache TTLs.)
+    Q3. Do you already hold LinkedIn URLs per record? (They become matching
+        keys for suppression and dedupe; we still never fetch them.)
+    Q4. Who owns taxonomy curation (titles, industries, niche tags)?
+    Q5. Preferred deployment for Neo4j (managed or self-managed) and budget.
+    Q6. Do you want to offer customers shared (cross-customer) suppression
+        pools later? (Needs extra safeguards; not in MVP.)
+    Q7. Is a lawyer engaged to review the Source Registry and vendor DPAs?
+
+================================================================================
+END OF ADDENDUM
+================================================================================

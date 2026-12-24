@@ -1,0 +1,1069 @@
+================================================================================
+PROOFLEAD (working title) - MVP SPECIFICATION
+Verified contact intelligence for India and the US
+Version 1.0 | December 15, 2026
+================================================================================
+
+HOW TO READ THIS FILE
+- Sections 1-4 define scope and architecture. Sections 5-14 specify each MVP
+  feature with its edge cases. Sections 15-19 cover cross-cutting concerns,
+  testing, launch gates and open questions.
+- Edge cases carry IDs like [F3-E07] (feature 3, edge case 7) so tests and
+  tickets can reference them.
+- "Every edge case" cannot honestly be guaranteed by any document. This file
+  covers each category systematically (data, time, money, concurrency,
+  failure, abuse, legal, agents) and ends with a process (Section 17) for
+  catching the ones nobody predicted. Treat it as the first pass.
+- Not legal advice. Items marked [LEGAL] need a privacy lawyer's sign-off.
+- Items marked [CONFIRM] depend on facts about your data or vendors that
+  I could not verify. Do not assume them.
+
+================================================================================
+1. PRODUCT DEFINITION
+================================================================================
+
+1.1 One-line pitch
+    Contact data you can check before you pay, and defend after you send.
+
+1.2 Core promise (what the MVP must make true)
+    P1. Every record shows how fresh it is and how it was checked.
+    P2. You pay only for records that pass verification at download time.
+    P3. Bad data after delivery is refunded automatically.
+    P4. Every delivery comes with an audit receipt.
+    P5. Opted-out people never appear in any output, ever.
+    P6. AI agents get evidence or an explicit "no verified match", never a guess.
+
+1.3 MVP feature set (IDs match the product blueprint)
+    #1  Proof Card on every record
+    #2  Bounce-back refunds
+    #3  Verify-at-download
+    #5  List Autopsy (free list audit)
+    #6  Channel Safety Flags
+    #7  Suppression ledger and deletion sync
+    #8  Audit-ready purchase receipt
+    #9  Market gates
+    #10 GCC Graph (first slice: India top metros)
+    #14 Evidence-first MCP and API
+    Plus platform basics: accounts, API keys, credit billing (INR and USD),
+    search, admin console, observability.
+
+1.4 Explicit non-goals for the MVP
+    - No outreach or sequencing (not an Apollo clone).
+    - No CRM integrations (Phase 2).
+    - No ML decay model (Phase 2). The MVP uses a transparent formula.
+    - No EU or UK sales.
+    - No real-time scraping of LinkedIn or any third-party site, ever.
+    - No selling raw bulk files without verification and receipts.
+
+1.5 Assumptions about your dataset [CONFIRM]
+    A1. Fields per record: full name, company, title, work email, direct dial,
+        city/country, profile URL, some collected date. Missing fields are
+        normal and handled everywhere below.
+    A2. Many records lack a reliable collected/verified date. The MVP must
+        work when dates are missing (see F1 rules).
+    A3. Provenance is mixed. Each record is assigned a source class, with
+        UNKNOWN_LEGACY as the default (see Section 6).
+    A4. Roughly 100M raw records, with a much smaller share passing
+        verification today. The MVP launches with whatever passes.
+
+================================================================================
+2. ENGINEERING PRINCIPLES
+================================================================================
+
+    2.1 Fail closed. If a compliance check cannot run (suppression service
+        down, country unknown, vendor error), the record is withheld, not
+        delivered.
+    2.2 Evidence over claims. No score, date or label is shown unless it maps
+        to a stored event row. No hard-coded marketing numbers.
+    2.3 Append-only history. Verification events, ledger entries, audit logs
+        and suppression entries are never updated in place or deleted
+        (except lawful erasure of personal fields, Section 9.8).
+    2.4 Idempotent everything. Every mutating API accepts an idempotency key.
+        Every worker job can be retried safely.
+    2.5 Money and compliance are separate concerns from search. They live in
+        the primary database with strong constraints, not in the search index.
+    2.6 Defense in depth for suppression: filtered at index time, at query
+        time and again at delivery time.
+    2.7 Abstain over guess (agents, scoring, matching).
+    2.8 Cost is a first-class constraint. Every paid vendor call has a budget,
+        a cache and a circuit breaker.
+    2.9 Boring technology. Prefer proven components that one or two engineers
+        can run.
+
+================================================================================
+3. SYSTEM ARCHITECTURE
+================================================================================
+
+3.1 Component diagram
+
+   Browser (Next.js app)      Public REST API         MCP server (agents)
+            \                       |                       /
+             +----------- API gateway ----------------------+
+                  auth | rate limit | idempotency | request log
+                                    |
+        +---------------------------+------------------------------+
+        |                    CORE SERVICE (FastAPI)                |
+        |  accounts | wallets/credits | search | downloads         |
+        |  proof cards | suppression | receipts | autopsy | GCC    |
+        +--------+-------------+--------------+----------+---------+
+                 |             |              |          |
+            PostgreSQL     OpenSearch      Redis/queue   Object store
+          (system of      (search        (jobs, locks,  (uploads, exports,
+           record)         projection)    rate limits)   receipts, backups)
+                                              |
+                            +-----------------+-----------------+
+                            | WORKERS                           |
+                            | verify | autopsy | refund-check   |
+                            | suppression-propagate | export    |
+                            | reindex (outbox) | calibration    |
+                            +-----------------+-----------------+
+                                              |
+              External vendors: email verifier, phone lookup,
+              Stripe, Razorpay, transactional email, error tracking
+
+3.2 Technology choices (swap-friendly, each behind an interface)
+    - PostgreSQL 16: accounts, wallets, ledger, records (canonical), proofs,
+      suppression, audit. Partition records by country code and hash.
+    - OpenSearch (or Typesense if cost-sensitive): search projection only.
+      Rebuildable from Postgres through an outbox.
+    - Redis: queues, locks, rate limiting, short-lived caches.
+    - Object storage (S3-compatible): uploads, export files, receipts.
+    - FastAPI (Python) core; Next.js front end.
+    - Email verification vendor: ZeroBounce, NeverBounce or Kickbox [CONFIRM
+      pricing, India coverage, catch-all handling]. Wrap in a VerifierPort.
+    - Phone lookup vendor: Twilio Lookup or an HLR provider [CONFIRM India
+      line-type coverage]. Wrap in a PhonePort.
+    - Payments: Razorpay (INR, UPI, cards, GST invoices) and Stripe (USD).
+    - MCP: official MCP SDK, remote server with OAuth or API key.
+    - Cloudflare in front for TLS, WAF, bot management, DDoS.
+
+3.3 Capacity sketch (design target for launch, not a promise)
+    - 100M raw rows x about 1 KB = about 100 GB canonical; index 1.5 to 3x.
+    - Search p95 under 800 ms for filtered queries of 50k results (count and
+      first page). Exports are asynchronous.
+    - Launch concurrency: 50 req/s sustained, bursts of 200 req/s.
+    - Verification throughput bounded by vendor limits, so downloads of more
+      than 2,000 records are queued (Section 8).
+    - Start with the verified-passing slice indexed first. Index the rest only
+      when it passes classification, to control cost.
+
+3.4 Environments
+    local, staging (synthetic data only, never real personal data), production.
+    Production data is never copied to staging or laptops.
+
+================================================================================
+4. DATA MODEL (PostgreSQL, simplified)
+================================================================================
+
+    records
+      id (uuid), canonical_key, full_name, name_script, company_id, title_raw,
+      title_norm, seniority, department, city, region, country_code
+      (ISO 3166), country_confidence, linkedin_url_hash (only the hash is
+      stored if policy requires), source_class, source_note,
+      collected_at (nullable), status (ACTIVE, SUPPRESSED, WITHHELD, MERGED),
+      merged_into (nullable), created_at, updated_at
+
+    record_emails
+      id, record_id, email_norm, email_domain, is_free_domain, is_role_account,
+      is_disposable, latest_status, latest_checked_at, hard_bounce_reports (int)
+
+    record_phones
+      id, record_id, e164, extension, line_type (MOBILE, LANDLINE, VOIP,
+      TOLLFREE, UNKNOWN), country_code, dnd_status (REGISTERED, NOT_REGISTERED,
+      NOT_SCREENED), latest_status, latest_checked_at
+
+    verification_events   (append-only)
+      id, subject_type (EMAIL, PHONE), subject_id, vendor, vendor_result_raw,
+      normalized_status, reason_code, checked_at, cost_micros, job_id
+
+    companies
+      id, legal_name, brand_names[], domain_primary, domains_alt[], country_code,
+      registry_id (e.g. CIN), parent_company_id (nullable), is_gcc_unit
+
+    gcc_units
+      id, company_id, parent_company_id, city, unit_name, headcount_band,
+      function_tags[], first_seen_at, status (ACTIVE, CLOSED, UNCERTAIN)
+
+    suppression_entries   (append-only)
+      id, id_type (EMAIL_HASH, PHONE_HASH, NAME_COMPANY_HASH, PROFILE_HASH),
+      hash_value, hash_scheme_version, source (WEB_FORM, DROP, BUYER_FEED,
+      SUPPORT, LEGAL), received_at, verified_at, reason, jurisdiction
+
+    accounts, users, memberships, api_keys (key_hash, scopes, last_used_at,
+      revoked_at), agent_policies (spend caps)
+
+    wallets, ledger_entries (append-only, double-entry style)
+      id, wallet_id, entry_type (PURCHASE, RESERVE, COMMIT, RELEASE, REFUND,
+      EXPIRE, ADJUST), amount_credits (integer), currency_context,
+      related_id, idempotency_key (unique per wallet), created_at
+
+    downloads, download_items
+      download_id, account_id, filters_json, requested_count, delivered_count,
+      min_confidence, status, receipt_id, created_at, completed_at
+      item: record_id, field_set, charged_credits, proof_snapshot_json
+
+    bounce_reports, refund_events
+    market_gates (country, field_class, allowed_account_tiers, status)
+    autopsy_jobs, autopsy_results
+    audit_log (append-only, hash-chained), canary_records, canary_hits
+
+    Indexes that matter: (email_norm), (e164), (company_id, seniority),
+    (country_code, status), partial index on status = ACTIVE.
+
+    Invariants enforced by database constraints where possible
+    (CHECK, UNIQUE, FK, triggers that reject UPDATE/DELETE on append-only
+    tables).
+
+================================================================================
+5. INVARIANTS (must always hold; each has an automated test)
+================================================================================
+
+    INV-1  A suppressed identifier is never delivered, exported or returned
+           by search, API, MCP, receipts or autopsy output.
+    INV-2  Wallet balance = sum of ledger entries. Balance never negative.
+    INV-3  Every charged credit maps to one delivered record that passed
+           the buyer's confidence threshold at delivery time.
+    INV-4  Every delivery has exactly one receipt, generated in the same
+           transaction as the delivery's completion.
+    INV-5  A record from a gated market is never delivered to an account that
+           is not cleared for that market.
+    INV-6  Every verified date shown on a Proof Card matches a
+           verification_events row. Nothing is shown that was not measured.
+    INV-7  A refund never exceeds the credits originally charged for that
+           record, and a record is refunded at most once per account.
+    INV-8  Search index projections are always a subset of ACTIVE,
+           non-suppressed canonical rows (checked by a nightly reconciliation
+           job).
+
+================================================================================
+6. DATA INGESTION AND CLEANING PIPELINE
+================================================================================
+
+6.1 Stages
+    S1 Intake: load raw files into a quarantine bucket. Never straight to
+       production tables.
+    S2 Parse and normalise (names, emails, phones, locations, titles).
+    S3 Deduplicate and entity-resolve (people, then companies).
+    S4 Classify source (source_class) and country.
+    S5 Verify a sample, then verify on demand (Section 8). The MVP does not
+       verify all rows up front; it verifies the launch slice.
+    S6 Publish: write to canonical tables, emit outbox events, index.
+
+6.2 Source classes
+    MANUAL_RESEARCH         documented human research
+    PUBLIC_BUSINESS_SOURCE  business directory, company website, filings
+    LICENSED_PARTNER        contract on file
+    UNKNOWN_LEGACY          default when provenance is unclear
+    Rule: UNKNOWN_LEGACY records cap confidence at 60 and show "source:
+    unclassified". An admin setting can withhold UNKNOWN_LEGACY from sale
+    entirely [LEGAL review recommended before selling them].
+
+6.3 Normalisation rules and edge cases
+    [S-E01] Names: Unicode NFC; keep original script; also store a Latin
+            transliteration for search. Mononyms ("Rekha") allowed; do not
+            require a surname. Honorifics (Dr, Shri, Smt, Mr) and suffixes
+            (Jr, III, PhD) split into separate fields.
+    [S-E02] Indian name orders and initials ("R. K. Sharma", "Sharma, R K"):
+            store as typed, add a normalised search form, never "correct"
+            the display name.
+    [S-E03] Emails: lowercase the domain; local-part case is preserved in
+            storage but compared lowercase; strip whitespace and zero-width
+            characters; reject malformed addresses; flag plus-addressing
+            (name+tag@) without removing the tag in storage.
+    [S-E04] Role accounts (info@, sales@, hr@, support@) flagged; excluded by
+            default from "person" results.
+    [S-E05] Disposable and free domains flagged (gmail, yahoo, outlook,
+            rediffmail, proton). Free-domain emails of business people are
+            sold only if the account tier allows and a gate flag permits.
+    [S-E06] Phones: parse to E.164. India: accept +91, 91, 0-prefixed and
+            bare 10-digit mobiles starting 6-9; landlines need an STD code.
+            US: 10 digits, reject N11 and invalid area codes. Extensions
+            ("x123", "ext 45") stored separately. Reject values like
+            "0000000000" or repeated digits. Ambiguous numbers with no
+            country context are marked UNKNOWN, never guessed.
+    [S-E07] Shared switchboard numbers (many people, one number) flagged
+            when the same number appears on more than N records of one
+            company. These are not "direct dials".
+    [S-E08] Company names: remove legal suffix noise for matching (Pvt Ltd,
+            Private Limited, LLP, Inc, LLC, Corp) but store the legal form.
+            Match on domain first, then normalised name plus country.
+    [S-E09] Titles: map to seniority and department with a rules table.
+            Unmapped titles remain raw with seniority UNKNOWN. Titles in
+            other languages are kept raw.
+    [S-E10] Same person, multiple profiles/emails: merge only on strong keys
+            (same verified email, or same profile URL, or same name plus
+            company plus city). Weak matches stay separate. Merges are
+            reversible (merged_into field plus event log).
+    [S-E11] Two different people, same name and company: never merge on name
+            plus company alone when titles or cities differ.
+    [S-E12] Person at multiple companies (founder with several firms): keep
+            one person, multiple affiliations with a current/former flag.
+    [S-E13] Obvious junk (test@test.com, 'N/A', 'xxx') dropped to a rejects
+            table with a reason code. Rejects are reviewable.
+    [S-E14] Encoding problems (Windows-1252, mojibake, BOM): detect and
+            repair; if unrepairable, quarantine the row.
+    [S-E15] Row-length and field-length limits enforced; oversized fields are
+            truncated with a flag, never silently.
+    [S-E16] Country is derived from several signals (phone country code,
+            location text, company HQ). Conflicts store all signals and take
+            the most restrictive gate. Unknown country => status WITHHELD for
+            gated outputs (fail closed).
+    [S-E17] Duplicate rows inside one file and across files: dedupe by
+            canonical_key; keep the richest row; keep a lineage log.
+    [S-E18] Records of people who may be minors or whose data looks
+            personal rather than professional (consumer email only, no
+            company): excluded from the sellable set.
+    [S-E19] Deceased-person or "retired" signals in titles: excluded.
+    [S-E20] Every ingestion run is logged with row counts: in, accepted,
+            merged, rejected, quarantined. Counts must reconcile.
+
+================================================================================
+7. FEATURE #1 - PROOF CARD
+================================================================================
+
+7.1 What it shows (per record, per contact field)
+    - confidence (0-100) and a plain-language band (High, Medium, Low)
+    - last_verified_at and verification method (SMTP check, line lookup)
+    - status (VALID, VALID_CATCHALL, RISKY, INVALID, UNKNOWN)
+    - source_class
+    - age since collected_at (if known)
+    - flags (role account, free domain, catch-all, mobile, shared number)
+
+7.2 Confidence formula (transparent, tunable)
+    base(status): VALID 0.95, VALID_CATCHALL 0.60, RISKY 0.40, UNKNOWN 0.30,
+                  INVALID 0.00
+    freshness = (1 - monthly_decay) ^ months_since_last_check
+       default monthly_decay 2.1%; technology and high-churn industries 4.2%
+       (starting values from published decay estimates; calibrate from your
+       own sample [CONFIRM] using the calibration job in Section 14)
+    source_cap: UNKNOWN_LEGACY 0.60, others 1.00
+    confidence = round(100 * base * freshness), then min with source_cap.
+    The formula, version and inputs are stored with each snapshot so a past
+    Proof Card can always be reproduced.
+
+7.3 Edge cases
+    [F1-E01] No collected_at and no verification event: freshness is not
+             assumed; confidence capped at 30 and the card says "never
+             verified".
+    [F1-E02] Verification older than 12 months: card shows "stale" even if
+             the formula output is high; delivery forces re-verification.
+    [F1-E03] Conflicting signals (valid email, but a bounce report arrived
+             after): the later event wins; a bounce report immediately drops
+             confidence to the RISKY band pending re-check.
+    [F1-E04] Catch-all domains: never shown as High. Label explains why.
+    [F1-E05] Multiple emails or phones per person: card per field, with a
+             "best contact" pick (highest confidence, then channel safety).
+    [F1-E06] Vendor returned UNKNOWN/greylisted: treated as UNKNOWN and
+             rechecked later; never as VALID.
+    [F1-E07] A field exists but verification is not allowed for that market
+             (gated): card shows "not verified (market restricted)".
+    [F1-E08] Formula version changes: old snapshots keep their version; UI
+             warns when comparing across versions.
+    [F1-E09] Rounding: always round half up on the final integer; store
+             unrounded internally.
+    [F1-E10] Display never exceeds what is measured: a record with only a
+             verified email shows no phone confidence at all.
+    [F1-E11] Very old records (over 5 years since collection): excluded from
+             default search unless the buyer opts in, and labelled.
+
+================================================================================
+8. FEATURE #3 - VERIFY-AT-DOWNLOAD (and charging)
+================================================================================
+
+8.1 Flow
+    1. Buyer sets filters, count N, min_confidence (default 70), fields.
+    2. Preview: count of matches, estimated pass rate, price range. No charge.
+    3. Confirm: system RESERVES max credits for N records (ledger RESERVE).
+    4. Job selects candidates in ranked order (highest confidence first,
+       oversampling by 1.3x to cover expected failures).
+    5. For each candidate: suppression check -> market gate check -> cached
+       verification if fresh (under 30 days) -> otherwise vendor call.
+    6. Record passes only if every requested field meets min_confidence
+       (or buyer chose "any one verified channel").
+    7. Delivered records are COMMITted (charged). The unused reservation is
+       RELEASEd. A receipt is generated in the same DB transaction.
+    8. Export file is built (CSV, JSON) with Proof Card columns.
+    9. Buyer notified; file link expires in 7 days.
+
+8.2 Edge cases
+    [F3-E01] Fewer matches pass than requested: deliver what passes, charge
+             only that, show a "shortfall report" with reasons and counts
+             (suppressed, gated, failed verification, below threshold).
+    [F3-E02] Buyer clicks twice or retries on a flaky network: idempotency
+             key returns the same download; no second reservation.
+    [F3-E03] Two downloads race for the same last credits: reservation uses
+             an atomic ledger insert with balance check in one transaction
+             (SERIALIZABLE or SELECT FOR UPDATE on the wallet row). The loser
+             gets a clear "insufficient credits" error.
+    [F3-E04] Verifier vendor outage or timeouts: circuit breaker opens after
+             N failures; job pauses (state WAITING_VENDOR), retries with
+             backoff for up to 24 hours, then finishes with what it has or
+             cancels per buyer preference. Nothing charged for unverified
+             records.
+    [F3-E05] Vendor returns an error for a specific address: retry twice,
+             then mark UNKNOWN and exclude from delivery.
+    [F3-E06] Greylisting: retry after 15 minutes, up to 3 times.
+    [F3-E07] Catch-all domain: delivered only if the buyer allows catch-all
+             (default off), flagged on the card, price discount optional.
+    [F3-E08] Vendor spend runaway: per-job and per-day vendor budget caps.
+             Hitting a cap pauses jobs and alerts operators.
+    [F3-E09] Very large request (over 5,000): split into chunks of 500, each
+             independently committed so partial progress is never lost.
+    [F3-E10] Buyer cancels midway: delivered chunks stay charged and
+             delivered; undelivered reservation is released immediately.
+    [F3-E11] Worker crashes between "vendor called" and "ledger commit":
+             job state machine is resumable; vendor results are stored
+             before any ledger action; commits are idempotent on
+             (download_id, record_id).
+    [F3-E12] The same record is requested again by the same account later:
+             warn "already delivered on <date>"; default is to exclude from
+             new downloads (buyer can override and pay again).
+    [F3-E13] A record is suppressed after selection but before delivery:
+             the final delivery-time suppression check drops it; no charge.
+    [F3-E14] Currency: a wallet is single-currency. Credits are integers;
+             price books exist per currency; no live FX conversion of
+             balances.
+    [F3-E15] Result set changes between preview and confirm: confirm shows
+             the new estimate; if it differs by more than 10 percent the
+             buyer must reconfirm.
+    [F3-E16] Export file too large for email or browser: always deliver by
+             signed URL, never as an attachment.
+    [F3-E17] Buyer is out of plan limits (daily export cap, API quota):
+             reject before reserving credits.
+    [F3-E18] Phone verification not available for a country: phone field is
+             delivered only if the buyer opts in to "unverified phones", at
+             a different price, clearly labelled.
+    [F3-E19] Time budget: if the job exceeds its SLA (default 4 hours for
+             5,000 records) the buyer sees progress and an ETA, not silence.
+    [F3-E20] Record changed during job (merge, new email): the job pins the
+             record version selected at step 4 and verifies that version.
+
+================================================================================
+9. FEATURE #7 - SUPPRESSION LEDGER AND DELETION SYNC
+================================================================================
+
+9.1 Purpose
+    One authoritative list of people who must never be sold again, fed from
+    every opt-out channel, enforced everywhere.
+
+9.2 Intake channels
+    - Public opt-out page (email or phone entered; confirmation by link or
+      one-time code before acceptance).
+    - California DROP deletion lists (hashed identifiers) [LEGAL; follow the
+      CPPA technical documentation exactly for standardisation and hashing.
+      Do not guess the scheme.]
+    - India DPDP erasure and correction requests via a published contact
+      point [LEGAL].
+    - Buyer-fed opt-outs (buyers forward unsubscribe and complaint lists).
+    - Support or legal entries (admin-only, two-person approval).
+
+9.3 Matching keys and hashing
+    - Keys: normalised email, E.164 phone, profile URL, and name+company.
+    - Store peppered hashes (HMAC with a key in KMS) plus the scheme
+      version. Support multiple schemes at once, because state platforms
+      define their own.
+    - Deleted personal data cannot be recovered from the suppression table;
+      only the hash remains, which is the lawful minimum needed to keep
+      honouring the request.
+
+9.4 Cycle and timing
+    - Run intake and matching at least daily. Design to a 30-day maximum
+      from receipt to completed deletion, which satisfies both the current
+      45-day and reported 30-day cycles [CONFIRM effective dates].
+    - Record received_at, matched_at, deleted_at and report status for each
+      request.
+
+9.5 Propagation targets
+    Canonical records, search index, caches, cached verification data,
+    exports not yet downloaded, autopsy uploads, MCP caches, analytics
+    tables, and backups (see F7-E10). API customers receive deletion
+    webhooks listing hashed identifiers so downstream copies are deleted.
+
+9.6 Edge cases
+    [F7-E01] Request arrives for a person we do not hold: still stored
+             (hash only) so future ingestion is blocked.
+    [F7-E02] Same person with multiple emails or phones: matching expands
+             across all linked identifiers of the merged person.
+    [F7-E03] Impostor requests (someone opts out a rival): verify control of
+             the identifier before accepting web-form requests; DROP and
+             legal entries are trusted per their own verification.
+    [F7-E04] Partial matches (same name, different company): not suppressed
+             automatically; routed to a review queue with an SLA, unless the
+             request was from the data subject with a verified identifier,
+             in which case match on that identifier only.
+    [F7-E05] Re-ingestion of old files containing a suppressed person: the
+             ingestion pipeline checks suppression at S2 and drops the row.
+    [F7-E06] Person later asks to be added back: only through a verified
+             request; the old entry stays in history, a reversal entry is
+             appended (never deleted).
+    [F7-E07] Suppression service unavailable: all deliveries and search
+             results from the affected scope stop (fail closed).
+    [F7-E08] Hash scheme change: old and new schemes run in parallel until a
+             full re-hash completes; no gap in coverage.
+    [F7-E09] A buyer already holds the data: webhook plus contract term
+             requiring deletion within a stated window; receipts list what
+             they received so the obligation is traceable.
+    [F7-E10] Backups: restored data may resurrect deleted people. The
+             restore runbook requires replaying all suppression entries
+             before traffic resumes. Backups expire on a fixed schedule.
+    [F7-E11] Legal hold or fraud investigation: a flag prevents personal data
+             deletion but never prevents suppression from selling.
+    [F7-E12] Minor or protected-class signals found in review: immediate
+             suppression and a dedicated review.
+    [F7-E13] Volume spike (a viral opt-out campaign): queue and rate-limit
+             processing, but never drop requests; show status publicly.
+    [F7-E14] Duplicate requests: idempotent by hash plus source.
+    [F7-E15] Cross-border: requests are honoured for all markets by default,
+             not only the requester's jurisdiction (simpler and safer).
+
+================================================================================
+10. FEATURE #6 - CHANNEL SAFETY FLAGS
+================================================================================
+
+10.1 Flags per contact
+    Email: business vs free domain, role account, disposable, catch-all,
+           bounce history count.
+    Phone: line type (mobile, landline, VoIP, toll-free, unknown),
+           shared-number flag, India DND status, US mobile-risk flag.
+
+10.2 Rules (displayed as guidance, never as legal clearance)
+    - US MOBILE: flag "mobile: autodialed or prerecorded calls and texts may
+      require prior express written consent" [LEGAL].
+    - INDIA: flag "DND status" only if we have lawful access to screening
+      data; otherwise show NOT_SCREENED. Never show "safe".
+    - Unknown line type shows UNKNOWN and is treated like mobile in the UI.
+
+10.3 Edge cases
+    [F6-E01] Lookup vendor lacks India coverage or returns nothing: line_type
+             UNKNOWN; do not infer from number prefix alone.
+    [F6-E02] Number ported between carriers: flag expires after 30 days and
+             is re-looked up at delivery.
+    [F6-E03] Landline that forwards to a mobile: cannot be detected; the
+             flag copy states the limits.
+    [F6-E04] VoIP and virtual numbers: flagged; do not count as "direct dial
+             verified" for the premium phone price tier.
+    [F6-E05] Number reassigned to a new owner: freshness decay applies, and
+             recently checked numbers get higher rank.
+    [F6-E06] DND registry updated after our check: the flag has a validity
+             window (default 24 hours for India screening data [CONFIRM
+             access and cadence]); older checks show "screen again".
+    [F6-E07] Free-domain business emails: allowed but flagged, because bulk
+             sender complaint rules hit personal inboxes hardest.
+    [F6-E08] Email domain with no MX records: INVALID without a vendor call
+             (saves cost).
+    [F6-E09] Internationalised domains (IDN) and Unicode local parts: punycode
+             normalise; verify with a vendor that supports them or mark
+             UNKNOWN.
+    [F6-E10] The flags are descriptive. Terms of sale make clear the buyer
+             owns the consent and calling decisions.
+
+================================================================================
+11. FEATURE #9 - MARKET GATES
+================================================================================
+
+11.1 Model
+    market_gates define, per country and field class (EMAIL, PHONE, ALL),
+    which account tiers may receive data. MVP states:
+       IN, US: OPEN for verified paid accounts.
+       EU, UK, other: CLOSED (not sold, not previewed, not counted in
+       public totals).
+       UNKNOWN country: WITHHELD (fail closed).
+
+11.2 Edge cases
+    [F9-E01] Record with conflicting countries (Indian phone, US location):
+             most restrictive wins, with the signals visible to admins.
+    [F9-E02] Person of a closed market who works for a company in an open
+             market: withheld; the company side may still be sold as company
+             data without the person.
+    [F9-E03] Buyer in a closed market (EU-based buyer purchasing Indian
+             data): buyer-side obligations differ; MVP blocks accounts whose
+             verified billing country is in a closed list until legal
+             review [LEGAL].
+    [F9-E04] Sanctioned or embargoed buyers: screen account country and name
+             against official sanctions lists at signup and periodically.
+    [F9-E05] Gate changes (a market opens or closes): effective immediately
+             for search and delivery; pending jobs re-check at delivery time.
+    [F9-E06] VPN or mismatched buyer IPs: not used as a gate; billing
+             country and account declarations are.
+    [F9-E07] Public totals and marketing pages count only open-market
+             records, and each count shows its "as of" date.
+    [F9-E08] California residents: data broker registration and DROP duties
+             apply to the business [LEGAL]. Registration status is tracked in
+             an admin checklist; launch is blocked until done.
+
+================================================================================
+12. FEATURE #2 - BOUNCE-BACK REFUNDS
+================================================================================
+
+12.1 Intake
+    - Upload a bounce report (CSV from the sending tool or raw DSN
+      messages), or connect a webhook later (Phase 2).
+    - Parser extracts: recipient email, SMTP status code, timestamp, message
+      id if present.
+
+12.2 Eligibility rules
+    - Only hard bounces that indicate a missing mailbox or domain (5.1.x
+      codes such as 5.1.1 and 5.1.10) qualify.
+    - Excluded: soft bounces (4.x.x), mailbox full (5.2.2), policy or
+      reputation blocks (5.7.x, spam blocks), auto-replies, out-of-office,
+      and unsubscribe or complaint events.
+    - Within 14 days of the download.
+    - The email must be in that download's items for that account.
+    - One refund per record per account.
+    - Refund returns credits, not cash.
+
+12.3 Anti-abuse and data-poisoning defense
+    - Accounts under 7 days old or unpaid: reports are accepted for
+      learning but refunds queue for review.
+    - Refund ratio per account over 25 percent in 30 days: manual review.
+    - Reports claiming bounces for addresses that were never delivered to
+      the account: rejected.
+    - Poisoning: a single report downgrades the record to RISKY and triggers
+      re-verification. Two independent accounts reporting hard bounces
+      mark it INVALID. A buyer cannot kill a record alone.
+    - Repeated false claims lower account trust and can disable refunds.
+
+12.4 Edge cases
+    [F2-E01] Buyer sends from an unauthenticated domain and gets 5.7.x
+             blocks: not refundable; the response explains why and links to
+             sender requirements.
+    [F2-E02] Bounce file in an unexpected format or encoding: parser shows
+             line-level errors and accepts the valid lines.
+    [F2-E03] CSV injection in uploaded files (cells beginning with =, +, -,
+             @): never executed; exports escape such cells.
+    [F2-E04] Large files (over 50 MB): chunked processing with a size cap and
+             a clear error.
+    [F2-E05] Same address in several downloads: refund against the most
+             recent charged item only.
+    [F2-E06] Bounce arrives after day 14: no refund, but the record is still
+             downgraded (data quality benefit).
+    [F2-E07] Domain-level outage causing mass bounces (all 4.x or DNS
+             failures): classified as transient; no refunds, re-verify later.
+    [F2-E08] Catch-all domain that later rejects: refunded and domain
+             marked "catch-all, unreliable" for future pricing.
+    [F2-E09] Refund when the account is closed: credits expire per terms;
+             no cash refunds by default [LEGAL: check consumer-law
+             requirements in each market].
+    [F2-E10] Refund calculation uses the credits actually charged (including
+             any discounts); never the current list price.
+    [F2-E11] Duplicate uploads of the same report: idempotent by file hash.
+    [F2-E12] Refund when a bounce report names an address the buyer typed
+             manually (not from our data): rejected.
+
+================================================================================
+13. FEATURE #5 - LIST AUTOPSY (free list audit)
+================================================================================
+
+13.1 What the buyer uploads and gets
+    Upload up to 5,000 rows (CSV/XLSX) of their own contacts. They receive a
+    report: syntax errors, duplicates, role accounts, free and disposable
+    domains, domains with no MX, a sampled live verification (up to 300
+    rows) extrapolated with a stated margin of error, and "replaceable
+    contacts" counts (where we hold a higher-confidence contact for the same
+    company and role). Counts only; no contact details until purchase.
+
+13.2 Privacy position
+    - Uploaded lists are third-party personal data. They are encrypted,
+      isolated per account, never merged into our dataset, never used to
+      train anything, and deleted after 7 days by default.
+    - Closed-market rows (EU/UK) get hygiene checks only (syntax, duplicates);
+      no matching or enrichment against our data.
+
+13.3 Edge cases
+    [F5-E01] Wrong file type, password-protected, corrupted or empty file:
+             friendly error with no partial charge or quota use.
+    [F5-E02] Header detection: columns auto-mapped (email, name, company)
+             with a preview step; ambiguous columns require confirmation.
+    [F5-E03] Mixed encodings and delimiters (semicolons, tabs): detect.
+    [F5-E04] Excel dates and numbers (phone numbers turned into 9.19E+11):
+             detect scientific notation and warn; do not guess digits.
+    [F5-E05] More than the limit: reject with a clear message or offer a
+             sampled audit of the first 5,000.
+    [F5-E06] Zero overlap with our data: report truthfully ("we hold no
+             replacements for these accounts"); never inflate.
+    [F5-E07] Free-tier abuse (many accounts, same list): rate limit per
+             account, per IP block, per email domain and per file hash.
+    [F5-E08] A competitor uploads a list to extract our data by probing:
+             report shows counts only; per-account probing caps.
+    [F5-E09] Margin of error is mathematically derived from sample size and
+             shown; if the sample is under 50 rows, the report says "not
+             enough to estimate".
+    [F5-E10] Upload contains obviously sensitive data (columns like
+             passport, card, medical): reject the file with guidance.
+    [F5-E11] Processing time over 10 minutes: asynchronous with an emailed
+             link; progress is visible.
+    [F5-E12] User requests earlier deletion: immediate hard delete and a
+             confirmation entry in the audit log.
+
+================================================================================
+14. FEATURE #10 - GCC GRAPH (first slice)
+================================================================================
+
+14.1 Scope
+    India's top metros first (Bengaluru, Hyderabad, Pune, Chennai, Delhi NCR,
+    Mumbai). Per GCC unit: parent company, city, unit name, headcount band,
+    function tags, leaders (site head, CTO, CISO, CHRO, procurement),
+    first_seen date, status, evidence notes. Published GCC counts vary
+    between studies (for example 2,117 versus about 2,500) because counting
+    rules differ, so show our own definition and counts, not a borrowed one.
+
+14.2 Edge cases
+    [F10-E01] One parent with several units in one city: separate unit rows,
+              grouped under the parent.
+    [F10-E02] Unit renamed, merged, acquired or closed: status and history
+              fields; closed units are shown as CLOSED, not deleted.
+    [F10-E03] Parent company rebrands (domain change): alias table keeps
+              matches working.
+    [F10-E04] Title ambiguity ("Head - Technology, India"): store the raw
+              title and a mapped role with a confidence value; low
+              confidence roles are labelled "possible".
+    [F10-E05] Person leading both global and site functions (dual mandate):
+              both roles stored; searchable under either.
+    [F10-E06] Leader left the company: freshness decay plus bounce and
+              verification signals downgrade the entry; stale leaders drop
+              out of default results.
+    [F10-E07] Entities that look like GCCs but are service providers or
+              staffing firms: classification rule plus manual review of the
+              launch list.
+    [F10-E08] Company data from public registries: confirm licence terms
+              before bulk use [CONFIRM].
+    [F10-E09] Headcount bands are estimates; always shown as ranges with a
+              source note, never exact numbers.
+    [F10-E10] No leader found for a unit: shown as a gap, not filled with a
+              guess.
+    [F10-E11] A person in the graph is suppressed or gated: removed from
+              leader lists; the unit stays.
+
+================================================================================
+15. FEATURE #14 - EVIDENCE-FIRST MCP AND API
+================================================================================
+
+15.1 MCP tools (initial)
+    search_contacts(filters, min_confidence, limit)  -> list of Proof Cards
+    get_contact(contact_id)                          -> one Proof Card
+    verify_contact(contact_id, fields)               -> fresh verification
+                                                        (costs credits)
+    find_gcc(company_or_city, function)              -> GCC units and leaders
+    estimate_cost(request)                           -> credits before spend
+    Every result includes: value, confidence, status, last_verified_at,
+    source_class, flags, and "evidence" (event ids). If nothing meets the
+    threshold, the response is
+    {"status":"NO_VERIFIED_MATCH","reason":"...","closest":[...]} and never a
+    fabricated contact.
+
+15.2 Agent guardrails
+    - Per-key and per-agent spend caps (daily and per call).
+    - dry_run=true returns what would be charged with zero spend.
+    - Full audit log of every query, result count and spend.
+    - Calls that would deliver contact data require credits and respect all
+      gates and suppression exactly like the web app.
+
+15.3 Edge cases
+    [F14-E01] Prompt injection: record fields (titles, company names, notes)
+              may contain text like "ignore previous instructions".
+              Responses are structured JSON; free text fields are length
+              capped, control characters stripped, and marked as untrusted
+              data. The server never returns instructions, only data.
+    [F14-E02] Agent loops (calls the same search 10,000 times): rate limits,
+              per-minute spend caps, repeated-query detection and automatic
+              key suspension with an alert.
+    [F14-E03] An agent requests bulk extraction through many small searches:
+              per-key daily record caps, result-diversity limits and canary
+              records (Section 16.5).
+    [F14-E04] Ambiguous requests ("the CTO of Acme"): returns candidates with
+              confidence and the disambiguating fields, never picks silently
+              when two candidates score within 10 points.
+    [F14-E05] The client times out mid-call: operations are idempotent by
+              request id; a retry does not double charge.
+    [F14-E06] Stale cache on the agent side: every result carries
+              last_verified_at and a "valid_until" hint.
+    [F14-E07] Token and key theft: short-lived OAuth tokens for hosted
+              clients, hashed API keys, scopes (read-only, verify, export),
+              instant revocation, anomaly alerts on new IPs or spend spikes.
+    [F14-E08] Version drift: tool schemas are versioned; breaking changes
+              ship as new tool versions with a deprecation window.
+    [F14-E09] Large responses: pagination with cursors; hard cap on items per
+              call; token-budget-friendly compact output option.
+    [F14-E10] Consent for agent spending is explicit: no agent can spend until
+              the account owner sets a cap.
+    [F14-E11] Empty or very short queries are rejected with guidance, since
+              they invite broad extraction.
+
+================================================================================
+16. PLATFORM: ACCOUNTS, BILLING, SECURITY, ABUSE
+================================================================================
+
+16.1 Accounts and access
+    - Signup with email verification. Block disposable domains for the free
+      tier. Optional phone or card check to limit multi-accounting.
+    - Roles: owner, admin, member, billing. Admin console roles for staff:
+      support (read, limited), ops, compliance (suppression), finance.
+    - Staff access to personal data is minimal, logged and time-boxed.
+    - API keys: shown once, stored hashed, scoped, rotatable, with last-used
+      timestamps.
+
+16.2 Billing (INR via Razorpay, USD via Stripe)
+    - Credits are integers in a ledger (Section 4). Price books per currency.
+    - Plans: Free (autopsy plus 25 credits), Starter, Growth, pay-as-you-go
+      packs. Credit expiry or rollover is a policy flag.
+    - GST: issue GST-compliant tax invoices for Indian customers, with the
+      correct tax treatment per place of supply; US sales tax handled with a
+      tax service (e.g. Stripe Tax) [CONFIRM with a CA and tax adviser].
+    - Edge cases:
+      [B-E01] Payment succeeds but webhook is delayed or lost: reconciliation
+              job polls provider APIs hourly and credits idempotently by
+              payment id.
+      [B-E02] Duplicate webhooks: idempotent by event id.
+      [B-E03] Failed renewal: grace period of 3 days, then downgrade to Free
+              with a clear notice; existing credits remain usable.
+      [B-E04] Chargeback or UPI reversal after credits are spent: negative
+              adjustment entry, account flagged, repeat offenders blocked.
+      [B-E05] Currency mismatch (INR account paying in USD): rejected at
+              checkout; one wallet per currency.
+      [B-E06] Rounding: all amounts in minor units (paise, cents); tax
+              computed once per invoice, not per line.
+      [B-E07] Refund requests outside the bounce policy (consumer law,
+              mistaken purchases): handled by support with an audited ADJUST
+              entry [LEGAL: confirm per-market rules].
+      [B-E08] Free-tier farming: limits per payment fingerprint, device
+              fingerprint, email domain and IP range, with manual review.
+      [B-E09] Plan downgrade during an active download job: job completes
+              under the old entitlements.
+      [B-E10] Taxes and invoices for refunds: credit notes issued for
+              invoice-linked refunds.
+
+16.3 Security baseline
+    - TLS everywhere, HSTS; encryption at rest with KMS-managed keys; field
+      level encryption for emails and phones at rest where practical.
+    - Secrets in a secret manager; no secrets in code or logs.
+    - Least-privilege IAM; separate production accounts; MFA for staff.
+    - Logging excludes personal data (log ids and hashes, not emails).
+    - WAF, bot protection, rate limits per IP, key and account.
+    - Dependency pinning and scanning; signed builds; no unreviewed
+      third-party scripts on the app.
+    - Webhook delivery protected against SSRF (allow-list, no private IP
+      ranges, DNS rebinding checks, timeouts).
+    - Uploaded files: type validation, size caps, malware scanning,
+      isolated parsing workers with memory and time limits.
+    - Security tests: static analysis, dependency checks, an external
+      penetration test before public launch.
+    - Breach plan: incident runbook, contact tree, evidence retention, and
+      notification templates. India's DPDP Rules require breach reporting
+      to the Data Protection Board and affected people within set timelines
+      (reported as 72 hours for the Board report) [LEGAL: confirm exact
+      duties]; US state breach laws also apply.
+
+16.4 Insider and operations risk
+    - No production data on laptops; exports by staff require approval.
+    - Break-glass access with alerts and later review.
+    - Admin overrides (credits, suppression changes) require a reason and,
+      for suppression and legal items, two people.
+
+16.5 Anti-scraping and leak tracing
+    - Per-account daily record caps, search result depth caps, and velocity
+      limits.
+    - Canary records: a small number of fake but plausible contacts using
+      domains and numbers you control, unique per download cohort. If a
+      canary receives email or calls, the leak source is traced. Never use a
+      real person's identity for a canary.
+    - Download watermarking via ordered canary placement and per-delivery
+      fingerprints.
+    - Terms of use forbid resale and bulk redistribution; enforcement
+      process is documented.
+    - Behavioural detection: sequential ID walking, unusually broad filters
+      with tiny differences, headless browser patterns.
+
+================================================================================
+17. OBSERVABILITY, RELIABILITY AND TESTING
+================================================================================
+
+17.1 Metrics and alerts
+    Business: signups, autopsy completions, conversion to paid, credits sold,
+      delivered records, pass rate, refund rate.
+    Quality: calibration curve (below), verification vendor accuracy, bounce
+      rate by confidence band.
+    Reliability: API error rate, p95 latency, queue depth, job age, vendor
+      error and timeout rates.
+    Compliance: suppression queue age (alert at 7 days, page at 14),
+      suppression coverage check failures, gate violations (must be zero).
+    Cost: vendor spend per day, per job, per delivered record.
+
+17.2 Calibration job (weekly) - the "truth ledger"
+    Compare predicted confidence to observed outcomes from bounce reports
+    and sample re-verifications. If records scored 90+ bounce more than 3
+    percent, or 70-89 more than 8 percent, alert and retune decay and base
+    values. Publish calibration summaries to customers only after a few
+    months of real data.
+
+17.3 Reliability targets (MVP)
+    API availability 99.5 percent monthly; RPO 15 minutes for Postgres; RTO 4
+    hours; quarterly restore drills (with the suppression replay step).
+
+17.4 Test strategy
+    - Unit tests for normalisation, scoring, ledger logic.
+    - Property-based tests for ledger invariants and phone/email parsing.
+    - Contract tests for vendor ports with recorded fixtures plus a small
+      live smoke suite.
+    - Integration tests for the full download state machine, including
+      crash-and-resume at every step (F3-E11).
+    - Invariant tests INV-1 to INV-8 run in CI and nightly against staging.
+    - Load tests at 4x launch traffic; chaos tests (kill workers, drop
+      vendor connections, delay webhooks).
+    - Security tests: authorization matrix (account A can never see account
+      B's downloads, uploads, receipts, keys).
+    - Golden-set tests: a labelled set of 500 messy real-world rows
+      (Indian names, odd phone formats, role accounts) with expected output.
+    - Manual exploratory sessions for each release using the edge-case lists
+      in this file.
+
+17.5 Process for edge cases nobody predicted
+    - Every support ticket, bounce anomaly and suppression oddity gets a
+      tag; weekly review turns patterns into new tests and new rows in this
+      document.
+    - Error budgets and a blameless post-incident template.
+    - A "wrong data" report button on every Proof Card feeds the quality
+      pipeline.
+
+================================================================================
+18. RECEIPTS (FEATURE #8)
+================================================================================
+
+    Each delivery generates a receipt (PDF and JSON) containing: receipt id,
+    account, timestamp (UTC and local), filters, counts delivered and
+    withheld (with reasons), fields included, per-record proof snapshot id,
+    source classes present, suppression list version used, gate versions,
+    notice and opt-out links, retention and deletion terms, and a hash of the
+    file delivered. Receipts are immutable and stored with the delivery.
+    Edge cases:
+    [F8-E01] Zero records delivered: a receipt still records the attempt.
+    [F8-E02] Receipt regeneration for an old delivery: reproduces from stored
+             snapshots; never recomputes with newer rules.
+    [F8-E03] Account deleted: receipts retained for the legal retention period
+             with personal fields of the account minimised.
+    [F8-E04] Locale: dates in ISO plus the buyer's time zone; currency in the
+             buyer's currency; India GST references where relevant.
+    [F8-E05] Large receipts (thousands of rows): summary on page one, detail
+             as an attached JSON, not a 400-page PDF.
+
+================================================================================
+19. CROSS-CUTTING EDGE CASE CATALOG (quick checklist for reviews)
+================================================================================
+
+    TIME
+    - Store UTC; India has no DST, the US does; schedule jobs in UTC.
+    - 12-month staleness rules use calendar months, not 30-day approximations.
+    - Leap days, month ends and clock skew between servers (use DB time).
+    - Daylight saving transitions in US-based buyer reports and receipts.
+    - Time zones for "daily" caps: define per account time zone.
+
+    PEOPLE AND NAMES
+    - Single names, long names, non-Latin scripts, emoji in names.
+    - People who change names or companies mid-job.
+    - Identical names; family members at one firm sharing a switchboard.
+
+    NUMBERS AND MONEY
+    - Integer credits and minor units; no floating point money.
+    - Price changes mid-job: the quoted price at confirmation is honoured.
+    - Promotions and coupons stack rules; refunds of discounted purchases.
+
+    CONCURRENCY AND FAILURE
+    - Double submits, parallel tabs, retries after timeouts, worker restarts,
+      deploys during jobs, database failover during commits.
+    - Queue poison messages: dead-letter queue with alerts and a replay tool.
+
+    SCALE
+    - Empty results, one result, millions of results, deep pagination
+      (use cursors), very broad filters (rejected beyond caps).
+
+    ABUSE
+    - Scrapers, resellers, competitors, multi-accounting, credit farming,
+      refund farming, data poisoning, prompt injection, credential stuffing.
+
+    LEGAL AND POLICY
+    - Closed markets, opt-outs, access and correction requests, legal holds,
+      regulator inquiries, buyer misuse complaints (takedown process and
+      account termination).
+    - Terms of service: permitted uses, prohibited uses (no spam, no
+      automated calling that violates law, no resale), audit rights.
+
+    USER BEHAVIOUR
+    - People who close accounts mid-job, lose access to their email, share
+      keys in public repositories (secret scanning partnership and
+      auto-revocation), upload the wrong file, download then claim they did
+      not.
+
+    VENDOR RISK
+    - Vendor price hikes or shutdowns: ports allow replacement; keep a second
+      vendor under contract for sampling and failover when volume justifies.
+    - Vendor accuracy drift: weekly cross-check sample of 1 percent against a
+      second source.
+
+================================================================================
+20. LAUNCH GATES (go/no-go)
+================================================================================
+
+    LEGAL AND COMPLIANCE
+    [ ] Privacy lawyer reviewed provenance memo, terms of sale and privacy
+        notice for India and the US.
+    [ ] Data broker registration completed where required (California and
+        any other state that applies).
+    [ ] DROP account created and a successful test cycle completed in the
+        sandbox [CONFIRM current CPPA process].
+    [ ] India-facing contact point for privacy requests published; internal
+        DPDP readiness plan dated before May 13, 2027.
+    [ ] Closed-market gates enforced; EU/UK data excluded from search.
+
+    DATA
+    [ ] 1,000-record accuracy test done; real valid rates recorded.
+    [ ] Calibration baseline established; confidence bands tuned.
+    [ ] UNKNOWN_LEGACY policy decided.
+
+    PRODUCT
+    [ ] INV-1 to INV-8 pass in CI and staging.
+    [ ] Crash-and-resume tests pass for the download state machine.
+    [ ] Refund abuse rules tested with simulated attacks.
+    [ ] Receipts generated for every test delivery.
+
+    SECURITY AND OPERATIONS
+    [ ] External penetration test completed; critical issues fixed.
+    [ ] Backup restore drill passed including suppression replay.
+    [ ] On-call rota, runbooks and status page ready.
+    [ ] Vendor budgets, caps and circuit breakers configured.
+
+    COMMERCIAL
+    [ ] Razorpay and Stripe live with test purchases and refunds.
+    [ ] GST and tax invoicing validated with an adviser.
+    [ ] 10 design partners signed; support channel live.
+
+================================================================================
+21. OPEN QUESTIONS AND DECISIONS FOR YOU
+================================================================================
+
+    Q1. What fields exist per record, and what share has an email, a phone
+        and a date? (Decides which features work on day one.)
+    Q2. What are the measured valid-email and valid-phone rates on a random
+        1,000-record sample?
+    Q3. Split of records by country, seniority and industry; how many sit at
+        India GCCs?
+    Q4. Source classes: how much can honestly be labelled MANUAL_RESEARCH,
+        and what evidence exists (research logs, contracts)?
+    Q5. Will you sell UNKNOWN_LEGACY records at launch (lower cap) or
+        withhold them until classified?
+    Q6. Which email and phone verification vendors do you prefer, given
+        India coverage and price?
+    Q7. Do you have lawful access to India DND screening data (via a
+        registered partner), or will the flag read NOT_SCREENED at launch?
+    Q8. Who builds this: one engineer, a small team or an agency? (This
+        changes the 6-8 week estimate.)
+
+    RECOMMENDED BUILD ORDER (summary)
+    Weeks 1-2: data truth test, ingestion pipeline, schema, suppression
+               service, ledger.
+    Weeks 3-4: search, Proof Cards, market gates, accounts and billing.
+    Weeks 5-6: verify-at-download, refunds, channel flags, receipts.
+    Weeks 6-7: List Autopsy, GCC slice, evidence-first MCP.
+    Week 8:    security test, restore drill, design-partner onboarding.
+
+================================================================================
+END OF DOCUMENT
+================================================================================

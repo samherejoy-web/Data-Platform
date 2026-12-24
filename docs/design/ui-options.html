@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>ProofLead search options</title>
+<meta name="claude:search" content="Three dark interface options for a B2B people and company search screen. A person switches between a filter workbench, a query builder and a facet explorer, then filters, excludes, sorts, pages and picks columns on made-up records. Also known as a prospecting data table or lead search mock-up.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=Red+Hat+Text:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:dark}
+body[data-v=workbench]{--bg:#121316;--p1:#191b1f;--p2:#22252a;--ln:#2f333a;--ink:#eceef1;--mut:#a0a6b0;--ac:#8fb4ff;--on:#0c1a38;--no:#ff9d8f;--f:"IBM Plex Sans"}
+body[data-v=query]{--bg:#181311;--p1:#201a17;--p2:#2b2320;--ln:#3b312c;--ink:#f5eeea;--mut:#b5a79f;--ac:#ff8d6b;--on:#331005;--no:#f3a6c4;--f:"Hanken Grotesk"}
+body[data-v=facets]{--bg:#0e1617;--p1:#142021;--p2:#1c2b2c;--ln:#2a3d3e;--ink:#e8f1f0;--mut:#97adac;--ac:#86dcd3;--on:#05302c;--no:#ffb199;--f:"Red Hat Text"}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--f),system-ui,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:4px}
+.btn{height:36px;padding:0 13px;border:1px solid var(--ln);border-radius:7px;background:var(--p1);white-space:nowrap}
+.btn:hover{background:var(--p2)}.btn:disabled{opacity:.4;cursor:default}
+.pri{background:var(--ac);color:var(--on);border-color:var(--ac);font-weight:600}.pri:hover{background:var(--ac);filter:brightness(1.08)}
+header{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--ln);background:var(--p1)}
+header b{font-size:17px;font-weight:600}header small{color:var(--mut);font-size:13px;margin-left:auto}
+.seg{display:flex;border:1px solid var(--ln);border-radius:8px;overflow:hidden}
+.seg button{padding:7px 13px;color:var(--mut)}.seg [aria-pressed=true]{background:var(--ac);color:var(--on);font-weight:600}
+main{flex:1;display:grid;min-height:0}
+[data-v=workbench] main{grid-template-columns:288px minmax(0,1fr)}
+[data-v=workbench].det main{grid-template-columns:288px minmax(0,1fr) 330px}
+[data-v=query] main,[data-v=facets] main{grid-template-rows:auto minmax(0,1fr)}
+#side{overflow:auto;background:var(--p1);border-right:1px solid var(--ln)}
+[data-v=query] #side{overflow:visible;border:0;background:var(--bg);padding:22px 18px 16px;position:relative;z-index:5}
+[data-v=facets] #side{border:0;border-bottom:1px solid var(--ln);overflow:auto hidden;display:flex}
+input[type=search],input[type=text]{width:100%;height:38px;background:var(--bg);border:1px solid var(--ln);border-radius:7px;padding:0 11px}
+input::placeholder{color:var(--mut)}
+/* facet */
+details{border-bottom:1px solid var(--ln)}summary{padding:11px 16px;cursor:pointer;display:flex;gap:8px;align-items:center;font-weight:500;list-style:none}
+summary::-webkit-details-marker{display:none}summary::after{content:"";width:7px;height:7px;border:solid var(--mut);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-left:auto}
+details[open] summary::after{transform:rotate(225deg)}summary i{font-style:normal;background:var(--ac);color:var(--on);border-radius:9px;padding:0 7px;font-size:13px}
+.vals{padding:0 10px 12px}.vals input{height:32px;margin:0 6px 6px;width:calc(100% - 12px)}
+.v{display:grid;grid-template-columns:minmax(0,1fr) auto 26px;align-items:center;border-radius:5px;position:relative}
+.v:hover{background:var(--p2)}.v>button:first-child{display:flex;gap:9px;align-items:center;text-align:left;padding:5px 6px;min-height:31px}
+.v u{flex:none;width:15px;height:15px;border:1.5px solid var(--mut);border-radius:4px}
+.v.in u{background:var(--ac);border-color:var(--ac)}.v.ex u{border-color:var(--no);background:linear-gradient(var(--no),var(--no)) center/9px 2px no-repeat}
+.v.ex span{text-decoration:line-through;color:var(--no)}.v em{font-style:normal;color:var(--mut);font-variant-numeric:tabular-nums;font-size:13px}
+.v .x{height:28px;color:var(--mut);font-size:17px}.v .x:hover{color:var(--no)}
+.any{display:flex;gap:6px;padding:0 6px 8px;font-size:13px;color:var(--mut)}.any button{padding:3px 9px;border:1px solid var(--ln);border-radius:5px}.any [aria-pressed=true]{color:var(--ink);background:var(--p2)}
+/* facets view */
+.col{flex:1 0 208px;border-right:1px solid var(--ln);padding:12px 0 8px;height:304px;display:flex;flex-direction:column}
+.col h3{margin:0 14px 8px;font-size:15px;font-weight:600;display:flex;justify-content:space-between}.col h3 button{color:var(--ac);font-weight:400;font-size:13px}
+.col .vals{overflow:auto;padding:0 6px;flex:1}.col .v::before{content:"";position:absolute;inset:2px auto 2px 0;width:var(--w);background:var(--p2);border-radius:4px}
+.col .v.in::before{background:color-mix(in srgb,var(--ac) 32%,transparent)}.col .v>*{position:relative}.col .v u{display:none}
+/* query view */
+.ask{display:flex;gap:9px;max-width:920px}.ask input{height:50px;font-size:18px;padding:0 16px;border-radius:10px;background:var(--p1)}.ask .btn{height:50px;padding:0 20px;border-radius:10px}
+.sent{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;font-size:17px;color:var(--mut)}
+.tok{display:flex;align-items:center;background:var(--p2);border:1px solid var(--ln);border-radius:9px;color:var(--ink);overflow:hidden}
+.tok button{padding:7px 12px;text-align:left}.tok button+button{padding:7px 11px 7px 4px;color:var(--mut)}.tok s{text-decoration:none;color:var(--ac)}.tok.not s{color:var(--no)}
+.add{border:1px dashed var(--mut);border-radius:9px;padding:7px 13px;color:var(--ink)}
+#pop{position:absolute;left:18px;top:100%;width:min(430px,calc(100vw - 36px));max-height:390px;overflow:auto;background:var(--p2);border:1px solid var(--ln);border-radius:12px;box-shadow:0 18px 50px #0009;padding:12px}
+.menu{display:grid;grid-template-columns:1fr 1fr;gap:3px}.menu button{text-align:left;padding:9px 11px;border-radius:7px}.menu button:hover{background:var(--ln)}#pop h3{margin:2px 6px 10px;font-size:16px;display:flex;justify-content:space-between}
+/* results */
+#res{display:flex;flex-direction:column;min-height:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:11px 18px}.bar h1{font-size:21px;font-weight:600;margin:0 auto 0 0;font-variant-numeric:tabular-nums}.bar h1 span{font-size:15px;color:var(--mut);font-weight:400}
+.bar input{width:210px;height:36px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 18px 10px}.chips button{border:1px solid var(--ln);background:var(--p2);border-radius:6px;padding:4px 9px;font-size:14px}.chips .ex{color:var(--no)}[data-v=query] .chips{display:none}
+.scroll{flex:1;overflow:auto;border-top:1px solid var(--ln)}
+table{border-collapse:separate;border-spacing:0;width:100%}
+th,td{padding:0 14px;height:44px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--ln);max-width:290px;overflow:hidden;text-overflow:ellipsis}
+.tight td{height:33px}th{position:sticky;top:0;background:var(--p1);height:38px;font-weight:500;color:var(--mut);z-index:2;font-size:14px}th button:hover{color:var(--ink)}
+.pin{position:sticky;left:0;background:var(--bg);z-index:1;border-right:1px solid var(--ln)}th.pin{z-index:3;background:var(--p1)}
+tbody tr{cursor:pointer}tbody tr:hover td{background:var(--p1)}tr.on td{background:var(--p2)!important}
+td b{font-weight:600}td small{color:var(--mut);font-size:13px;display:block;line-height:1.2}.tight td small{display:none}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--ac);vertical-align:-3px;margin:0 10px 0 0}
+.st{display:inline-flex;align-items:center;gap:7px}.st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c)}
+.tag{background:var(--p2);border-radius:5px;padding:2px 7px;margin-right:5px;font-size:13px}
+footer{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:9px 18px;border-top:1px solid var(--ln);background:var(--p1);color:var(--mut);font-variant-numeric:tabular-nums}
+footer nav{display:flex;gap:4px;margin-left:auto}footer nav button{min-width:36px;height:36px;border-radius:7px;color:var(--ink)}footer nav button:hover:not(:disabled){background:var(--p2)}footer nav [aria-current]{background:var(--ac);color:var(--on);font-weight:600}footer nav :disabled{opacity:.35}
+select{height:34px;background:var(--p2);border:1px solid var(--ln);border-radius:6px;padding:0 8px}
+#det{display:none}.det #det{display:block;background:var(--p1);border-left:1px solid var(--ln);overflow:auto;padding:18px}
+[data-v=query].det #det,[data-v=facets].det #det{position:fixed;right:0;top:0;bottom:0;width:min(390px,100vw);z-index:20;box-shadow:-20px 0 60px #000a}
+#det h2{margin:0;font-size:21px}#det dl{display:grid;grid-template-columns:112px minmax(0,1fr);gap:9px 12px;margin:18px 0;border-top:1px solid var(--ln);padding-top:16px}dt{color:var(--mut)}dd{margin:0;overflow-wrap:anywhere}
+.none{padding:52px 18px;text-align:center;color:var(--mut)}.none .btn{margin-top:14px}
+dialog{background:var(--p1);color:var(--ink);border:1px solid var(--ln);border-radius:14px;padding:22px;width:min(440px,92vw)}dialog::backdrop{background:#000a}dialog h2{margin:0 0 12px;font-size:20px}dialog label{display:flex;align-items:center;min-height:34px}dialog .row{display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--ln)}dialog menu{display:flex;gap:8px;justify-content:flex-end;padding:0;margin:16px 0 0}
+#mob{display:none}
+@media(max-width:900px){#mob{display:inline-block}[data-v=workbench] main,[data-v=workbench].det main{grid-template-columns:minmax(0,1fr)}[data-v=workbench] #side{display:none}.fil[data-v=workbench] #side{display:block;position:fixed;inset:0 12vw 0 0;z-index:30;box-shadow:20px 0 60px #000}[data-v=workbench].det #det{position:fixed;inset:0 0 0 auto;width:min(390px,100vw);z-index:20}[data-v=facets] #mob,[data-v=query] #mob{display:none}header small{margin:0}.col{height:236px}.bar h1{width:100%}.bar input{flex:1 1 100%;order:-1}.bar h1{order:-2}.pin{max-width:46vw}}
+@media(max-width:560px){body{height:auto;min-height:100%}.scroll{max-height:72vh}.seg button{padding:7px 9px;font-size:14px}.ask input{font-size:16px}}
+</style></head>
+<body data-v="workbench">
+<header><b>ProofLead</b>
+<div class="seg" role="group" aria-label="Design option"><button data-view="workbench">Workbench</button><button data-view="query">Query</button><button data-view="facets">Facets</button></div>
+<small>1,200 made-up records</small></header>
+<main><section id="side" aria-label="Filters"></section>
+<section id="res"><div class="bar"><h1 id="cnt" aria-live="polite"></h1><button class="btn" id="mob">Filters</button><input type="search" id="q" placeholder="Keyword in any field" aria-label="Keyword"><button class="btn" id="dens">Compact rows</button><button class="btn" id="colb">Columns</button><button class="btn pri" id="exp">Export</button></div>
+<div class="chips" id="chips"></div><div class="scroll" id="tbl"></div><footer id="pg"></footer></section>
+<aside id="det" aria-label="Record details"></aside></main>
+<dialog id="dlg"></dialog>
+<script>
+{
+const $=i=>document.getElementById(i),E=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),N=n=>n.toLocaleString('en-US');
+let sd=7;const R=()=>(sd=(sd*16807)%2147483647)/2147483647,P=a=>a[Math.floor(R()*R()*a.length)],U=a=>a[Math.floor(R()*a.length)];
+const first='Aarav Diya Kabir Meera Rohan Ananya Vikram Isha Nikhil Priya Arjun Kavya Sanjay Leela Dev Emma Noah Olivia Liam Grace Ethan Maya Lucas Chloe Owen Ruth'.split(' '),
+last='Sharma Iyer Reddy Nair Kulkarni Menon Gupta Rao Desai Bose Carter Hughes Morgan Reyes Bennett Foster Hayes Palmer Quinn Walsh'.split(' '),
+cw1='Northline Bluepeak Tallow Kestrel Marrow Oakfen Silverbay Quill Harbor Lumen Tamarind Brightwell Cinder Fable Junip Orchard'.split(' '),cw2='Systems Health Capital Logistics Labs Foods Energy Software Retail Mobility'.split(' '),
+ind={Systems:['IT services',['Cloud migration','Managed services','GCC operations']],Health:['Healthcare',['Healthtech SaaS','Diagnostics','Telemedicine']],Capital:['Financial services',['Digital lending','UPI payments','Wealth tech']],Logistics:['Logistics',['Cold chain','Last mile','Freight tech']],Labs:['Biotech',['Drug discovery','Lab automation','Genomics']],Foods:['Food and beverage',['D2C snacks','Dairy tech','Cloud kitchen']],Energy:['Energy',['EV charging','Rooftop solar','Battery storage']],Software:['Software',['Developer tools','Vertical SaaS','AI agents']],Retail:['Retail',['Quick commerce','Omnichannel','D2C beauty']],Mobility:['Automotive',['Fleet EV','Telematics','Auto components']]},
+dept={Engineering:'Engineering',IT:'Information Technology',Sales:'Sales',Marketing:'Marketing',Finance:'Finance',HR:'Human Resources',Operations:'Operations',Security:'Information Security'},
+sen=[['Manager',(d)=>d+' Manager'],['Director',d=>'Director of '+d],['VP',d=>'VP '+d],['Head',d=>'Head of '+d],['C-level',d=>({Engineering:'CTO',IT:'CIO',Sales:'CRO',Marketing:'CMO',Finance:'CFO',HR:'CHRO',Operations:'COO',Security:'CISO'})[d]],['Senior IC',d=>'Senior '+d+' Specialist']],
+city=[['Bengaluru','India'],['Hyderabad','India'],['Pune','India'],['Austin','United States'],['Mumbai','India'],['New York','United States'],['Chennai','India'],['San Francisco','United States'],['Delhi NCR','India'],['Chicago','United States'],['Seattle','United States']],
+sizes=['11-50','51-200','201-500','501-1,000','1,001-5,000','5,001+'],tech=['AWS','Azure','Salesforce','Kubernetes','SAP','HubSpot','Snowflake','ServiceNow','Workday','Databricks'],sig=['Hiring surge','None','Funding','New office','Leadership change'],est=['Deliverable','Not checked','Risky','Unknown'];
+const cos=[];for(const a of cw1)for(const b of cw2)cos.push({company:a+' '+b,industry:ind[b][0],pool:ind[b][1],size:U(sizes),tech:[...new Set([P(tech),U(tech),U(tech)])],signal:P(sig),domain:(a+b).toLowerCase()+'.example',loc:P(city)});
+const D=Array.from({length:1200},(_,i)=>{const c=U(cos),k=P(Object.keys(dept)),s=P(sen),f=U(first),l=U(last),lo=R()<.7?c.loc:P(city);return{id:i,name:f+' '+l,title:s[1](k),seniority:s[0],department:dept[k],company:c.company,industry:c.industry,niche:[...new Set([P(c.pool),U(c.pool)])],city:lo[0],country:lo[1],size:c.size,tech:c.tech,signal:c.signal,email:f[0].toLowerCase()+'•••••@'+c.domain,estatus:P(est),phone:U(['Mobile','Landline','None']),days:Math.ceil(R()*R()*400)}});
+D.forEach(r=>r.hay=Object.values(r).flat().join(' ').toLowerCase());
+const FD=[['seniority','Seniority'],['department','Department'],['industry','Industry'],['niche','Niche tag',1],['city','City'],['country','Country'],['size','Employees'],['tech','Technology',1],['signal','Signal'],['estatus','Email status'],['phone','Phone type'],['company','Company']],L=Object.fromEntries(FD);
+const C=[['name','Name'],['title','Title'],['company','Company'],['industry','Industry'],['niche','Niche tags'],['city','Location'],['size','Employees'],['tech','Technology'],['signal','Signal'],['email','Email'],['estatus','Email status'],['phone','Phone type'],['department','Department'],['days','Updated']];
+const all={F:{seniority:{i:['Director','VP','Head'],x:[]},industry:{i:[],x:['Food and beverage']}},all:{},q:'',s:'days',d:1,p:1,n:25,cols:['name','title','company','niche','city','size','signal','estatus','days'],tight:false};
+let S=all,fs={},open={seniority:1,niche:1,city:1},pop='',sel=new Set(),cur=null,rows=[];
+const f=k=>S.F[k]||={i:[],x:[]};
+const ok=(r,sk)=>{for(const k in S.F){if(k===sk)continue;const v=[].concat(r[k]),{i,x}=S.F[k];if(i.length&&!(S.all[k]?i.every(z=>v.includes(z)):i.some(z=>v.includes(z))))return false;if(x.some(z=>v.includes(z)))return false}return S.q.toLowerCase().split(/\s+/).every(t=>r.hay.includes(t))};
+const cnt=k=>{const m={};for(const r of D)if(ok(r,S.all[k]?'':k))for(const v of [].concat(r[k]))m[v]=(m[v]||0)+1;for(const v of [...f(k).i,...f(k).x])m[v]||=0;return Object.entries(m).sort((a,b)=>k==='size'?sizes.indexOf(a[0])-sizes.indexOf(b[0]):b[1]-a[1])};
+const vals=(k,find)=>{const a=cnt(k),mx=Math.max(1,...a.map(x=>x[1])),t=(fs[k]||'').toLowerCase(),b=a.filter(x=>x[0].toLowerCase().includes(t)).slice(0,40);
+return(find&&(a.length>8||t)?`<input type="text" id="fs-${k}" data-find="${k}" value="${E(fs[k]||'')}" placeholder="Find a value" aria-label="Find in ${L[k]}">`:'')+(FD.find(x=>x[0]===k)[2]?`<div class="any"><button data-all="${k}" data-to="" aria-pressed="${!S.all[k]}">Match any</button><button data-all="${k}" data-to="1" aria-pressed="${!!S.all[k]}">Match all</button></div>`:'')+
+b.map(([v,n])=>{const c=f(k).i.includes(v)?'in':f(k).x.includes(v)?'ex':'';return`<div class="v ${c}" style="--w:${n/mx*100}%"><button data-inc="${k}" data-val="${E(v)}" aria-pressed="${c==='in'}"><u></u><span>${E(v)}</span></button><em>${N(n)}</em><button class="x" data-exc="${k}" data-val="${E(v)}" aria-label="Exclude ${E(v)}" title="Exclude">−</button></div>`}).join('')};
+const used=k=>S.F[k]?S.F[k].i.length+S.F[k].x.length:0;
+const side=()=>{const v=document.body.dataset.v;
+if(v==='workbench')return FD.map(([k,l])=>`<details data-d="${k}" ${open[k]?'open':''}><summary>${l}${used(k)?`<i>${used(k)}</i>`:''}</summary><div class="vals">${open[k]?vals(k,1):''}</div></details>`).join('');
+if(v==='facets')return FD.map(([k,l])=>`<div class="col"><h3>${l}${used(k)?`<button data-clear="${k}">Clear</button>`:''}</h3><div class="vals" data-sc="${k}">${vals(k)}</div></div>`).join('');
+const t=[];for(const[k,l]of FD)for(const m of['i','x'])if(S.F[k]?.[m].length)t.push(`<span class="tok ${m==='x'?'not':''}"><button data-pop="${k}">${l} <s>${m==='x'?'is not':'is'}</s> ${E(S.F[k][m].slice(0,3).join(S.all[k]&&m==='i'?' and ':' or '))}${S.F[k][m].length>3?' +'+(S.F[k][m].length-3):''}</button><button data-rm="${k}" data-m="${m}" aria-label="Remove ${l} filter">×</button></span>`);
+return`<form class="ask" id="ask"><input type="text" id="nl" placeholder="Try: heads in India, hiring, not Azure" aria-label="Describe who you want"><button class="btn pri">Set filters</button></form><div class="sent">People where ${t.join('<span>and</span>')||'<span>any value matches</span>'} <button class="add" data-pop="menu">Add filter</button></div>`+(pop?`<div id="pop">${pop==='menu'?`<div class="menu">${FD.map(([k,l])=>`<button data-pop="${k}">${l}</button>`).join('')}</div>`:`<h3>${L[pop]}<button data-pop="">Done</button></h3><div class="vals">${vals(pop,1)}</div>`}</div>`:'')};
+const col={Deliverable:'#7fd49a',Risky:'#f0c069',Unknown:'#a0a6b0','Not checked':'#6d737d'};
+const ago=d=>d<2?'Yesterday':d<31?d+' days ago':d<46?'1 month ago':d<365?Math.round(d/30.4)+' months ago':'Over a year ago';
+const cell=(r,k)=>k==='name'?`<b>${E(r.name)}</b>`:k==='title'?`${E(r.title)}<small>${E(r.department)}</small>`:k==='company'?`${E(r.company)}<small>${E(r.industry)}</small>`:k==='city'?`${E(r.city)}<small>${E(r.country)}</small>`:k==='niche'||k==='tech'?r[k].map(x=>`<span class="tag">${E(x)}</span>`).join(''):k==='estatus'?`<span class="st" style="--c:${col[r[k]]}">${r[k]}</span>`:k==='days'?ago(r.days):r[k]==='None'?'<span style="color:var(--mut)">–</span>':E(r[k]);
+function draw(){const a=document.activeElement,id=a?.id,ss=a?.selectionStart,sc=$('side').scrollTop,sl=$('side').scrollLeft,sv={};document.querySelectorAll('[data-sc]').forEach(e=>sv[e.dataset.sc]=e.scrollTop);
+document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===document.body.dataset.v));
+rows=D.filter(r=>ok(r)).sort((x,y)=>{const u=S.s==='size'?sizes.indexOf(x.size)-sizes.indexOf(y.size):x[S.s]>y[S.s]?1:x[S.s]<y[S.s]?-1:0;return u*S.d||x.id-y.id});
+const pages=Math.max(1,Math.ceil(rows.length/S.n));S.p=Math.min(S.p,pages);const st=(S.p-1)*S.n,pg=rows.slice(st,st+S.n);
+$('side').innerHTML=side();$('side').scrollTop=sc;$('side').scrollLeft=sl;document.querySelectorAll('[data-sc]').forEach(e=>e.scrollTop=sv[e.dataset.sc]||0);
+$('cnt').innerHTML=`${N(rows.length)} people <span>at ${N(new Set(rows.map(r=>r.company)).size)} companies</span>`;
+$('chips').innerHTML=FD.flatMap(([k])=>['i','x'].flatMap(m=>(S.F[k]?.[m]||[]).map(v=>`<button class="${m==='x'?'ex':''}" data-off="${k}" data-m="${m}" data-val="${E(v)}">${m==='x'?'Not ':''}${E(v)} ×</button>`))).join('')+(FD.some(([k])=>used(k))||S.q?'<button id="reset">Clear all</button>':'');
+const cs=C.filter(c=>S.cols.includes(c[0]));
+$('tbl').innerHTML=pg.length?`<table class="${S.tight?'tight':''}"><thead><tr>${cs.map(([k,l])=>`<th class="${k==='name'?'pin':''}" aria-sort="${S.s===k?S.d>0?'ascending':'descending':'none'}">${k==='name'?`<input type="checkbox" id="pgsel" aria-label="Select page" ${pg.every(r=>sel.has(r.id))?'checked':''}>`:''}<button data-sort="${k}">${l}${S.s===k?S.d>0?' ↑':' ↓':''}</button></th>`).join('')}</tr></thead><tbody>${pg.map(r=>`<tr data-r="${r.id}" class="${cur===r.id?'on':''}">${cs.map(([k])=>`<td class="${k==='name'?'pin':''}">${k==='name'?`<input type="checkbox" data-sel="${r.id}" aria-label="Select ${E(r.name)}" ${sel.has(r.id)?'checked':''}>`:''}${cell(r,k)}</td>`).join('')}</tr>`).join('')}</tbody></table>`:`<div class="none">No person matches all of these filters.<br><button class="btn" id="reset2">Clear all filters</button></div>`;
+const near=[...new Set([1,S.p-1,S.p,S.p+1,pages])].filter(x=>x>0&&x<=pages);let prev=0;
+$('pg').innerHTML=`<span>${rows.length?N(st+1):0}–${N(Math.min(st+S.n,rows.length))} of ${N(rows.length)}</span>${sel.size?`<span>${N(sel.size)} selected</span>`:''}<label>Rows <select id="rpp">${[25,50,100].map(n=>`<option ${n===S.n?'selected':''}>${n}</option>`).join('')}</select></label><nav aria-label="Pages"><button data-p="${S.p-1}" ${S.p<2?'disabled':''} aria-label="Previous page">‹</button>${near.map(x=>{const g=x-prev>1?'<span>…</span>':'';prev=x;return g+`<button data-p="${x}" ${x===S.p?'aria-current="page"':''}>${x}</button>`}).join('')}<button data-p="${S.p+1}" ${S.p>=pages?'disabled':''} aria-label="Next page">›</button></nav>`;
+const r=D[cur];document.body.classList.toggle('det',cur!==null);$('det').innerHTML=r?`<button class="btn" id="cl" style="float:right">Close</button><h2>${E(r.name)}</h2>${E(r.title)}<br><span style="color:var(--mut)">${E(r.company)}</span><dl>${[['Email',r.email],['Email status',r.estatus],['Phone',r.phone],['Department',r.department],['Location',r.city+', '+r.country],['Industry',r.industry],['Niche tags',r.niche.join(', ')],['Employees',r.size],['Technology',r.tech.join(', ')],['Signal',r.signal],['Updated',ago(r.days)]].map(([a,b])=>`<dt>${a}</dt><dd>${E(b)}</dd>`).join('')}</dl><button class="btn pri" data-same="${r.id}">Find similar people</button>`:'';
+$('dens').textContent=S.tight?'Comfortable rows':'Compact rows';if($('q').value!==S.q)$('q').value=S.q;
+if(id&&$(id)&&document.activeElement!==$(id)){$(id).focus({preventScroll:true});if(ss!=null&&$(id).setSelectionRange)try{$(id).setSelectionRange(ss,ss)}catch{}}}
+const tog=(k,m,v)=>{const o=f(k),n=m==='i'?'x':'i';o[n]=o[n].filter(z=>z!==v);o[m]=o[m].includes(v)?o[m].filter(z=>z!==v):[...o[m],v];S.p=1};
+const reset=()=>{S.F={};S.q='';S.all={};S.p=1};
+const syn={cto:'title',cfo:'title',ciso:'title',bangalore:['city','Bengaluru'],directors:['seniority','Director'],vps:['seniority','VP'],heads:['seniority','Head'],managers:['seniority','Manager'],fintech:['industry','Financial services'],hiring:['signal','Hiring surge'],us:['country','United States']};
+function parse(t){S.F={};S.q='';S.p=1;let low=' '+t.toLowerCase().replace(/[,.]/g,' ')+' ';const hit=(w,k,v)=>{const i=low.indexOf(' '+w+' ');if(i<0)return;const no=/( not| except| without)$/.test(low.slice(0,i));const o=f(k)[no?'x':'i'];if(!o.includes(v))o.push(v);low=low.slice(0,i)+' '.repeat(w.length+1)+low.slice(i+w.length+1)};
+const vs=[];for(const[k]of FD)for(const v of new Set(D.flatMap(r=>r[k])))if(v!=='None')vs.push([v.toLowerCase(),k,v]);for(const w in syn)if(Array.isArray(syn[w]))vs.push([w,...syn[w]]);vs.sort((a,b)=>b[0].length-a[0].length).forEach(x=>hit(...x));const m=low.match(/\b(cto|cfo|cio|ciso|cmo|coo|chro|cro)s?\b/);if(m)S.q=m[1]}
+document.addEventListener('click',e=>{const b=e.target.closest('button,input[type=checkbox],tr[data-r],summary');if(!b){if(pop&&!e.target.closest('#side')){pop='';draw()}return}const d=b.dataset;
+if(b.tagName==='SUMMARY'){e.preventDefault();const k=b.parentNode.dataset.d;open[k]=!open[k]}
+else if(d.view){document.body.dataset.v=d.view;history.replaceState(null,'','#'+d.view);pop='';cur=null}
+else if(d.inc)tog(d.inc,'i',d.val);else if(d.exc)tog(d.exc,'x',d.val);else if(d.off)tog(d.off,d.m,d.val);
+else if(d.all)S.all[d.all]=!!d.to;else if(d.clear)delete S.F[d.clear];else if(d.rm)f(d.rm)[d.m]=[];
+else if('pop'in d)pop=d.pop;else if(d.sort){S.d=S.s===d.sort?-S.d:1;S.s=d.sort}
+else if(d.p){S.p=+d.p;$('tbl').scrollTop=0}else if(d.sel){sel.has(+d.sel)?sel.delete(+d.sel):sel.add(+d.sel)}
+else if(b.id==='pgsel'){const pg=rows.slice((S.p-1)*S.n,S.p*S.n);pg.forEach(r=>b.checked?sel.add(r.id):sel.delete(r.id))}
+else if(d.same){const r=D[d.same];S.F={seniority:{i:[r.seniority],x:[]},department:{i:[r.department],x:[]},industry:{i:[r.industry],x:[]}};S.q='';S.p=1;cur=null}
+else if(b.id==='reset'||b.id==='reset2')reset();else if(b.id==='cl')cur=null;else if(b.id==='dens')S.tight=!S.tight;
+else if(b.id==='mob')return document.body.classList.toggle('fil');
+else if(b.id==='colb'){$('dlg').innerHTML=`<h2>Columns</h2>${C.map(([k,l])=>`<label><input type="checkbox" data-col="${k}" ${S.cols.includes(k)?'checked':''} ${k==='name'?'disabled':''}>${l}</label>`).join('')}<menu><button class="btn pri" data-x>Done</button></menu>`;return $('dlg').showModal()}
+else if(b.id==='exp'){const n=sel.size||rows.length;$('dlg').innerHTML=`<h2>Export ${N(n)} ${sel.size?'selected ':''}people</h2><div class="row"><span>Records</span><b>${N(n)}</b></div><div class="row"><span>Most it can cost</span><b>${N(n)} credits</b></div><div class="row"><span>Format</span><span>CSV</span></div><p style="color:var(--mut)">You pay only for delivered records. Undeliverable emails are skipped.</p><menu><button class="btn" data-x>Cancel</button><button class="btn pri" data-x>Export</button></menu>`;return $('dlg').showModal()}
+else if('x'in d)return $('dlg').close();else if(d.col){S.cols=S.cols.includes(d.col)?S.cols.filter(x=>x!==d.col):[...S.cols,d.col]}
+else if(d.r)cur=cur===+d.r?null:+d.r;else return;draw()});
+document.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;S.p=1;draw()}else if(e.target.dataset.find){fs[e.target.dataset.find]=e.target.value;draw()}});
+document.addEventListener('change',e=>{if(e.target.id==='rpp'){S.n=+e.target.value;S.p=1;draw()}});
+document.addEventListener('submit',e=>{e.preventDefault();if(e.target.id==='ask'&&$('nl').value.trim()){parse($('nl').value);draw()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('dlg').open){pop='';cur=null;document.body.classList.remove('fil');draw()}});
+document.addEventListener('pointerdown',e=>{if(document.body.classList.contains('fil')&&!e.target.closest('#side,#mob'))document.body.classList.remove('fil')});
+const go=()=>{const h=location.hash.slice(1);if(['workbench','query','facets'].includes(h))document.body.dataset.v=h;draw()};addEventListener('hashchange',go);
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({S,v:document.body.dataset.v}));
+const start=d=>{if(d?.S){S=d.S;document.body.dataset.v=d.v}go()};hot?.ready?hot.ready(start):start(hot?.data);
+}
+</script></body></html>

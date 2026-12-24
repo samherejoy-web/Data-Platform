@@ -1,0 +1,35 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Approve ProofLead design",
+        "description": "User answers D1-D7 and approves the design document",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Write release 1 plan",
+        "description": "Use superpowers writing-plans for the Base release",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [
+          1
+        ],
+        "priority": "high",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "description": "ProofLead",
+      "created": "2026-12-24T11:48:17.601Z",
+      "updated": "2026-12-24T11:48:21.576Z"
+    }
+  }
+}
