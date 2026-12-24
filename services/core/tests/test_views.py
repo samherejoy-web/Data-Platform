@@ -5,16 +5,14 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from conftest import DatabaseUrls
+from conftest import DatabaseUrls, signed
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from prooflead.app import create_app
-from prooflead.auth import current
 from prooflead.config import Settings
-from prooflead.db import AccessContext, Role
 
 VIEW = {"name": "US founders", "filters": {"country": ["US"]}, "columns": ["full_name"]}
 
@@ -25,10 +23,10 @@ def app(make_settings: Callable[..., Settings], database_urls: DatabaseUrls) -> 
 
 
 @pytest.fixture
-def sign_in(app: FastAPI) -> Callable[..., None]:
+def sign_in(client: TestClient) -> Callable[..., None]:
     def sign_in(account_id: str | None = "a", user_id: str = "user-1") -> None:
-        context = AccessContext(user_id, account_id, Role.member, None, False)
-        app.dependency_overrides[current] = lambda: context
+        role = "member" if account_id else None
+        client.auth = signed(sub=user_id, acc=account_id, role=role)
 
     sign_in()
     return sign_in

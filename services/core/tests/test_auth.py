@@ -2,59 +2,29 @@ import base64
 import hashlib
 import hmac
 import json
-import time
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from typing import Annotated, Any
 
 import jwt
 import pytest
-from conftest import DatabaseUrls, new_key_pair
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from conftest import PUBLIC_KEY, At, DatabaseUrls, claims, new_key_pair, sign
 from fastapi import APIRouter, Depends, FastAPI
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from fastapi.testclient import TestClient
+from starlette.types import Message, Scope
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from prooflead.app import create_app
 from prooflead.auth import current, require_account, require_staff
 from prooflead.config import Settings
 from prooflead.db import AccessContext, Role, StaffRole
+from prooflead.logging import configure_logging
 
-PRIVATE_KEY, PUBLIC_KEY = new_key_pair()
-OPEN_PATHS = ("/health/", "/v1/brand/public")
-
-
-@dataclass(frozen=True)
-class At:
-    """A time in seconds from now. The test calculates it when it makes the token."""
-
-    seconds: float
-    kind: type = int
-
-
-def claims(**changes: object) -> dict[str, Any]:
-    """The claims of a good token. A change with the value ... removes the claim."""
-    now = int(time.time())
-    values: dict[str, Any] = {
-        "iss": "prooflead-web",
-        "aud": "prooflead-core",
-        "sub": "user-1",
-        "acc": "a",
-        "role": "member",
-        "staff": None,
-        "mfa": False,
-        "iat": now,
-        "exp": now + 60,
-        "jti": uuid.uuid4().hex,
-    }
-    for name, value in changes.items():
-        values[name] = value.kind(now + value.seconds) if isinstance(value, At) else value
-    return {name: value for name, value in values.items() if value is not ...}
-
-
-def sign(payload: dict[str, Any], key: Ed25519PrivateKey = PRIVATE_KEY) -> str:
-    return jwt.encode(payload, key, algorithm="EdDSA")
+# The specification, written again here. The check does not trust the list in the code.
+OPEN_PATHS = ("/health", "/v1/brand/public")
+BAD_JSON: dict[str, Any] = {"content": "{bad", "headers": {"content-type": "application/json"}}
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -194,30 +164,28 @@ def test_bad_claims_are_rejected(client: TestClient, changes: dict[str, object])
     assert_unauthorized(client, bearer(sign(claims(**changes))))
 
 
+# Each case makes its token when the test runs. An old token would hide the fault.
 @pytest.mark.parametrize(
     "headers",
     [
-        {},
-        {"authorization": ""},
-        {"authorization": "Bearer"},
-        {"authorization": "Bearer not.a.token"},
-        {"authorization": f"Basic {sign(claims())}"},
-        {"authorization": sign(claims())},
-        bearer(jwt.encode(claims(), None, algorithm="none")),
-        bearer(hs256_with_the_public_key()),
-        bearer(sign(claims(), new_key_pair()[0])),
+        lambda: {},
+        lambda: {"authorization": ""},
+        lambda: {"authorization": "Bearer"},
+        lambda: {"authorization": "Bearer not.a.token"},
+        lambda: {"authorization": f"Basic {sign(claims())}"},
+        lambda: {"authorization": sign(claims())},
+        lambda: bearer(jwt.encode(claims(), None, algorithm="none")),
+        lambda: bearer(hs256_with_the_public_key()),
+        lambda: bearer(sign(claims(), new_key_pair()[0])),
     ],
     ids=["none", "empty", "no-token", "junk", "basic", "bare", "alg-none", "hs256", "other-key"],
 )
-def test_bad_tokens_are_rejected(client: TestClient, headers: dict[str, str]) -> None:
-    assert_unauthorized(client, headers)
+def test_bad_tokens_are_rejected(client: TestClient, headers: Callable[[], dict[str, str]]) -> None:
+    assert_unauthorized(client, headers())
 
 
-@pytest.mark.parametrize("key", ["", "not a key"])
-def test_without_a_public_key_no_token_passes(
-    make_settings: Callable[..., Settings], key: str
-) -> None:
-    app = create_app(make_settings(token_public_key=key))
+def test_without_a_public_key_no_token_passes(make_settings: Callable[..., Settings]) -> None:
+    app = create_app(make_settings(token_public_key=""))
     add_probe_routes(app)
 
     with TestClient(app) as client:
@@ -227,12 +195,17 @@ def test_without_a_public_key_no_token_passes(
 def test_the_log_does_not_show_the_token_or_the_cause(
     client: TestClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    configure_logging()  # The capture of this test must get the log.
     token = sign(claims(aud="other-core"))
 
     assert_unauthorized(client, bearer(token))
 
     out = capsys.readouterr().out
-    assert token.split(".")[1] not in out
+    assert '"message": "request"' in out
+    assert '"status": 401' in out
+    _, payload, signature = token.split(".")
+    for secret in (token, payload, signature):
+        assert secret not in out
     assert "audience" not in out.lower()
 
 
@@ -289,33 +262,61 @@ def test_the_role_checks_need_a_token(
         assert client.get("/probe/new").status_code == 401
 
 
+def is_open(path: str) -> bool:
+    return any(path == item or path.startswith(f"{item}/") for item in OPEN_PATHS)
+
+
+def websocket_is_refused(client: TestClient, url: str) -> bool:
+    try:
+        with client.websocket_connect(url):
+            return False
+    except WebSocketDisconnect as closed:
+        return closed.code == 1008
+
+
 def routes_open_without_a_token(app: FastAPI) -> list[str]:
-    """The routes that answer a request with no token by a status other than 401."""
+    """The routes that let in a request with no token. The body of each request is bad."""
     found = []
     with TestClient(app) as client:
         # app.routes holds each included router as one item. This function opens them.
         for route in iter_route_contexts(app.routes):
             path = route.path or ""
-            if path.startswith(OPEN_PATHS):
+            if is_open(path):
                 continue
-            # A new kind of route, for example a websocket, needs its own check here.
-            if not isinstance(route.original_route, APIRoute):
-                found.append(path)
-                continue
-            url = route.path_format or ""
-            for name in route.param_convertors:
+            url = route.path_format or path
+            for name in route.param_convertors or {}:
                 url = url.replace(f"{{{name}}}", str(uuid.uuid4()))
-            found.extend(
-                f"{method} {path}"
-                for method in sorted(route.methods or ())
-                if client.request(method, url).status_code != 401
-            )
+            if isinstance(route.original_route, APIWebSocketRoute):
+                if not websocket_is_refused(client, url):
+                    found.append(path)
+            # A new kind of route, for example a mount, needs its own check here.
+            elif not isinstance(route.original_route, APIRoute):
+                found.append(path)
+            else:
+                found.extend(
+                    f"{method} {path}"
+                    for method in sorted(route.methods or ())
+                    if client.request(method, url, **BAD_JSON).status_code != 401
+                )
     return found
 
 
 @pytest.fixture
 def real_app(make_settings: Callable[..., Settings]) -> FastAPI:
-    return create_app(make_settings(token_public_key=PUBLIC_KEY))
+    return create_app(make_settings())
+
+
+def add_routes_without_a_check(app: FastAPI) -> None:
+    inner = APIRouter(prefix="/inner")
+    inner.add_api_route("/{item_id}", lambda item_id: None, methods=["DELETE"])
+    outer = APIRouter(prefix="/v1/outer")
+    outer.include_router(inner)
+    app.include_router(outer)
+
+    @app.websocket("/v1/socket")
+    async def socket(websocket: WebSocket) -> None:
+        await websocket.accept()
+        await websocket.close()
 
 
 def test_all_routes_need_a_token(real_app: FastAPI) -> None:
@@ -325,20 +326,79 @@ def test_all_routes_need_a_token(real_app: FastAPI) -> None:
     assert routes_open_without_a_token(real_app) == []
 
 
-def test_the_route_check_finds_an_open_route(real_app: FastAPI) -> None:
-    inner = APIRouter(prefix="/inner")
-    inner.add_api_route("/{item_id}", lambda item_id: None, methods=["DELETE"])
-    outer = APIRouter(prefix="/v1/outer")
-    outer.include_router(inner)
-    real_app.include_router(outer)
+def test_the_route_check_finds_an_open_route() -> None:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # No token check.
+    add_routes_without_a_check(app)
 
-    @real_app.websocket("/v1/socket")
-    async def socket() -> None: ...
-
-    assert routes_open_without_a_token(real_app) == [
+    assert routes_open_without_a_token(app) == [
         "DELETE /v1/outer/inner/{item_id}",
         "/v1/socket",
     ]
+
+
+def test_a_new_route_is_closed_without_a_dependency(real_app: FastAPI) -> None:
+    add_routes_without_a_check(real_app)
+
+    assert routes_open_without_a_token(real_app) == []
+
+
+def test_a_websocket_with_a_token_passes(real_app: FastAPI) -> None:
+    add_routes_without_a_check(real_app)
+
+    with TestClient(real_app) as client:
+        with client.websocket_connect("/v1/socket", headers=bearer(sign(claims()))) as socket:
+            assert socket.receive()["type"] == "websocket.close"
+
+
+async def test_the_body_is_not_read_without_a_token(real_app: FastAPI) -> None:
+    reads: list[None] = []
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        reads.append(None)
+        return {"type": "http.request", "body": b"{bad", "more_body": False}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope: Scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/views",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+    }
+    await real_app(scope, receive, send)
+
+    assert sent[0]["status"] == 401
+    assert b"x-request-id" in dict(sent[0]["headers"])
+    assert reads == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/nothing", "/healthz", "/health-check", "/v1/brand/publicity", "/v1/brand", "/v1/views/"],
+)
+def test_an_unknown_path_needs_a_token(client: TestClient, path: str) -> None:
+    response = client.get(path, follow_redirects=False)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+    assert response.headers["x-request-id"]
+
+
+@pytest.mark.parametrize("path", ["/health/nothing", "/v1/brand/public", "/v1/brand/public/logo"])
+def test_an_open_path_needs_no_token(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404
+
+
+def test_a_root_path_does_not_open_a_route(real_app: FastAPI) -> None:
+    add_routes_without_a_check(real_app)
+
+    # The router removes the root path before it matches. The token check must do the same.
+    with TestClient(real_app, root_path="/health") as client:
+        assert client.delete("/health/v1/outer/inner/1").status_code == 401
 
 
 @pytest.fixture
