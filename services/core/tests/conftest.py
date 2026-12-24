@@ -3,8 +3,12 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 
+import httpx2
+import obstore
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -12,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from obstore.store import S3Store
 from sqlalchemy import TextClause, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -165,3 +170,32 @@ async def database(database_urls: DatabaseUrls) -> AsyncIterator[Database]:
     one = Database(database_urls.app, pool_size=1, max_overflow=0)
     yield one
     await one.dispose()
+
+
+@pytest.fixture(scope="session")
+def bucket() -> Iterator[dict[str, str]]:
+    """The settings for real storage with a bucket for this run. The defaults are the local ones."""
+    settings = {
+        "s3_endpoint": os.environ.get("PL_TEST_S3_ENDPOINT", "http://127.0.0.1:8333"),
+        "s3_bucket": f"prooflead-test-{uuid.uuid4().hex[:12]}",
+        "s3_access_key": os.environ.get("PL_TEST_S3_ACCESS_KEY", "local-only-s3-access-key"),
+        "s3_secret_key": os.environ.get("PL_TEST_S3_SECRET_KEY", "local-only-s3-secret-key"),
+    }
+    store = S3Store(
+        settings["s3_bucket"],
+        endpoint=settings["s3_endpoint"],
+        access_key_id=settings["s3_access_key"],
+        secret_access_key=settings["s3_secret_key"],
+        region="us-east-1",
+        client_options={"allow_http": True},
+    )
+
+    def change_bucket(method: Literal["PUT", "DELETE"]) -> None:
+        url = obstore.sign(store, method, "", timedelta(seconds=60))
+        httpx2.request(method, url, trust_env=False).raise_for_status()
+
+    change_bucket("PUT")
+    yield settings
+    for page in store.list():
+        store.delete([item["path"] for item in page])
+    change_bucket("DELETE")
