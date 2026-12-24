@@ -1,0 +1,44 @@
+[project]
+name = "prooflead"
+version = "0.1.0"
+description = "ProofLead core service"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "asyncpg>=0.32,<0.33",
+    "fastapi>=0.168,<0.169",
+    "httpx2>=2.18,<3",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+    "redis>=8.2,<9",
+    "sqlalchemy[asyncio]>=2.1,<2.2",
+    "uvicorn>=0.58,<0.59",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5,<3",
+    "pytest>=9.2,<10",
+    "ruff>=0.17,<0.18",
+]
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]

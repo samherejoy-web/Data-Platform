@@ -39,3 +39,6 @@ node_modules/
 *.parquet
 /data/
 /samples/
+# Python
+__pycache__/
+.venv/
