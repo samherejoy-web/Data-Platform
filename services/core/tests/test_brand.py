@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import DatabaseUrls, claims, run_as, scalars, sign, signed
+from conftest import DatabaseUrls, claims, scalars, sign, signed
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -67,23 +67,10 @@ def png() -> bytes:
 
 
 @pytest.fixture
-def brand_urls(database_urls: DatabaseUrls) -> DatabaseUrls:
-    """The database with only the first brand, as the migration leaves it."""
-    asyncio.run(
-        run_as(
-            database_urls.superuser,
-            "DELETE FROM core.brand_versions WHERE version <> 1",
-            "UPDATE core.brand_versions SET status = 'published'",
-        )
-    )
-    return database_urls
-
-
-@pytest.fixture
 def app(
-    make_settings: Callable[..., Settings], brand_urls: DatabaseUrls, bucket: dict[str, str]
+    make_settings: Callable[..., Settings], database_urls: DatabaseUrls, bucket: dict[str, str]
 ) -> FastAPI:
-    return create_app(make_settings(database_url=brand_urls.app, **bucket))
+    return create_app(make_settings(database_url=database_urls.app, **bucket))
 
 
 @pytest.fixture
@@ -200,9 +187,9 @@ def test_the_admin_routes_need_a_superadmin(
     ids=["visitor", "customer", "staff-without-mfa"],
 )
 async def test_the_database_lets_only_staff_write_and_see_drafts(
-    brand_urls: DatabaseUrls, ctx: AccessContext
+    database_urls: DatabaseUrls, ctx: AccessContext
 ) -> None:
-    database = Database(brand_urls.app, pool_size=1, max_overflow=0)
+    database = Database(database_urls.app, pool_size=1, max_overflow=0)
     try:
         async with database.session(SUPERADMIN) as session:
             session.add(Brand(status="draft", version=2, **FULL))
@@ -222,9 +209,9 @@ async def test_the_database_lets_only_staff_write_and_see_drafts(
 
 @pytest.mark.parametrize("status", ["draft", "published"])
 async def test_the_database_keeps_one_draft_and_one_published_brand(
-    brand_urls: DatabaseUrls, status: str
+    database_urls: DatabaseUrls, status: str
 ) -> None:
-    database = Database(brand_urls.app)
+    database = Database(database_urls.app)
     try:
         with pytest.raises(DBAPIError, match="brand_versions_one_"):
             async with database.session(SUPERADMIN) as session:
@@ -290,7 +277,7 @@ def test_a_page_with_a_published_draft_cannot_change_the_next_draft(api: TestCli
 
 @pytest.mark.parametrize("with_draft", [False, True])
 def test_only_one_of_many_saves_at_one_time_wins(
-    api: TestClient, brand_urls: DatabaseUrls, with_draft: bool
+    api: TestClient, database_urls: DatabaseUrls, with_draft: bool
 ) -> None:
     version = save(api)["version"] if with_draft else None
 
@@ -304,7 +291,7 @@ def test_only_one_of_many_saves_at_one_time_wins(
     assert sorted(item.status_code for item in responses) == [200] + [409] * 4
     winner = next(item.json() for item in responses if item.status_code == 200)
     assert api.get(ADMIN).json()["draft"] == winner
-    assert len(audit_rows(brand_urls)) == (2 if with_draft else 1)
+    assert len(audit_rows(database_urls)) == (2 if with_draft else 1)
 
 
 @pytest.mark.parametrize(
@@ -442,7 +429,7 @@ def test_publish_needs_the_draft_that_the_page_shows(api: TestClient, visitor: V
 
 
 def test_only_one_of_many_publishes_at_one_time_wins(
-    api: TestClient, visitor: Visitor, brand_urls: DatabaseUrls
+    api: TestClient, visitor: Visitor, database_urls: DatabaseUrls
 ) -> None:
     version = save(api)["version"]
 
@@ -454,7 +441,7 @@ def test_only_one_of_many_publishes_at_one_time_wins(
     assert sorted(item.status_code for item in responses) == [200] + [409] * 4
     assert visitor.get(PUBLIC).json() == public_part(FULL)
     assert len(api.get(ADMIN).json()["archived"]) == 1
-    assert [row["action"] for row in audit_rows(brand_urls)] == [
+    assert [row["action"] for row in audit_rows(database_urls)] == [
         "brand.draft.save",
         "brand.publish",
     ]
@@ -561,12 +548,12 @@ def test_the_type_comes_from_the_bytes(api: TestClient) -> None:
     assert error_code(response) == (422, "invalid_image")
 
 
-def test_a_file_over_512_kb_is_rejected(api: TestClient, brand_urls: DatabaseUrls) -> None:
+def test_a_file_over_512_kb_is_rejected(api: TestClient, database_urls: DatabaseUrls) -> None:
     exact = png() + bytes(512 * 1024 - len(png()))
 
     assert error_code(api.post(f"{ADMIN}/assets", content=exact + b"x")) == (413, "file_too_large")
     upload(api, exact)
-    assert len(audit_rows(brand_urls)) == 1
+    assert len(audit_rows(database_urls)) == 1
 
 
 async def test_the_upload_stops_at_the_limit(app: FastAPI) -> None:
@@ -602,7 +589,7 @@ async def test_the_upload_stops_at_the_limit(app: FastAPI) -> None:
 # Audit
 
 
-def test_each_change_writes_one_audit_row(api: TestClient, brand_urls: DatabaseUrls) -> None:
+def test_each_change_writes_one_audit_row(api: TestClient, database_urls: DatabaseUrls) -> None:
     key = upload(api, png())
     first = save(api, logo_dark_key=key)
     second = save(api, first["version"], product_name="Second")
@@ -610,7 +597,7 @@ def test_each_change_writes_one_audit_row(api: TestClient, brand_urls: DatabaseU
     old = api.get(ADMIN).json()["archived"][0]
     restored = api.post(f"{ADMIN}/{old['id']}/restore").json()
 
-    rows = audit_rows(brand_urls)
+    rows = audit_rows(database_urls)
 
     assert [(row["action"], row["target"]) for row in rows] == [
         ("brand.asset.upload", key),
@@ -632,10 +619,10 @@ def test_each_change_writes_one_audit_row(api: TestClient, brand_urls: DatabaseU
     ]
 
 
-async def test_the_audit_chain_stays_good(brand_urls: DatabaseUrls, api: TestClient) -> None:
+async def test_the_audit_chain_stays_good(database_urls: DatabaseUrls, api: TestClient) -> None:
     publish(api, save(api)["version"])
 
-    database = Database(brand_urls.app)
+    database = Database(database_urls.app)
     try:
         async with database.session(SUPERADMIN) as session:
             result = await verify_chain(session)

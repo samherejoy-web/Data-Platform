@@ -547,8 +547,32 @@ def test_coerce_removes_other_joiners(raw: str, value: str) -> None:
     assert coerce("text", raw) == (value, None)
 
 
-@pytest.mark.parametrize("hidden", ["\u00ad", "\u200b", "\u200c", "\u200d", "\u2062", "\u202e"])
-@pytest.mark.parametrize("name", ["label", "group_name"])
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "\u00ad",
+        "\u200b",
+        "\u200c",
+        "\u200d",
+        "\u2062",
+        "\u202e",
+        "\u034f",
+        "\ufe0f",
+        "\u115f",
+        "\u17b4",
+        "\u180b",
+        "\u3164",
+        "\uffa0",
+        "\U000e0101",
+    ],
+)
+@pytest.mark.parametrize(
+    "name",
+    [
+        "label",
+        "group_name",
+    ],
+)
 def test_customer_text_has_no_invisible_characters(api: TestClient, name: str, hidden: str) -> None:
     body = {name: f"Veri{hidden}fied email"}
     assert_error(api.post(ADMIN, json=FIELD | body), 422, "invalid_request", name)
@@ -630,3 +654,17 @@ def test_coerce_does_not_repeat_the_value_in_the_error() -> None:
 
 def test_update_type_has_no_fixed_values() -> None:
     assert not {"key", "entity", "type", "storage"} & set(FieldUpdate.model_fields)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "\u0939\u093f\u0928\u094d\u0926\u0940",  # Hindi
+        "\u09ac\u09be\u0982\u09b2\u09be",  # Bengali
+        "\u0ba4\u0bae\u0bbf\u0bb4\u0bcd",  # Tamil
+        "\u0c24\u0c46\u0c32\u0c41\u0c17\u0c41",  # Telugu
+        "Caf\u0065\u0301",  # A Latin accent as its own character
+    ],
+)
+def test_a_label_keeps_its_marks(api: TestClient, label: str) -> None:
+    assert create(api, label=label)["label"] == label

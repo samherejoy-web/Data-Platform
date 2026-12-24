@@ -1,13 +1,12 @@
 """The public brand, and the brand page of the superadmin."""
 
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from prooflead.auth import require_staff
+from prooflead.auth import require_staff, session_for
 from prooflead.brand import service
 from prooflead.brand.images import CONTENT_TYPES, MAX_BYTES
 from prooflead.brand.models import (
@@ -33,24 +32,16 @@ _ASSET_HEADERS = {
 public_router = APIRouter(prefix="/v1/brand/public")
 admin_router = APIRouter(prefix="/v1/admin/brand")
 
-Superadmin = Annotated[AccessContext, Depends(require_staff(StaffRole.superadmin))]
+_need_superadmin = require_staff(StaffRole.superadmin)
 
 
-async def _public_session(request: Request) -> AsyncIterator[AsyncSession]:
-    database: Database = request.app.state.database
-    async with database.session(_VISITOR) as session:
-        yield session
+async def _visitor() -> AccessContext:
+    return _VISITOR
 
 
-async def _staff_session(request: Request, ctx: Superadmin) -> AsyncIterator[AsyncSession]:
-    database: Database = request.app.state.database
-    async with database.session(ctx) as session:
-        yield session
-
-
-# "function" scope commits before the response goes out.
-PublicSession = Annotated[AsyncSession, Depends(_public_session, scope="function")]
-StaffSession = Annotated[AsyncSession, Depends(_staff_session, scope="function")]
+Superadmin = Annotated[AccessContext, Depends(_need_superadmin)]
+StaffSession = Annotated[AsyncSession, session_for(_need_superadmin)]
+PublicSession = Annotated[AsyncSession, session_for(_visitor)]
 
 
 def _no_asset() -> ApiError:

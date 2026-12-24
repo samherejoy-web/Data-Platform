@@ -204,16 +204,22 @@ def migrated_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls
     return urls
 
 
+async def remove_test_rows(urls: DatabaseUrls) -> None:
+    """Leaves the rows that the migrations made, and no others."""
+    await run_as(
+        urls.superuser,
+        "SET session_replication_role = replica",  # The triggers that refuse changes stay off.
+        "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs",
+        "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
+        "DELETE FROM core.brand_versions WHERE version <> 1",
+        "UPDATE core.brand_versions SET status = 'published'",
+    )
+
+
 @pytest.fixture
 def database_urls(migrated_database: DatabaseUrls) -> DatabaseUrls:
-    """The migrated database with no rows."""
-    asyncio.run(
-        run_as(
-            migrated_database.superuser,
-            "SET session_replication_role = replica",  # The audit triggers stay off.
-            "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs",
-        )
-    )
+    """The migrated database without the rows of an earlier test."""
+    asyncio.run(remove_test_rows(migrated_database))
     return migrated_database
 
 

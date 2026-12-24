@@ -1,14 +1,13 @@
 """The field list for all users, and the field controls for staff."""
 
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from prooflead.auth import Current, require_staff
-from prooflead.db import AccessContext, Database, StaffRole
+from prooflead.auth import Current, current, require_staff, session_for
+from prooflead.db import AccessContext, StaffRole
 from prooflead.fields.models import (
     Entity,
     FieldArchive,
@@ -23,30 +22,24 @@ from prooflead.fields.service import FieldService
 
 router = APIRouter(prefix="/v1")
 
-Staff = Annotated[AccessContext, Depends(require_staff(StaffRole.superadmin, StaffRole.operations))]
+_need_staff = require_staff(StaffRole.superadmin, StaffRole.operations)
 
 
-@asynccontextmanager
-async def _service(request: Request, ctx: AccessContext) -> AsyncIterator[FieldService]:
-    database: Database = request.app.state.database
-    async with database.session(ctx) as session:
-        yield FieldService(session, ctx)
+async def user_service(
+    ctx: Current, session: Annotated[AsyncSession, session_for(current)]
+) -> FieldService:
+    return FieldService(session, ctx)
 
 
-# A context manager passes an error to the session, so the transaction rolls back.
-async def user_service(request: Request, ctx: Current) -> AsyncIterator[FieldService]:
-    async with _service(request, ctx) as service:
-        yield service
+async def staff_service(
+    ctx: Annotated[AccessContext, Depends(_need_staff)],
+    session: Annotated[AsyncSession, session_for(_need_staff)],
+) -> FieldService:
+    return FieldService(session, ctx)
 
 
-async def staff_service(request: Request, ctx: Staff) -> AsyncIterator[FieldService]:
-    async with _service(request, ctx) as service:
-        yield service
-
-
-# "function" scope commits before the response goes out.
-UserService = Annotated[FieldService, Depends(user_service, scope="function")]
-StaffService = Annotated[FieldService, Depends(staff_service, scope="function")]
+UserService = Annotated[FieldService, Depends(user_service)]
+StaffService = Annotated[FieldService, Depends(staff_service)]
 
 
 @router.get("/fields")
