@@ -7,6 +7,11 @@ const corePort = process.env.E2E_CORE_PORT ?? '3199';
 const appUrl = `http://localhost:${port}`;
 process.env.APP_URL = appUrl;
 process.env.E2E_CORE_PORT = corePort;
+// The tests read this file again in their own process, and they need the same key.
+process.env.E2E_TOKEN_KEY ??= generateKeyPairSync('ed25519').privateKey.export({
+  type: 'pkcs8',
+  format: 'pem',
+}) as string;
 process.env.E2E_MAIL_URL ??= 'http://127.0.0.1:8025';
 
 const config: PlaywrightTestConfig = {
@@ -33,12 +38,9 @@ const config: PlaywrightTestConfig = {
       APP_URL: appUrl,
       NEXTAUTH_URL: appUrl,
       NEXTAUTH_SECRET: randomBytes(32).toString('hex'),
-      // flow.spec.ts starts a small server on this port.
+      // flow.spec.ts starts a small server on this port, and admin.spec.ts the real service.
       PL_CORE_URL: `http://127.0.0.1:${corePort}`,
-      PL_TOKEN_PRIVATE_KEY: generateKeyPairSync('ed25519').privateKey.export({
-        type: 'pkcs8',
-        format: 'pem',
-      }) as string,
+      PL_TOKEN_PRIVATE_KEY: process.env.E2E_TOKEN_KEY,
       PL_TOTP_KEY: randomBytes(32).toString('hex'),
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: process.env.E2E_SMTP_PORT ?? '1025',

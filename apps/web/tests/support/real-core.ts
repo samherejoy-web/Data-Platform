@@ -1,0 +1,74 @@
+/* Starts the real core service on the test database, for Jest and for the browser tests. */
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+
+const directory = path.resolve(__dirname, '../../../../services/core');
+const asyncpg = (name: string) =>
+  (process.env[name] as string).replace('postgresql:', 'postgresql+asyncpg:');
+
+/** Real storage. The files have their hash as name, so many runs can use one bucket. */
+const storage = () => ({
+  PL_S3_ENDPOINT: process.env.PL_TEST_S3_ENDPOINT ?? 'http://127.0.0.1:8333',
+  PL_S3_BUCKET: 'prooflead-web-test',
+  PL_S3_ACCESS_KEY:
+    process.env.PL_TEST_S3_ACCESS_KEY ?? 'local-only-s3-access-key',
+  PL_S3_SECRET_KEY:
+    process.env.PL_TEST_S3_SECRET_KEY ?? 'local-only-s3-secret-key',
+});
+const noStorage = {
+  PL_S3_ENDPOINT: 'http://127.0.0.1:1',
+  PL_S3_BUCKET: 'test',
+  PL_S3_ACCESS_KEY: 'test',
+  PL_S3_SECRET_KEY: 'test',
+};
+
+/** With `full`, the service has storage and the starting fields. */
+export const startCore = async (
+  port: number,
+  publicKey: string,
+  { full = false } = {}
+) => {
+  const env = {
+    ...process.env,
+    PL_ENV: 'test',
+    PL_DATABASE_URL: asyncpg('TEST_CORE_DATABASE_URL'),
+    PL_MIGRATION_DATABASE_URL: asyncpg('TEST_CORE_MIGRATION_DATABASE_URL'),
+    PL_REDIS_URL: 'redis://127.0.0.1:1/0',
+    PL_TOKEN_PUBLIC_KEY: publicKey,
+    ...(full ? storage() : noStorage),
+  };
+  const run = (...command: string[]) => {
+    const { status, stderr } = spawnSync('uv', ['run', '--locked', ...command], {
+      cwd: directory,
+      env,
+      encoding: 'utf8',
+    });
+    if (status !== 0) throw new Error(stderr);
+  };
+  run('alembic', 'upgrade', 'head');
+  if (full) run('python', '-m', 'prooflead.fields.seed');
+  const core = spawn(
+    'uv',
+    [
+      ...['run', '--locked', 'uvicorn', 'prooflead.app:app_from_env'],
+      ...['--factory', '--no-access-log', '--port', `${port}`],
+    ],
+    { cwd: directory, env, stdio: 'ignore' }
+  );
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const live = await fetch(`http://127.0.0.1:${port}/health/live`).catch(
+      () => null
+    );
+    if (live?.ok) return core;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  await stopCore(core);
+  throw new Error('The core service did not start');
+};
+
+export const stopCore = async (core?: ChildProcess) => {
+  if (!core || core.exitCode !== null) return;
+  const stopped = new Promise((resolve) => core.once('exit', resolve));
+  core.kill('SIGTERM');
+  await stopped;
+};

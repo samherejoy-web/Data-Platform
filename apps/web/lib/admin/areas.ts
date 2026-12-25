@@ -1,0 +1,32 @@
+import type { StaffRole } from '@prisma/client';
+
+export type Area = {
+  label: string;
+  href: string;
+  /** The roles that the core service accepts. An empty list means each staff role. */
+  roles: StaffRole[];
+};
+
+/** The staff pages. The navigation and the guards of the pages use this one list. */
+export const areas: Area[] = [
+  { label: 'Overview', href: '/admin', roles: [] },
+  {
+    label: 'Fields',
+    href: '/admin/fields',
+    roles: ['superadmin', 'operations'],
+  },
+  { label: 'Rates', href: '/admin/rates', roles: ['superadmin', 'finance'] },
+  { label: 'Brand', href: '/admin/brand', roles: ['superadmin'] },
+  { label: 'Audit', href: '/admin/audit', roles: ['superadmin', 'compliance'] },
+  { label: 'Security', href: '/admin/security', roles: [] },
+];
+
+export const areasOf = (role: StaffRole) =>
+  areas.filter(({ roles }) => !roles.length || roles.includes(role));
+
+export const rolesOf = (href: string) => {
+  const area = areas.find((item) => item.href === href);
+  // An unknown address must not open a page for each role.
+  if (!area) throw new Error(`No staff page has the address ${href}`);
+  return area.roles;
+};
