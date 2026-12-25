@@ -34,24 +34,6 @@ const SPConfig: NextPageWithLayout<
             <p className="text-sm leading-6 text-gray-800">
               {t('sp-saml-config-description')}
             </p>
-            <p className="text-sm leading-6 text-gray-600">
-              <Trans
-                i18nKey="refer-to-provider-instructions"
-                t={t}
-                components={{
-                  guideLink: (
-                    <a
-                      href="https://boxyhq.com/docs/jackson/sso-providers"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline underline-offset-4"
-                    >
-                      {t('guides')}
-                    </a>
-                  ),
-                }}
-              />
-            </p>
           </div>
           <div className="mt-6 flex flex-col gap-6">
             <div className="form-control w-full">

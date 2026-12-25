@@ -3,6 +3,8 @@ node_modules
 __tests__
 tests
 test-results
+playwright.config.ts
+jest.config.js
 playwright-report
 .env*
 Dockerfile

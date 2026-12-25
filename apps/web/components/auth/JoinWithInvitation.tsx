@@ -19,13 +19,14 @@ import type { ApiResponse } from 'types';
 import * as Yup from 'yup';
 import TogglePasswordVisibility from '../shared/TogglePasswordVisibility';
 import { useRef, useState } from 'react';
-import AgreeMessage from './AgreeMessage';
+import AgreeMessage, { type LegalLinks } from './AgreeMessage';
 import GoogleReCAPTCHA from '../shared/GoogleReCAPTCHA';
 import ReCAPTCHA from 'react-google-recaptcha';
 
 interface JoinWithInvitationProps {
   inviteToken: string;
   recaptchaSiteKey: string | null;
+  legal: LegalLinks;
 }
 
 const JoinUserSchema = Yup.object().shape({
@@ -46,6 +47,7 @@ const JoinUserSchema = Yup.object().shape({
 const JoinWithInvitation = ({
   inviteToken,
   recaptchaSiteKey,
+  legal,
 }: JoinWithInvitationProps) => {
   const router = useRouter();
   const { t } = useTranslation('common');
@@ -166,7 +168,7 @@ const JoinWithInvitation = ({
           >
             {t('create-account')}
           </Button>
-          <AgreeMessage text={t('create-account')} />
+          <AgreeMessage text={t('create-account')} legal={legal} />
         </div>
       </form>
     </WithLoadingAndError>

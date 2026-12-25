@@ -4,6 +4,8 @@ const { i18n } = require('./next-i18next.config');
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // "make lint-web" does the lint. The container build does not have eslint.
+  eslint: { ignoreDuringBuilds: true },
   // The container needs only the files in .next/standalone.
   output: 'standalone',
   outputFileTracingRoot: __dirname,

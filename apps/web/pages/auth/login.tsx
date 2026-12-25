@@ -35,7 +35,7 @@ interface Message {
 
 const Login: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
-> = ({ csrfToken, authProviders, recaptchaSiteKey }) => {
+> = ({ csrfToken, authProviders, recaptchaSiteKey, legal }) => {
   const router = useRouter();
   const { status } = useSession();
   const { t } = useTranslation('common');
@@ -188,7 +188,7 @@ const Login: NextPageWithLayout<
               >
                 {t('sign-in')}
               </Button>
-              <AgreeMessage text={t('sign-in')} />
+              <AgreeMessage text={t('sign-in')} legal={legal} />
             </div>
           </form>
         )}
@@ -246,6 +246,7 @@ export const getServerSideProps = async (
       csrfToken: await getCsrfToken(context),
       authProviders: authProviderEnabled(),
       recaptchaSiteKey: env.recaptcha.siteKey,
+      legal: env.legal,
     },
   };
 };

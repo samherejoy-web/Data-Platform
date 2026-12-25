@@ -109,6 +109,8 @@ services:
   # Catches all mail of the web app. Read it at http://localhost:8025
   mail:
     image: axllent/mailpit:v1.35.1
+    # The user "nobody". The mails are in a temporary file.
+    user: "65534:65534"
     environment:
       MP_DISABLE_VERSION_CHECK: "true"
     ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
@@ -149,6 +151,9 @@ services:
       AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials,saml,idp-initiated}
       CONFIRM_EMAIL: "true"
       SECURITY_HEADERS_ENABLED: "true"
+      # The links on the login page. An empty value hides the link.
+      TERMS_URL: ${TERMS_URL:-}
+      PRIVACY_URL: ${PRIVACY_URL:-}
       # The billing pages stay off when these two values are empty.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

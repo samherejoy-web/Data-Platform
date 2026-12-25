@@ -1,4 +1,3 @@
-import micromatch from 'micromatch';
 import { getToken } from 'next-auth/jwt';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
@@ -42,30 +41,31 @@ const generateCSP = (): string => {
     .join('; ');
 };
 
-// Add routes that don't require authentication
-const unAuthenticatedRoutes = [
+// These paths, and all paths below them, do not need a session here.
+const PUBLIC_PATHS = [
   '/api/health',
-  '/api/auth/**',
+  '/api/auth',
   // The proxy checks the session itself. It answers with JSON, not with the login page.
-  '/api/core/**',
-  '/api/oauth/**',
-  '/api/scim/v2.0/**',
-  '/api/invitations/*',
-  '/api/webhooks/stripe',
-  '/api/webhooks/dsync',
-  '/auth/**',
-  '/invitations/*',
-  '/terms-condition',
-  '/unlock-account',
-  '/login/saml',
-  '/.well-known/*',
+  '/api/core',
+  '/api/oauth',
+  '/api/scim/v2.0',
+  '/api/invitations',
+  '/api/webhooks',
+  '/auth',
+  '/invitations',
+  '/.well-known',
 ];
+
+const isPublic = (pathname: string) =>
+  PUBLIC_PATHS.some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`)
+  );
 
 export default async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   // Bypass routes that don't require authentication
-  if (micromatch.isMatch(pathname, unAuthenticatedRoutes)) {
+  if (isPublic(pathname)) {
     return NextResponse.next();
   }
 

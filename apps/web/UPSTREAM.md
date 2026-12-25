@@ -38,6 +38,18 @@ The newest `@boxyhq/saml-jackson` (26.2.0) needs exact old versions of these pac
 The `overrides` in `package.json` replace the packages that had high or critical findings.
 When you update `next-auth` or `@boxyhq/saml-jackson`, examine each override again.
 
+The build tools are in `dependencies`, because the container installs without `devDependencies`.
+
+## Install scripts
+
+These packages have an install script. We use `npm ci --ignore-scripts`, so no script runs:
+
+- `@prisma/client`, `@prisma/engines` and `prisma`: `npm run generate` does the necessary work.
+- `better-sqlite3`: a driver of typeorm that we do not use.
+- `core-js`: its script only prints a message.
+- `fsevents`: only for macOS.
+- `unrs-resolver`: only for the lint. Its binary comes from a different package.
+
 ## Licence exceptions
 
 These packages are not in our list of licences:
@@ -46,5 +58,13 @@ These packages are not in our list of licences:
 | ------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------- |
 | caniuse-lite                                                  | CC-BY-4.0         | Browser data for the build. Next.js needs it.                                 |
 | jackspeak, minipass, package-json-from-dist, path-scurry, sax | BlueOak-1.0.0     | A permissive licence. `@boxyhq/saml-jackson` needs them.                      |
+| minimatch 10                                                  | BlueOak-1.0.0     | Only for the lint. The container does not contain it.                         |
+| argparse                                                      | Python-2.0        | A permissive licence. Only for the lint and the tests.                        |
+| language-subtag-registry                                      | CC0-1.0           | Public domain data. Only for the lint.                                        |
 | nodemailer                                                    | MIT-0             | MIT without the notice duty.                                                  |
 | @img/sharp-libvips-\*                                         | LGPL-3.0-or-later | Optional in Next.js. We do not use it, and the container does not contain it. |
+| @img/sharp-win32-\*, @img/sharp-wasm32                        | a part is LGPL    | The same as above. npm installs them only on other systems.                   |
+
+These packages have more than one licence, and we select one from our list:
+`expand-template` (MIT), `node-forge` (BSD-3-Clause), `rc` (MIT) and `type-fest` (MIT).
+`sha.js` has parts under MIT and BSD-3-Clause. `@boxyhq/saml-jackson` writes "Apache 2.0" for Apache-2.0.

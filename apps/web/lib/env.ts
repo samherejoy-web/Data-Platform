@@ -79,6 +79,12 @@ const env = {
     deleteTeam: process.env.FEATURE_TEAM_DELETION !== 'false',
   },
 
+  // A link is hidden when its value is empty.
+  legal: {
+    terms: process.env.TERMS_URL || null,
+    privacy: process.env.PRIVACY_URL || null,
+  },
+
   recaptcha: {
     siteKey: process.env.RECAPTCHA_SITE_KEY || null,
     secretKey: process.env.RECAPTCHA_SECRET_KEY || null,

@@ -16,6 +16,8 @@ const exceptionList = [
   'invalid-credentials',
   'no-credentials',
   'token-not-found',
+  'terms',
+  'privacy',
 ];
 
 const allStrings = {};

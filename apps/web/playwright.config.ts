@@ -23,8 +23,7 @@ const config: PlaywrightTestConfig = {
   reporter: 'list',
   webServer: {
     // The same files as in the container image.
-    command:
-      'cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/ && exec node .next/standalone/server.js',
+    command: 'exec sh scripts/start.sh',
     url: `${appUrl}/api/health`,
     reuseExistingServer: false,
     env: {

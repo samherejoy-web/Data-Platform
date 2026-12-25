@@ -19,7 +19,7 @@ import env from '@/lib/env';
 
 const Signup: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
-> = ({ authProviders, recaptchaSiteKey }) => {
+> = ({ authProviders, recaptchaSiteKey, legal }) => {
   const router = useRouter();
   const { status } = useSession();
   const { t } = useTranslation('common');
@@ -65,9 +65,10 @@ const Signup: NextPageWithLayout<
               <JoinWithInvitation
                 inviteToken={token}
                 recaptchaSiteKey={recaptchaSiteKey}
+                legal={legal}
               />
             ) : (
-              <Join recaptchaSiteKey={recaptchaSiteKey} />
+              <Join recaptchaSiteKey={recaptchaSiteKey} legal={legal} />
             )}
           </>
         )}
@@ -103,6 +104,7 @@ export const getServerSideProps = async (
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
       authProviders: authProviderEnabled(),
       recaptchaSiteKey: env.recaptcha.siteKey,
+      legal: env.legal,
     },
   };
 };
