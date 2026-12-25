@@ -57,9 +57,15 @@ export const Dialog = ({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             opener.current?.focus();
+            // The action can remove or disable the opener. Then the content gets the focus.
+            if (document.activeElement !== opener.current)
+              document.querySelector('main')?.focus();
           }}
           onInteractOutside={(event) => {
-            if (role === 'alertdialog') event.preventDefault();
+            const { target } = event.detail.originalEvent;
+            const inMessage =
+              target instanceof Element && target.closest('[data-ui-messages]');
+            if (role === 'alertdialog' || inMessage) event.preventDefault();
           }}
           className={cn(
             'fixed z-50 overflow-y-auto border-ln bg-p1 text-ink outline-none',

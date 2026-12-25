@@ -54,7 +54,7 @@ export const toast = {
 /** Put it one time in the page, inside BrandProvider. */
 export const Toaster = () => (
   // The live region exists before the first message, so a screen reader reads each message.
-  <div aria-live="polite">
+  <div aria-live="polite" data-ui-messages="">
     <HotToaster toasterId={toasterId} position="bottom-right" />
   </div>
 );

@@ -1,7 +1,7 @@
 import {
   type FormEvent,
+  type MutableRefObject,
   type ReactNode,
-  useEffect,
   useRef,
   useState,
 } from 'react';
@@ -45,36 +45,38 @@ const Form = ({
   reasonHint,
   reasonError = `Give a reason of ${minReasonLength} characters or more.`,
   errorText = 'This did not work. Try again.',
-  onBusy,
-}: ConfirmDialogProps & { onBusy: (busy: boolean) => void }) => {
+  running,
+}: ConfirmDialogProps & { running: MutableRefObject<boolean> }) => {
   const [reason, setReason] = useState('');
   const [tooShort, setTooShort] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => onBusy(busy), [busy, onBusy]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     // React sends the events of a portal to the parents of the dialog too.
     event.stopPropagation();
-    if (busy) return;
+    // The state changes after the next render, and that is too late for a second click.
+    if (running.current) return;
     const text = reason.trim();
     if (reasonRequired && text.length < minReasonLength) {
       setTooShort(true);
       input.current?.focus();
       return;
     }
+    running.current = true;
     setBusy(true);
     setFailed(false);
     try {
       await onConfirm(text);
     } catch {
       setFailed(true);
-      setBusy(false);
       return;
+    } finally {
+      running.current = false;
+      setBusy(false);
     }
-    setBusy(false);
     onOpenChange(false);
   };
 
@@ -124,21 +126,18 @@ const Form = ({
 
 /** Asks before an action. With `reasonRequired`, the user must write why. */
 export const ConfirmDialog = (props: ConfirmDialogProps) => {
-  const busy = useRef(false);
-  const [onBusy] = useState(() => (value: boolean) => {
-    busy.current = value;
-  });
+  const running = useRef(false);
   return (
     <Dialog
       role="alertdialog"
       open={props.open}
       // The result is not known while the action runs, so Escape does nothing then.
-      onOpenChange={(open) => busy.current || props.onOpenChange(open)}
+      onOpenChange={(open) => running.current || props.onOpenChange(open)}
       title={props.title}
       description={props.description}
     >
       {/* Radix removes the form when the dialog closes, so each opening starts empty. */}
-      <Form {...props} onBusy={onBusy} />
+      <Form {...props} running={running} />
     </Dialog>
   );
 };

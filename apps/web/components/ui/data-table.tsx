@@ -17,6 +17,8 @@ export type Column<Row> = {
 export type DataTableProps<Row> = {
   /** The name of the table for a screen reader. */
   label: string;
+  /** The name of the area that scrolls sideways. */
+  scrollLabel?: string;
   columns: Column<Row>[];
   /** One page of rows, in the correct order. The table does not sort them. */
   rows: Row[];
@@ -44,6 +46,7 @@ export const DataTable = <Row,>({
   columns,
   rows,
   rowKey,
+  scrollLabel = `${label}, scroll area`,
   loading = false,
   loadingLabel = 'Loading…',
   empty = 'No records',
@@ -81,81 +84,86 @@ export const DataTable = <Row,>({
   };
 
   return (
-    <div aria-busy={loading} className="relative min-w-0 border-y border-ln">
-      {loading && rows.length > 0 && (
+    <div className="relative min-w-0 border-y border-ln">
+      {/* This element is always here, so a screen reader sees each change of its text. */}
+      <p role="status" className="sr-only">
+        {loading ? loadingLabel : ''}
+      </p>
+      <div aria-busy={loading}>
+        {loading && rows.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden"
+          >
+            <span className="block h-full w-1/3 animate-ui-slide bg-act motion-reduce:w-full" />
+          </div>
+        )}
+        {/* The keyboard can scroll this area, so it can have the focus. */}
         <div
-          role="status"
-          className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden"
+          role="region"
+          aria-label={scrollLabel}
+          tabIndex={0}
+          className="overflow-x-auto !-outline-offset-2"
         >
-          <span className="sr-only">{loadingLabel}</span>
-          <span className="block h-full w-1/3 animate-ui-slide bg-act motion-reduce:w-full" />
-        </div>
-      )}
-      {/* The keyboard can scroll this area, so it can have the focus. */}
-      <div
-        role="region"
-        aria-label={label}
-        tabIndex={0}
-        className="overflow-x-auto !-outline-offset-2"
-      >
-        <table
-          aria-label={label}
-          className="w-full border-separate border-spacing-0 text-left"
-        >
-          <thead>
-            <tr>
-              {columns.map((column, index) => (
-                <th
-                  key={column.key}
-                  scope="col"
-                  aria-sort={
-                    column.sortable && onSort
-                      ? sort?.key === column.key
-                        ? sort.direction
-                        : 'none'
-                      : undefined
-                  }
-                  className={cn(
-                    'h-[38px] whitespace-nowrap border-ln bg-p1 px-3.5 text-sm font-medium text-mut',
-                    column.align === 'end' && 'text-right',
-                    index === 0 && edge
-                  )}
-                >
-                  {headerOf(column)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shownRows.map((row) => (
-              <tr key={rowKey(row)} className="group">
+          <table
+            aria-label={label}
+            className="w-full border-separate border-spacing-0 text-left"
+          >
+            <thead>
+              <tr>
                 {columns.map((column, index) => (
-                  <td
+                  <th
                     key={column.key}
+                    scope="col"
+                    aria-sort={
+                      column.sortable && onSort
+                        ? sort?.key === column.key
+                          ? sort.direction
+                          : 'none'
+                        : undefined
+                    }
                     className={cn(
-                      'h-11 max-w-[290px] truncate border-t border-ln px-3.5 group-hover:bg-p1',
-                      column.align === 'end' && 'text-right tabular-nums',
-                      index === 0 && [edge, 'bg-bg']
+                      'h-[38px] whitespace-nowrap border-ln bg-p1 px-3.5 text-sm font-medium text-mut',
+                      column.align === 'end' && 'text-right',
+                      index === 0 && edge
                     )}
                   >
-                    {column.cell
-                      ? column.cell(row)
-                      : (row as Record<string, ReactNode>)[column.key]}
-                  </td>
+                    {headerOf(column)}
+                  </th>
                 ))}
               </tr>
+            </thead>
+            <tbody>
+              {shownRows.map((row) => (
+                <tr key={rowKey(row)} className="group">
+                  {columns.map((column, index) => (
+                    <td
+                      key={column.key}
+                      className={cn(
+                        'h-11 max-w-[290px] truncate border-t border-ln px-3.5 group-hover:bg-p1',
+                        column.align === 'end' && 'text-right tabular-nums',
+                        index === 0 && [edge, 'bg-bg']
+                      )}
+                    >
+                      {column.cell
+                        ? column.cell(row)
+                        : (row as Record<string, ReactNode>)[column.key]}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {error
+          ? stateOf('error', error)
+          : rows.length === 0 &&
+            (loading ? (
+              <PageState kind="loading" title={loadingLabel} silent />
+            ) : (
+              stateOf('empty', empty)
             ))}
-          </tbody>
-        </table>
       </div>
-      {error
-        ? stateOf('error', error)
-        : rows.length === 0 &&
-          (loading ? (
-            <PageState kind="loading" title={loadingLabel} />
-          ) : (
-            stateOf('empty', empty)
-          ))}
     </div>
   );
 };
