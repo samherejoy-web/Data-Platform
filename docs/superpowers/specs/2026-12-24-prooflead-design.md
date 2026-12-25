@@ -60,15 +60,23 @@ Access reader (Java, Jackcess) │ Reacher (separate service) │ Providers │ 
 
 Workflow code sits behind an interface, so Temporal can replace the queue later. The company hierarchy uses PostgreSQL recursive queries first. Neo4j is added only if the v1.1 benchmark gate fails.
 
-## 4. Import: Access, CSV and Excel
+## 4. Import: CSV, Excel, Access and SQL Server
 
 One Access file cannot be larger than 2 GB. Thus 100 million records are in many files, and the import must work in batches of files.
 
-### 4.1 Three ways to load data
+### 4.1 Four ways to load data
 
 1. **Browser upload.** Multipart upload to object storage. It continues after a network failure.
 2. **Bucket folder.** An operator copies files to a private bucket. The superadmin starts a batch import.
 3. **Direct Access pull.** A small command-line connector runs on the machine that has the Access files. It reads the tables with Jackcess and sends compressed parts to the bucket. It does not need Microsoft Access.
+
+4. **Direct SQL Server pull.** The same connector reads SQL Server through the Microsoft JDBC driver. Check its licence and its supported versions in release 2.
+   - The operator uses a login that can only read. The connector sends only `SELECT` statements.
+   - The password stays on that machine. ProofLead never receives or stores it.
+   - The operator selects tables or views. The connector reads large tables in key ranges, so a restart continues.
+   - A `.bak` or `.mdf` file needs a SQL Server to open it. Restore it there first, or export it to CSV.
+
+All four ways use the same mapping screen, the same rules and the same dry run.
 
 Supported formats: `.accdb`, `.mdb`, `.csv`, `.tsv`, `.txt`, `.xlsx`, `.parquet`, and `.zip` or `.gz` files that contain them.
 
@@ -79,6 +87,15 @@ Supported formats: `.accdb`, `.mdb`, `.csv`, `.tsv`, `.txt`, `.xlsx`, `.parquet`
 3. **Confirm.** The operator sees each source column, sample values, the suggested field and the score. The operator can accept, change, ignore, split, join, or create a new field.
 4. **Save.** The mapping becomes a template. Its key is a fingerprint of the headers. The next file with the same headers maps automatically.
 5. **Dry run.** The system processes 10,000 rows. It shows accepted, merged and rejected counts before the full run.
+
+Mapping is one to one:
+
+- One source column goes to one field. One field takes its value from one source column.
+- If a second column selects the same field, the screen shows both columns and refuses the second one.
+- The operator can select a split or a join on purpose. For example, a full name splits into two fields. The screen marks it.
+- The operator cannot start the import while a conflict is open. The server does the same check.
+- Each standard field has common header names. A test makes sure that each name leads to one field only.
+- A name that can have two meanings, such as `Phone` or `Status`, is only a suggestion. The operator confirms it.
 
 Rules:
 
@@ -125,24 +142,59 @@ A **field registry** controls every column. Each field has a key, label, entity 
 
 ### 5.1 Starting fields
 
-The list uses the public Apollo export and filter lists as a reference. CRM activity fields are not included, because ProofLead does not send email.
+The registry starts with 100 fields for a contact and 100 for a company. That is the maximum that the user set. Staff can add more fields, up to the limits above.
 
-| Group | Fields |
+We compared the list with the public field lists of Apollo, ZoomInfo and People Data Labs, and with the public filter pages of Sales Navigator and Cognism. CRM activity fields are not included, because ProofLead does not send email. Birth date, sex, salary and home address are not included, although some products have them. They are sensitive and do not help a business search.
+
+| Group | Contact fields |
 |---|---|
-| Person | first name, middle name, last name, full name, honorific, title, normalised title, seniority, department, sub-department, person LinkedIn URL, other profile URLs, languages, years of experience, time in role |
-| Person location | city, state, country, postal code, time zone |
-| Email | primary email, secondary email, third email, and for each: status, catch-all, role account, free domain, last checked date |
-| Phone | mobile, work direct, home, other, and for each: E.164 number, extension, line type, format status, shared number |
-| Company | name, legal name, alternate names, website, domain, company LinkedIn URL, Facebook URL, X URL, logo URL, description, founded year, company phone |
-| Company location | street, city, state, country, postal code, number of locations |
-| Company size | employees, employee range, revenue, revenue range, headcount growth, employees by department |
-| Classification | industry, secondary industries, niche tags, keywords, SIC, NAICS, NIC, company type |
-| Technology | technologies, technology categories |
-| Funding | latest stage, latest amount, latest date, total funding |
-| Structure | parent company, parent domain, ultimate parent, GCC unit, GCC city, GCC functions |
-| India | CIN, GST state, registration date |
-| Signals | signal types, latest signal date, open jobs, job titles in demand, job locations |
-| System | source class, source name, import batch, collected date, created date, updated date, data score |
+| Person (15) | first name, middle name, last name, full name, honorific, title, normalised title, seniority, department, sub-department, person LinkedIn URL, other profile URLs, languages, years of experience, time in role |
+| Title hierarchy (10) | seniority rank, management level, job function, job specialty, secondary titles, reports to (title), buying role, manages people, founder, board member |
+| Career (10) | headline, employment status, role start date, company start date, time in company, previous title, previous company, previous seniority, past titles, past companies |
+| Background (6) | skills, certifications, schools, degrees, fields of study, LinkedIn connections |
+| Person location (7) | city, state, country, postal code, time zone, world region, metro area |
+| Email (18) | primary, secondary and third email, and for each: status, catch-all, role account, free domain, last checked date |
+| Phone (22) | mobile, work direct, home, other, and for each: E.164 number, extension, line type, format status, shared number. Mobile and work direct also have a do not call flag |
+| Person signals (5) | signal types, latest signal date, job change date, promotion date, left the company |
+| System (7) | source class, source name, import batch, collected date, created date, updated date, data score |
+
+| Group | Company fields |
+|---|---|
+| Company (21) | name, legal name, alternate names, website, domain, alternate domains, company LinkedIn URL, Facebook URL, X URL, Instagram URL, YouTube URL, Crunchbase URL, logo URL, description, founded year, company phone, company email, operating status, stock ticker, stock exchange, company rankings |
+| Company location (9) | street, city, state, country, postal code, number of locations, world region, metro area, operating countries |
+| Company size (12) | employees, employee range, size segment, revenue, revenue range, revenue currency, headcount growth, headcount growth in two years, revenue growth, employees by department, average employee tenure, employee turnover rate |
+| Classification (13) | industry group, industry, sub-industry, secondary industries, niche tags, keywords, SIC, NAICS, NIC, company type, business models, products and services, competitors |
+| Technology (6) | technologies, technology categories, email provider, email gateway, cloud providers, CRM system |
+| Funding (7) | latest stage, latest amount, latest date, total funding, funding rounds, investors, funding currency |
+| Structure (10) | parent company, parent domain, ultimate parent, ultimate parent domain, relation to parent, hierarchy level, number of subsidiaries, GCC unit, GCC city, GCC functions |
+| India (5) | CIN, GST state, registration date, paid-up capital, MSME category |
+| Signals (10) | signal types, latest signal date, open jobs, job titles in demand, job locations, hiring departments, leadership change date, expansion date, acquisition date, layoff date |
+| System (7) | the same as for a contact |
+
+### 5.2 Title hierarchy
+
+A raw title always stays as the source wrote it. The taxonomy of release 2 fills these levels from it:
+
+title -> normalised title -> job specialty -> sub-department -> department -> job function
+
+Seniority is a separate line. A lower rank number is more senior, so a sort by rank shows the decision makers first.
+
+| Rank | Seniority | Management level | Examples |
+|---|---|---|---|
+| 1 | Owner, Founder | Executive | Founder, Proprietor, Managing Partner |
+| 2 | C-level | Executive | CEO, CFO, CTO, Managing Director (India) |
+| 3 | VP | Executive | President of a unit, SVP, VP, AVP |
+| 4 | Head | Senior management | Head of Sales, Country Head |
+| 5 | Director | Senior management | Director, General Manager (India) |
+| 6 | Manager | Management | Senior Manager, Manager, Deputy Manager |
+| 7 | Senior | Individual contributor | Senior Engineer, Lead, Principal |
+| 8 | Entry | Individual contributor | Engineer, Executive (India), Associate |
+| 9 | Intern | Individual contributor | Intern, Trainee, Apprentice |
+| 10 | Unknown | Unknown | Empty or unclear title |
+
+- The same title can have a different rank in India and in the US. `Executive` is junior in India. The country and the company size can change the rank.
+- `Director` in India can be a legal board position. The board member field shows that separately.
+- Staff can change this table in the Taxonomy area.
 
 ## 6. Search and filters
 
@@ -261,6 +313,7 @@ Tests: unit, property, integration with real services, account isolation, INV-1 
 | Specification | Change | Reason |
 |---|---|---|
 | Promise of verified data | Neutral status and dates | Your instruction |
+| Access and CSV only | SQL Server is a source too. Mapping is one to one. | Your instruction |
 | Partition by country | Partition by hash | Two markets give very unequal partitions |
 | No in-place mapping change | New fields can be added in place | Flexible columns need it |
 | Temporal | PostgreSQL queue behind an interface | Fewer services |
@@ -272,7 +325,7 @@ Opt-out handling, global suppression and market gates stay, because they are pro
 ## 13. Release order
 
 1. **Base:** repository, local stack, BoxyHQ base, account isolation, field registry, design system.
-2. **Data:** Access and CSV import, mapping, cleaning, duplicates, undo.
+2. **Data:** CSV, Excel, Access and SQL Server import, one-to-one mapping, cleaning, duplicates, undo.
 3. **Search:** index, all filters, table, saved views, plain-language search.
 4. **Money:** ledger, plans, Stripe, Razorpay, exports, receipts, email and phone checks, bounce credits.
 5. **Control:** superadmin panel, account and global suppression, market gates, audit.
@@ -291,4 +344,6 @@ Each release has an architect plan, a build by sub-agents, a separate review and
 | D4 | Signals, GCC view, list audit, API and MCP | In the launch |
 | D5 | Merge rule and organisations | Approved, with an indexed company hierarchy |
 | D6 | Commercial Reacher licence | Not yet. The check service stays replaceable. |
+| D8 | Standard fields | At most 100 for a contact and 100 for a company, from the market leaders |
+| D9 | Import | One-to-one mapping for CSV, Access and SQL Server |
 | D7 | Name and brand | ProofLead for now. The superadmin can change the brand. |

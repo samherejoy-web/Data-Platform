@@ -6,7 +6,8 @@ import sys
 from conftest import DatabaseUrls, run_as, scalars
 from sqlalchemy import text
 
-from prooflead.fields.seed import seed
+from prooflead.fields.header_names import HEADER_NAMES, normal
+from prooflead.fields.seed import seed, starting_fields
 
 PEOPLE = """
 first_name middle_name last_name full_name honorific title normalised_title seniority department
@@ -42,19 +43,48 @@ signal_types latest_signal_date open_jobs job_titles_in_demand job_locations
 )
 
 
+# Added after a comparison with the public field lists of Apollo, ZoomInfo and People Data Labs.
+NEW_PEOPLE = """
+seniority_rank management_level job_function job_specialty secondary_titles reports_to_title
+buying_role people_manager founder board_member
+headline employment_status role_start_date company_start_date time_in_company previous_title
+previous_company previous_seniority past_titles past_companies
+skills certifications schools degrees fields_of_study linkedin_connections
+world_region metro_area mobile_phone_do_not_call work_phone_do_not_call
+person_signal_types latest_person_signal_date job_change_date promotion_date left_company
+""".split()
+NEW_COMPANIES = """
+company_email alternate_domains instagram_url youtube_url crunchbase_url operating_status
+stock_ticker stock_exchange company_rankings
+company_world_region company_metro_area operating_countries
+company_size_segment headcount_growth_two_year revenue_growth revenue_currency
+average_employee_tenure employee_turnover_rate
+industry_group sub_industry business_models products_services competitors
+email_provider email_gateway cloud_providers crm_system
+funding_rounds investors funding_currency
+company_relation_type hierarchy_level subsidiary_count ultimate_parent_domain
+paid_up_capital msme_category
+hiring_departments leadership_change_date expansion_date acquisition_date layoff_date
+""".split()
+
+
 async def column(urls: DatabaseUrls, query: str) -> list[object]:
     return await scalars(urls.superuser, text(query))
 
 
 async def test_the_seed_creates_every_field(database_urls: DatabaseUrls) -> None:
-    expected = [*PEOPLE, *EMAILS, *PHONES, *COMPANIES]
+    people_keys = [*PEOPLE, *EMAILS, *PHONES, *NEW_PEOPLE]
+    expected = [*people_keys, *COMPANIES, *NEW_COMPANIES]
+    # The user set a maximum of 100 standard fields for each entity.
+    assert len(people_keys) == 100
+    assert len(expected) == 200
 
     assert await seed(database_urls.owner) == len(expected)
 
     keys = await column(database_urls, "SELECT key FROM core.field_defs")
     assert sorted(map(str, keys)) == sorted(expected)
     people = await column(database_urls, "SELECT key FROM core.field_defs WHERE entity='person'")
-    assert sorted(map(str, people)) == sorted([*PEOPLE, *EMAILS, *PHONES])
+    assert sorted(map(str, people)) == sorted(people_keys)
     [columns] = await column(
         database_urls, "SELECT count(*) FROM core.field_defs WHERE storage = 'column'"
     )
@@ -62,7 +92,7 @@ async def test_the_seed_creates_every_field(database_urls: DatabaseUrls) -> None
     [filterable] = await column(
         database_urls, "SELECT count(*) FROM core.field_defs WHERE filterable"
     )
-    assert isinstance(filterable, int) and filterable <= 200
+    assert isinstance(filterable, int) and filterable <= 170  # staff need room for their own
     assert await column(
         database_urls,
         "SELECT count(*) FROM core.field_defs WHERE type IN ('email', 'phone')"
@@ -94,6 +124,23 @@ async def test_company_system_fields_match_the_person_fields(database_urls: Data
 
     assert len(person) == len(SYSTEM)
     assert company == person
+
+
+async def test_the_title_hierarchy_sorts_and_filters(database_urls: DatabaseUrls) -> None:
+    await seed(database_urls.owner)
+    query = (
+        "SELECT filterable AND sortable FROM core.field_defs WHERE key IN"
+        " ('seniority', 'seniority_rank', 'job_function', 'department')"
+    )
+
+    assert await column(database_urls, query) == [True] * 4
+
+
+async def test_every_person_field_is_personal_data(database_urls: DatabaseUrls) -> None:
+    await seed(database_urls.owner)
+    query = "SELECT key FROM core.field_defs WHERE entity = 'person' AND NOT personal_data"
+
+    assert await column(database_urls, query) == []
 
 
 async def test_time_in_role_is_a_number_of_months(database_urls: DatabaseUrls) -> None:
@@ -142,3 +189,51 @@ def test_the_seed_runs_as_a_command(database_urls: DatabaseUrls) -> None:
     assert result.returncode == 0, result.stderr
     query = text("SELECT count(*) > 100 FROM core.field_defs")
     assert asyncio.run(scalars(database_urls.superuser, query)) == [True]
+
+
+def test_each_header_name_leads_to_one_field() -> None:
+    owners: dict[str, set[str]] = {}
+    for field in starting_fields():
+        for name in (field.key, field.label, *field.synonyms):
+            owners.setdefault(normal(name), set()).add(field.key)
+
+    assert {name: keys for name, keys in owners.items() if len(keys) > 1} == {}
+    assert set(HEADER_NAMES) <= {field.key for field in starting_fields()}
+
+
+def test_usual_file_headers_find_their_field() -> None:
+    fields = {
+        normal(name): field.key
+        for field in starting_fields()
+        for name in (field.key, field.label, *field.synonyms)
+    }
+    headers = {
+        "# Employees": "employee_count",
+        "FirstName": "first_name",
+        "EMAIL_ID": "primary_email",
+        "Person Linkedin Url": "person_linkedin_url",
+        "Company Name for Emails": "company_name",
+        "tblCompany": None,
+        "Designation": "title",
+        "Pin Code": "company_postal_code",
+        "Subsidiary of": "parent_company",
+    }
+
+    assert {header: fields.get(normal(header)) for header in headers} == headers
+
+
+async def test_the_seed_adds_header_names_only_to_untouched_fields(
+    database_urls: DatabaseUrls,
+) -> None:
+    await seed(database_urls.owner)
+    await run_as(
+        database_urls.superuser,
+        "UPDATE core.field_defs SET synonyms = '{}' WHERE key = 'title'",
+        "UPDATE core.field_defs SET synonyms = '{}', version = 2 WHERE key = 'city'",
+    )
+
+    await seed(database_urls.owner)
+
+    query = "SELECT cardinality(synonyms) FROM core.field_defs WHERE key = '{}'"
+    assert await column(database_urls, query.format("title")) == [len(HEADER_NAMES["title"])]
+    assert await column(database_urls, query.format("city")) == [0]
