@@ -19,13 +19,14 @@ import type { ApiResponse } from 'types';
 import * as Yup from 'yup';
 import TogglePasswordVisibility from '../shared/TogglePasswordVisibility';
 import { useRef, useState } from 'react';
-import AgreeMessage from './AgreeMessage';
+import AgreeMessage, { type LegalLinks } from './AgreeMessage';
 import GoogleReCAPTCHA from '../shared/GoogleReCAPTCHA';
 import ReCAPTCHA from 'react-google-recaptcha';
 
 interface JoinWithInvitationProps {
   inviteToken: string;
   recaptchaSiteKey: string | null;
+  legal: LegalLinks;
 }
 
 const JoinUserSchema = Yup.object().shape({
@@ -46,6 +47,7 @@ const JoinUserSchema = Yup.object().shape({
 const JoinWithInvitation = ({
   inviteToken,
   recaptchaSiteKey,
+  legal,
 }: JoinWithInvitationProps) => {
   const router = useRouter();
   const { t } = useTranslation('common');
@@ -63,7 +65,7 @@ const JoinWithInvitation = ({
       name: '',
       email: '',
       password: '',
-      sentViaEmail: invitation?.sentViaEmail || true,
+      sentViaEmail: invitation?.sentViaEmail ?? true,
     },
     validationSchema: JoinUserSchema,
     enableReinitialize: true,
@@ -80,7 +82,9 @@ const JoinWithInvitation = ({
         }),
       });
 
-      const json = (await response.json()) as ApiResponse;
+      const json = (await response.json()) as ApiResponse<{
+        confirmEmail: boolean;
+      }>;
 
       recaptchaRef.current?.reset();
 
@@ -90,6 +94,10 @@ const JoinWithInvitation = ({
       }
 
       formik.resetForm();
+      if (json.data.confirmEmail) {
+        router.push('/auth/confirm-email');
+        return;
+      }
       toast.success(t('successfully-joined'));
       router.push(`/auth/login?token=${inviteToken}`);
     },
@@ -166,7 +174,7 @@ const JoinWithInvitation = ({
           >
             {t('create-account')}
           </Button>
-          <AgreeMessage text={t('create-account')} />
+          <AgreeMessage text={t('create-account')} legal={legal} />
         </div>
       </form>
     </WithLoadingAndError>

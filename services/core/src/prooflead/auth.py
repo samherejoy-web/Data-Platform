@@ -5,18 +5,19 @@ So a route is closed by default, and the service does not read a body without a 
 Every failed check gives the same 401 answer. The code does not log the cause or the token.
 """
 
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any, Self
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette._utils import get_route_path  # The router uses this function.
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from prooflead.db import AccessContext, Role, StaffRole
+from prooflead.db import AccessContext, Database, Role, StaffRole
 from prooflead.errors import ApiError, error_response
 
 ISSUER = "prooflead-web"
@@ -152,3 +153,17 @@ def require_staff(*roles: StaffRole) -> Dependency:
         return ctx
 
     return check
+
+
+def session_for(access: Callable[..., Coroutine[Any, Any, AccessContext]]) -> Any:
+    """A dependency that gives a database session with the rights that `access` returns."""
+
+    async def open_session(
+        request: Request, ctx: Annotated[AccessContext, Depends(access)]
+    ) -> AsyncIterator[AsyncSession]:
+        database: Database = request.app.state.database
+        async with database.session(ctx) as session:
+            yield session
+
+    # "function" scope commits before the response goes out.
+    return Depends(open_session, scope="function")

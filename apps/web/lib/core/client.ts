@@ -1,26 +1,38 @@
+import type { Role } from '@prisma/client';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { ApiError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { mintCoreToken } from './token';
 
 // The proxy must answer in less than 10 seconds.
 const TIMEOUT_MS = 8000;
+const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
 
-export class CoreError extends Error {
+export class CoreError extends ApiError {
   constructor(
-    readonly status: number,
-    readonly code: string,
+    status: number,
+    code: string,
     message: string,
-    readonly fields: Record<string, string> = {}
+    fields: Record<string, string> = {}
   ) {
-    super(message);
+    super(status, message, code, fields);
   }
 }
 
 type SessionRequest = Pick<NextApiRequest, 'headers' | 'cookies'>;
 
+export type Caller = {
+  userId: string;
+  accountId: string | null;
+  role: Role | null;
+};
+
 // Reads the member from the database for each call, because a user can leave a team at any time.
-const authorize = async (req: SessionRequest, accountId: string | null) => {
+export const authorizeCore = async (
+  req: SessionRequest,
+  accountId: string | null
+): Promise<Caller> => {
   // NextAuth writes a new cookie to the response. This call only reads, so it gets an empty one.
   const noResponse = { getHeader() {}, setHeader() {} };
   const session = await getSession(
@@ -28,8 +40,7 @@ const authorize = async (req: SessionRequest, accountId: string | null) => {
     noResponse as unknown as NextApiResponse
   );
   const userId = session?.user?.id;
-  // A session token can live longer than its user.
-  if (!userId || !(await prisma.user.count({ where: { id: userId } }))) {
+  if (!userId) {
     throw new CoreError(401, 'unauthorized', 'Sign in to continue.');
   }
   if (accountId === null) {
@@ -45,19 +56,33 @@ const authorize = async (req: SessionRequest, accountId: string | null) => {
   return { userId, accountId, role: member.role };
 };
 
-// Calls the core service for the user of the session. The body is complete when this returns.
+const readAnswer = async (response: Response) => {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const stream = response.body as unknown as AsyncIterable<Uint8Array> | null;
+  for await (const chunk of stream ?? []) {
+    size += chunk.length;
+    // Leaving the loop also closes the connection.
+    if (size > MAX_ANSWER_BYTES) {
+      throw new CoreError(
+        502,
+        'answer_too_large',
+        'The answer of the service is too large.'
+      );
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+};
+
+// Calls the core service for this caller. The body is complete when this returns.
 export const callCore = async (
-  req: SessionRequest,
+  caller: Caller,
   path: string,
   init: RequestInit = {}
 ): Promise<{ response: Response; body: Buffer }> => {
   const headers = new Headers(init.headers);
-  const accountId =
-    headers.get('x-account-id') ??
-    (req.headers['x-account-id'] as string | undefined) ??
-    null;
   headers.delete('x-account-id');
-  const caller = await authorize(req, accountId);
   const token = await mintCoreToken({ ...caller, staff: null, mfa: false });
   headers.set('authorization', `Bearer ${token}`);
   try {
@@ -69,8 +94,9 @@ export const callCore = async (
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    return { response, body: Buffer.from(await response.arrayBuffer()) };
-  } catch {
+    return { response, body: await readAnswer(response) };
+  } catch (error) {
+    if (error instanceof CoreError) throw error;
     throw new CoreError(
       502,
       'core_unavailable',
@@ -85,7 +111,12 @@ export const coreFetch = async <T>(
   path: string,
   init?: RequestInit
 ): Promise<T> => {
-  const { response, body } = await callCore(req, path, init);
+  const accountId =
+    new Headers(init?.headers).get('x-account-id') ??
+    (req.headers['x-account-id'] as string | undefined) ??
+    null;
+  const caller = await authorizeCore(req, accountId);
+  const { response, body } = await callCore(caller, path, init);
   const data = body.length ? JSON.parse(body.toString()) : undefined;
   if (!response.ok) {
     const { code, message, fields } = data.error;

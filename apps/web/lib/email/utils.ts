@@ -1,22 +1,15 @@
 import env from '../env';
 import blockedDomains from './freeEmailService.json';
 
-const isBusinessEmail = (email: string) => {
-  if (email.indexOf('@') > 0 && email.indexOf('@') < email.length - 3) {
-    const emailDomain = email.split('@')[1];
-
-    return !blockedDomains[emailDomain];
-  }
-};
+// Returns the domain in small letters, or null if the address has an unusual form.
+export const domainOf = (email: string) =>
+  /^[^\s@"]+@([a-z0-9.-]+)$/i.exec(email)?.[1].toLowerCase() ?? null;
 
 export const isEmailAllowed = (email: string) => {
   if (!env.disableNonBusinessEmailSignup) {
     return true;
   }
 
-  return isBusinessEmail(email);
+  const domain = domainOf(email);
+  return domain !== null && !blockedDomains[domain];
 };
-
-export function extractEmailDomain(email: string) {
-  return email.split('@')[1];
-}

@@ -1,7 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { CoreError, callCore } from '@/lib/core/client';
+import { sendApiError } from '@/lib/api';
+import { CoreError, authorizeCore, callCore } from '@/lib/core/client';
 import { hasGoodOrigin } from '@/lib/core/origin';
-import { corePath, sendBadPath, sendError } from '@/lib/core/path';
+import { RAW_URL, corePath, sendBadPath } from '@/lib/core/path';
+import { limitAccount, limitAddress } from '@/lib/limits';
 
 // The proxy sends the body without changes, so Next.js must not read it.
 export const config = { api: { bodyParser: false } };
@@ -9,7 +11,7 @@ export const config = { api: { bodyParser: false } };
 const METHODS = ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 // Only these headers pass. So cookies, tokens and forwarding headers never do.
-const REQUEST_HEADERS = ['accept', 'content-type', 'x-account-id'];
+const REQUEST_HEADERS = ['accept', 'content-type'];
 const RESPONSE_HEADERS = [
   'cache-control',
   'content-disposition',
@@ -46,18 +48,26 @@ const forward = async (req: NextApiRequest, res: NextApiResponse) => {
       'This request is not from our site.'
     );
   }
-  const path = corePath(req.url ?? '');
+  // The path guard keeps the raw URL. Next.js removes a query value with the name "path".
+  const { [RAW_URL]: rawUrl = req.url ?? '' } = req as { [RAW_URL]?: string };
+  const path = corePath(rawUrl);
   if (path === null) {
     sendBadPath(res);
     return;
   }
+  // This is before the body, so a stranger cannot make the server hold large bodies.
+  await limitAddress(req, res, 'core');
+  const accountId = req.headers['x-account-id'] as string | undefined;
+  const caller = await authorizeCore(req, accountId ?? null);
+  await limitAccount(req, res, 'core', caller.userId);
+
   const headers = new Headers();
   for (const name of REQUEST_HEADERS) {
     const value = req.headers[name];
     if (typeof value === 'string') headers.set(name, value);
   }
   const body = await readBody(req);
-  const { response, body: answer } = await callCore(req, path, {
+  const { response, body: answer } = await callCore(caller, path, {
     method,
     headers,
     body: ['GET', 'HEAD'].includes(method) ? undefined : body,
@@ -77,14 +87,6 @@ export default async function handler(
   try {
     await forward(req, res);
   } catch (error) {
-    // Do not log or return the cause. It can hold personal data.
-    const { status, code, message, fields } =
-      error instanceof CoreError
-        ? error
-        : new CoreError(500, 'internal_error', 'Something went wrong.');
-    if (!(error instanceof CoreError)) {
-      console.error('core proxy fault', (error as Error)?.name);
-    }
-    sendError(res, status, code, message, fields);
+    sendApiError(res, error);
   }
 }

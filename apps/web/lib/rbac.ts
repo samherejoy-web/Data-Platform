@@ -1,59 +1,17 @@
 import { Role } from '@prisma/client';
 import { ApiError } from './errors';
-import { getTeamMember } from 'models/team';
 
-export async function validateMembershipOperation(
-  memberId: string,
-  teamMember,
-  operationMeta?: {
-    role?: Role;
-  }
-) {
-  const updatingMember = await getTeamMember(memberId, teamMember.team.slug);
-  // Member and Admin can't update the role of Owner
-  if (
-    (teamMember.role === Role.MEMBER || teamMember.role === Role.ADMIN) &&
-    updatingMember.role === Role.OWNER
-  ) {
-    throw new ApiError(
-      403,
-      'You do not have permission to update the role of this member.'
-    );
-  }
-  // Member can't update the role of Admin & Owner
-  if (
-    teamMember.role === Role.MEMBER &&
-    (updatingMember.role === Role.ADMIN || updatingMember.role === Role.OWNER)
-  ) {
-    throw new ApiError(
-      403,
-      'You do not have permission to update the role of this member.'
-    );
-  }
+const RANK = { OWNER: 3, ADMIN: 2, BILLING: 1, MEMBER: 1 };
 
-  // Admin can't make anyone an Owner
-  if (teamMember.role === Role.ADMIN && operationMeta?.role === Role.OWNER) {
-    throw new ApiError(
-      403,
-      'You do not have permission to update the role of this member to Owner.'
-    );
-  }
+export const isLower = (role: Role, than: Role) => RANK[role] < RANK[than];
 
-  // Member can't make anyone an Admin or Owner
-  if (
-    teamMember.role === Role.MEMBER &&
-    (operationMeta?.role === Role.ADMIN || operationMeta?.role === Role.OWNER)
-  ) {
-    throw new ApiError(
-      403,
-      'You do not have permission to update the role of this member to Admin.'
-    );
-  }
-}
+// Only an owner gives the roles OWNER and BILLING.
+export const canGive = (giver: Role, role: Role) =>
+  giver === Role.OWNER ||
+  (giver === Role.ADMIN && (role === Role.ADMIN || role === Role.MEMBER));
 
-// An admin must not make an owner with an invitation.
-export function validateInvitationRole(inviterRole: Role, role: Role) {
-  if (role === Role.OWNER && inviterRole !== Role.OWNER) {
-    throw new ApiError(403, 'Only an owner can invite an owner.');
+export const throwIfCannotGive = (giver: Role, role: Role) => {
+  if (!canGive(giver, role)) {
+    throw new ApiError(403, 'Your role does not permit this role.');
   }
-}
+};

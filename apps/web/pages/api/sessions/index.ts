@@ -1,51 +1,29 @@
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { getCookie } from 'cookies-next';
-import { getSession } from '@/lib/session';
-import { sessionTokenCookieName } from '@/lib/nextAuth';
-import { findManySessions } from 'models/session';
+import { api } from '@/lib/api';
+import { prisma } from '@/lib/prisma';
+import { endSession, requireSession } from '@/lib/session';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  try {
-    switch (req.method) {
-      case 'GET':
-        await handleGET(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'GET');
-        res.status(405).json({
-          error: { message: `Method ${req.method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
+export default api({
+  // The sessions of this person. Never send the column sessionToken.
+  GET: async (req, res) => {
+    const { id: current, user } = await requireSession(req, res);
+    const sessions = await prisma.session.findMany({
+      where: { userId: user.id, expires: { gt: new Date() } },
+      select: { id: true, expires: true },
+      orderBy: { expires: 'desc' },
+    });
+    res.json({
+      data: sessions.map((session) => ({
+        ...session,
+        isCurrent: session.id === current,
+      })),
+    });
+  },
 
-    res.status(status).json({ error: { message } });
-  }
-}
-
-// Fetch all sessions for the current user
-const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
-  const session = await getSession(req, res);
-  const sessionToken = await getCookie(sessionTokenCookieName, { req, res });
-
-  let sessions = await findManySessions({
-    where: {
-      userId: session?.user.id,
-    },
-  });
-
-  sessions.map(
-    (session) => (session['isCurrent'] = session.sessionToken === sessionToken)
-  );
-
-  // Sort sessions by most recent
-  sessions = sessions.sort(
-    (a, b) => Number(new Date(b.expires)) - Number(new Date(a.expires))
-  );
-
-  res.json({ data: sessions });
-};
+  // Ends all sessions, and this one also.
+  DELETE: async (req, res) => {
+    const { user } = await requireSession(req, res);
+    await prisma.session.deleteMany({ where: { userId: user.id } });
+    await endSession(req, res);
+    res.status(204).end();
+  },
+});

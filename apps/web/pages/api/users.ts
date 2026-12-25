@@ -1,61 +1,41 @@
-import { getSession } from '@/lib/session';
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { ApiError } from '@/lib/errors';
-import env from '@/lib/env';
-import { getUser, updateUser } from 'models/user';
+import { api } from '@/lib/api';
 import { isEmailAllowed } from '@/lib/email/utils';
+import env from '@/lib/env';
+import { ApiError } from '@/lib/errors';
+import { requireSession } from '@/lib/session';
 import { updateAccountSchema, validateWithSchema } from '@/lib/zod';
+import { getUser, updateUser } from 'models/user';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  try {
-    switch (req.method) {
-      case 'PUT':
-        await handlePUT(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'PUT');
-        res.status(405).json({
-          error: { message: `Method ${req.method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
+// An avatar of 2 MB is longer as text.
+export const config = { api: { bodyParser: { sizeLimit: '3mb' } } };
 
-    res.status(status).json({ error: { message } });
-  }
-}
+export default api({
+  PUT: async (req, res) => {
+    const session = await requireSession(req, res);
+    const data = validateWithSchema(updateAccountSchema, req.body);
+    const { email } = data;
 
-const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
-  const data = validateWithSchema(updateAccountSchema, req.body);
-
-  const session = await getSession(req, res);
-
-  if ('email' in data) {
-    const allowEmailChange = env.confirmEmail === false;
-
-    if (!allowEmailChange) {
-      throw new ApiError(400, 'Email change is not allowed.');
+    if (email) {
+      if (env.confirmEmail) {
+        throw new ApiError(400, 'Email change is not allowed.');
+      }
+      if (!isEmailAllowed(email)) {
+        throw new ApiError(400, 'Please use your work email.');
+      }
+      const user = await getUser({ email });
+      if (user && user.id !== session.user.id) {
+        throw new ApiError(400, 'Email already in use.');
+      }
     }
 
-    if (!isEmailAllowed(data.email)) {
-      throw new ApiError(400, 'Please use your work email.');
-    }
-
-    const user = await getUser({ email: data.email });
-
-    if (user && user.id !== session?.user.id) {
-      throw new ApiError(400, 'Email already in use.');
-    }
-  }
-
-  await updateUser({
-    where: { id: session?.user.id },
-    data,
-  });
-
-  res.status(204).end();
-};
+    await updateUser({
+      where: { id: session.user.id },
+      // Nobody confirmed the new address.
+      data: {
+        ...data,
+        ...(email && email !== session.user.email && { emailVerified: null }),
+      },
+    });
+    res.status(204).end();
+  },
+});

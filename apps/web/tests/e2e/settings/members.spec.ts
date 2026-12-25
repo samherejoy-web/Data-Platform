@@ -34,13 +34,13 @@ const test = base.extend<MemberFixture>({
 
 const invitedUser = {
   name: 'Admin',
-  email: 'admin@example.com',
+  email: 'admin@company.example',
   password: 'admin@123',
 };
 
 const secondUser = {
   name: 'User',
-  email: 'user@example.com',
+  email: 'user@company.example',
   password: 'user@123',
   team: {
     name: 'Second Team',
@@ -50,13 +50,13 @@ const secondUser = {
 
 const domainUser = {
   name: 'DomainUser',
-  email: 'domain@example.com',
+  email: 'domain@company.example',
   password: 'domain@123',
 };
 
 const invalidDomainUser = {
   name: 'InvalidDomainUser',
-  email: 'user@invalid.com',
+  email: 'user@other.example',
   password: 'password',
 };
 
@@ -158,7 +158,7 @@ test('Should be able to create invite using domain', async ({
 
   await memberPage.goto();
 
-  domainInviteLink = await memberPage.createInviteLink('example.com');
+  domainInviteLink = await memberPage.createInviteLink('company.example');
 
   const browser1 = await chromium.launch();
   const page1 = await browser1.newPage();
@@ -172,8 +172,12 @@ test('Should be able to create invite using domain', async ({
     team.name
   );
 
-  await loginPage1.credentialLogin(domainUser.email, domainUser.password);
-
+  // After the confirmation, the person opens the invitation again.
+  await loginPage1.gotoInviteLink(domainInviteLink, team.name);
+  await loginPage1.acceptInvitationWithExistingAccount(
+    domainUser.email,
+    domainUser.password
+  );
   await loginPage1.invitationAcceptPromptVisible(team.name);
   await loginPage1.acceptInvitation();
   await page1.close();
@@ -189,7 +193,8 @@ test('Should not allow to invite a member with invalid domain', async ({
     invalidDomainUser.password,
     team.name
   );
-  await loginPage.credentialLogin(
+  await loginPage.gotoInviteLink(domainInviteLink, team.name);
+  await loginPage.acceptInvitationWithExistingAccount(
     invalidDomainUser.email,
     invalidDomainUser.password
   );

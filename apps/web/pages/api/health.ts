@@ -1,24 +1,15 @@
-import { NextApiRequest, NextApiResponse } from 'next';
+import { api } from '@/lib/api';
+import { ApiError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
-
 import packageInfo from '../../package.json';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  try {
-    if (req.method !== 'GET') {
-      throw new Error('Method not allowed');
+export default api({
+  GET: async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+    } catch {
+      throw new ApiError(503, 'The database is not available.', 'unavailable');
     }
-
-    await prisma.$queryRaw`SELECT 1`;
-
-    res.status(200).json({
-      version: packageInfo.version,
-    });
-  } catch (err: any) {
-    const { statusCode = 503 } = err;
-    res.status(statusCode).json({});
-  }
-}
+    res.json({ version: packageInfo.version });
+  },
+});

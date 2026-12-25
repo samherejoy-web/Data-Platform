@@ -131,10 +131,10 @@ test('Should be able to set domain in team settings', async ({
   await loginPage.loggedInCheck(teamNewInfo.sluggified);
 
   await settingsPage.goto(teamNewInfo.sluggified);
-  await settingsPage.updateDomain('example.com');
+  await settingsPage.updateDomain('company.example');
   await settingsPage.page.reload();
   await settingsPage.isSettingsPageVisible();
-  await settingsPage.checkDomain('example.com');
+  await settingsPage.checkDomain('company.example');
 });
 
 test('Should not allow to set domain with more than 253 characters', async ({

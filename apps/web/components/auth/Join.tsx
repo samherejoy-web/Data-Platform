@@ -9,13 +9,14 @@ import toast from 'react-hot-toast';
 import type { ApiResponse } from 'types';
 import * as Yup from 'yup';
 import TogglePasswordVisibility from '../shared/TogglePasswordVisibility';
-import AgreeMessage from './AgreeMessage';
+import AgreeMessage, { type LegalLinks } from './AgreeMessage';
 import GoogleReCAPTCHA from '../shared/GoogleReCAPTCHA';
 import ReCAPTCHA from 'react-google-recaptcha';
 import { maxLengthPolicies } from '@/lib/common';
 
 interface JoinProps {
   recaptchaSiteKey: string | null;
+  legal: LegalLinks;
 }
 
 const JoinUserSchema = Yup.object().shape({
@@ -28,7 +29,7 @@ const JoinUserSchema = Yup.object().shape({
   team: Yup.string().required().min(3).max(maxLengthPolicies.team),
 });
 
-const Join = ({ recaptchaSiteKey }: JoinProps) => {
+const Join = ({ recaptchaSiteKey, legal }: JoinProps) => {
   const router = useRouter();
   const { t } = useTranslation('common');
   const [isPasswordVisible, setIsPasswordVisible] = useState<boolean>(false);
@@ -143,7 +144,7 @@ const Join = ({ recaptchaSiteKey }: JoinProps) => {
         >
           {t('create-account')}
         </Button>
-        <AgreeMessage text={t('create-account')} />
+        <AgreeMessage text={t('create-account')} legal={legal} />
       </div>
     </form>
   );

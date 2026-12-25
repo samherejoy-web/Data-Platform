@@ -3,8 +3,10 @@ import { type PlaywrightTestConfig, devices } from '@playwright/test';
 
 // Run the tests with scripts/with-test-db.mjs, which sets DATABASE_URL.
 const port = process.env.E2E_PORT ?? '3100';
+const corePort = process.env.E2E_CORE_PORT ?? '3199';
 const appUrl = `http://localhost:${port}`;
 process.env.APP_URL = appUrl;
+process.env.E2E_CORE_PORT = corePort;
 process.env.E2E_MAIL_URL ??= 'http://127.0.0.1:8025';
 
 const config: PlaywrightTestConfig = {
@@ -23,18 +25,16 @@ const config: PlaywrightTestConfig = {
   reporter: 'list',
   webServer: {
     // The same files as in the container image.
-    command:
-      'cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/ && exec node .next/standalone/server.js',
+    command: 'exec sh scripts/start.sh',
     url: `${appUrl}/api/health`,
     reuseExistingServer: false,
     env: {
       PORT: port,
-      HOSTNAME: '127.0.0.1',
       APP_URL: appUrl,
       NEXTAUTH_URL: appUrl,
       NEXTAUTH_SECRET: randomBytes(32).toString('hex'),
-      // Nothing listens on this port.
-      PL_CORE_URL: 'http://127.0.0.1:1',
+      // flow.spec.ts starts a small server on this port.
+      PL_CORE_URL: `http://127.0.0.1:${corePort}`,
       PL_TOKEN_PRIVATE_KEY: generateKeyPairSync('ed25519').privateKey.export({
         type: 'pkcs8',
         format: 'pem',
@@ -42,7 +42,9 @@ const config: PlaywrightTestConfig = {
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: process.env.E2E_SMTP_PORT ?? '1025',
       SMTP_FROM: 'ProofLead <no-reply@prooflead.example>',
+      PL_REDIS_URL: process.env.PL_REDIS_URL ?? 'redis://127.0.0.1:6379/0',
       AUTH_PROVIDERS: 'credentials,saml,idp-initiated',
+      FEATURE_TEAM_DSYNC: 'true',
       CONFIRM_EMAIL: 'true',
       SECURITY_HEADERS_ENABLED: 'true',
     },

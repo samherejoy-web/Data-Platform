@@ -1,5 +1,5 @@
 const domainRegex =
-  /(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]/;
+  /^\s*(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\s*$/i;
 
 export const isValidDomain = (domain: string): boolean => {
   return domainRegex.test(domain);
@@ -29,7 +29,6 @@ export const maxLengthPolicies = {
   apiKeyName: 64,
   memberId: 64,
   inviteToken: 64,
-  expiredToken: 64,
   invitationId: 64,
   sendViaEmail: 10,
 };

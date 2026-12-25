@@ -1,23 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
-import { encode } from 'next-auth/jwt';
 import { contrast } from '../../components/shell/BrandProvider';
 
 const shells = ['/design-preview', '/design-preview?shell=admin'];
 const brands = [...shells, '/design-preview?brand=dark'];
 const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
-
-test.beforeEach(async ({ context }) => {
-  const value = await encode({
-    token: { sub: 'preview', name: 'Preview' },
-    secret: process.env.DESIGN_AUTH_SECRET as string,
-  });
-  // A cookie is for all ports of a host.
-  await context.addCookies([
-    { name: 'next-auth.session-token', value, domain: 'localhost', path: '/' },
-  ]);
-});
 
 const problems = async (page: Page) => {
   const { violations } = await new AxeBuilder({ page }).analyze();

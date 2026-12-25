@@ -1,6 +1,8 @@
 import type { ServerResponse } from 'node:http';
 
 export const PREFIX = '/api/core';
+// The request holds its raw URL under this key. See path-guard.ts.
+export const RAW_URL = Symbol.for('prooflead.rawUrl');
 
 // Returns the path for the core service, or null if the path is not safe.
 // Uses the raw URL, because a parsed URL does not show "..", "//" or an encoded slash.

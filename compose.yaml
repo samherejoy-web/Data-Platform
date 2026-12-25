@@ -38,7 +38,16 @@ services:
 
   storage:
     image: chrislusf/seaweedfs:4.59
-    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-ip.bind=0.0.0.0"]
+    # Without the two volume limits, the server uses the free disk space to set the number of
+    # volumes. On a small disk that is about 4, and then new buckets refuse uploads.
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=8333
+      - -ip.bind=0.0.0.0
+      - -volume.max=200
+      - -master.volumeSizeLimitMB=64
     environment:
       # With these two values, the S3 API refuses anonymous requests.
       AWS_ACCESS_KEY_ID: ${PL_S3_ACCESS_KEY:?set it in .env}
@@ -56,7 +65,10 @@ services:
   migrate:
     image: prooflead-core:0.1.0
     pull_policy: never
-    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    command:
+      - sh
+      - -c
+      - /app/.venv/bin/alembic upgrade head && /app/.venv/bin/python -m prooflead.fields.seed
     environment:
       PL_MIGRATION_DATABASE_URL: postgresql+asyncpg://pl_owner:${PL_OWNER_PASSWORD}@postgres:5432/prooflead
     depends_on:
@@ -91,11 +103,14 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-    mem_limit: 384m
+    # One uploaded image of 4096 x 4096 pixels can need 260 MB.
+    mem_limit: 512m
 
   # Catches all mail of the web app. Read it at http://localhost:8025
   mail:
     image: axllent/mailpit:v1.35.1
+    # The user "nobody". The mails are in a temporary file.
+    user: "65534:65534"
     environment:
       MP_DISABLE_VERSION_CHECK: "true"
     ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
@@ -133,9 +148,18 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-ProofLead <no-reply@prooflead.example>}
-      AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials,saml,idp-initiated}
+      # Single sign-on is off. A team needs a domain that staff confirmed: npm run team:domain
+      AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials}
+      FEATURE_TEAM_DSYNC: ${FEATURE_TEAM_DSYNC:-false}
+      # Counts the attempts. If it does not answer, each server counts in its own memory.
+      PL_REDIS_URL: redis://valkey:6379/0
+      # Only a proxy in this list can name the address of the visitor.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       CONFIRM_EMAIL: "true"
       SECURITY_HEADERS_ENABLED: "true"
+      # The links on the login page. An empty value hides the link.
+      TERMS_URL: ${TERMS_URL:-}
+      PRIVACY_URL: ${PRIVACY_URL:-}
       # The billing pages stay off when these two values are empty.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -143,6 +167,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       core: {condition: service_healthy}
+      valkey: {condition: service_healthy}
       mail: {condition: service_healthy}
       web-migrate: {condition: service_completed_successfully}
     healthcheck:

@@ -1,4 +1,11 @@
-import type { SessionStrategy } from 'next-auth';
+const list = (value: string | undefined) =>
+  (value ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+// Single sign-on and directory sync stay off until somebody puts them in the settings.
+const authProviders = list(process.env.AUTH_PROVIDERS || 'credentials');
 
 const env = {
   databaseUrl: `${process.env.DATABASE_URL}`,
@@ -18,8 +25,6 @@ const env = {
   // NextAuth configuration
   nextAuth: {
     secret: process.env.NEXTAUTH_SECRET,
-    sessionStrategy: (process.env.NEXTAUTH_SESSION_STRATEGY ||
-      'jwt') as SessionStrategy,
   },
 
   //Social login: Github
@@ -38,21 +43,11 @@ const env = {
 
   // SAML Jackson configuration
   jackson: {
-    url: process.env.JACKSON_URL,
-    externalUrl: process.env.JACKSON_EXTERNAL_URL || process.env.JACKSON_URL,
-    apiKey: process.env.JACKSON_API_KEY,
     productId: process.env.JACKSON_PRODUCT_ID || 'prooflead',
-    selfHosted: process.env.JACKSON_URL !== undefined,
     sso: {
-      callback: `${process.env.APP_URL}`,
-      issuer: `${process.env.APP_URL}`,
       path: '/api/oauth/saml',
       oidcPath: '/api/oauth/oidc',
       idpLoginPath: '/auth/idp-login',
-    },
-    dsync: {
-      webhook_url: `${process.env.APP_URL}/api/webhooks/dsync`,
-      webhook_secret: process.env.JACKSON_WEBHOOK_SECRET,
     },
   },
 
@@ -62,13 +57,16 @@ const env = {
   disableNonBusinessEmailSignup:
     process.env.DISABLE_NON_BUSINESS_EMAIL_SIGNUP === 'true',
 
-  authProviders: process.env.AUTH_PROVIDERS || 'github,credentials',
+  authProviders,
+
+  // The addresses or networks of our own proxies. Only these can name the address of the visitor.
+  trustedProxies: list(process.env.TRUSTED_PROXIES),
 
   darkModeEnabled: process.env.NEXT_PUBLIC_DARK_MODE !== 'false',
 
   teamFeatures: {
-    sso: process.env.FEATURE_TEAM_SSO !== 'false',
-    dsync: process.env.FEATURE_TEAM_DSYNC !== 'false',
+    sso: authProviders.includes('saml'),
+    dsync: process.env.FEATURE_TEAM_DSYNC === 'true',
     apiKey: process.env.FEATURE_TEAM_API_KEY !== 'false',
     payments:
       process.env.FEATURE_TEAM_PAYMENTS === 'false'
@@ -79,12 +77,16 @@ const env = {
     deleteTeam: process.env.FEATURE_TEAM_DELETION !== 'false',
   },
 
+  // A link is hidden when its value is empty.
+  legal: {
+    terms: process.env.TERMS_URL || null,
+    privacy: process.env.PRIVACY_URL || null,
+  },
+
   recaptcha: {
     siteKey: process.env.RECAPTCHA_SITE_KEY || null,
     secretKey: process.env.RECAPTCHA_SECRET_KEY || null,
   },
-
-  maxLoginAttempts: Number(process.env.MAX_LOGIN_ATTEMPTS) || 5,
 
   stripe: {
     secretKey: process.env.STRIPE_SECRET_KEY,

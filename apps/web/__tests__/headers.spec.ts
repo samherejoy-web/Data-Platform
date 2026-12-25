@@ -1,0 +1,67 @@
+import { NextRequest } from 'next/server';
+
+const load = async (settings: Record<string, string> = {}) => {
+  const values = {
+    SECURITY_HEADERS_ENABLED: 'true',
+    NODE_ENV: 'production',
+    ...settings,
+  };
+  const saved = { ...process.env };
+  Object.assign(process.env, values);
+  jest.resetModules();
+  const { default: middleware } = await import('../middleware');
+  return {
+    get: async (path: string) =>
+      middleware(new NextRequest(`http://web.example${path}`)),
+    restore: () => {
+      process.env = saved;
+    },
+  };
+};
+
+it.each(['/auth/login', '/auth/reset-password/x', '/invitations/x', '/api/x'])(
+  'sends the security headers on %s',
+  async (path) => {
+    const site = await load();
+    const { headers } = await site.get(path);
+    site.restore();
+    const policy = headers.get('content-security-policy');
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).not.toContain('unsafe-eval');
+    expect(policy).not.toContain('google');
+    expect(policy).not.toContain('gstatic');
+    expect(headers.get('referrer-policy')).toBe(
+      'strict-origin-when-cross-origin'
+    );
+  }
+);
+
+it('permits the Google hosts only with reCAPTCHA', async () => {
+  const site = await load({
+    RECAPTCHA_SITE_KEY: 'site',
+    RECAPTCHA_SECRET_KEY: 'secret',
+  });
+  const { headers } = await site.get('/auth/login');
+  site.restore();
+  expect(headers.get('content-security-policy')).toContain('www.google.com');
+});
+
+it('does not send the policy on the SSO form, which posts to the identity provider', async () => {
+  const site = await load();
+  const { headers } = await site.get('/api/oauth/authorize');
+  site.restore();
+  expect(headers.get('content-security-policy')).toBeNull();
+});
+
+it('sends a visitor without a session to the login page', async () => {
+  const site = await load();
+  const asked = jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValue(new Response('{}'));
+  const reply = await site.get('/teams');
+  site.restore();
+  expect(reply.headers.get('location')).toContain('/auth/login');
+  // The host of the request must not select the server that gets the cookie.
+  expect(`${asked.mock.calls[0][0]}`).toMatch(/^http:\/\/127\.0\.0\.1:/);
+  asked.mockRestore();
+});

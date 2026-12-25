@@ -25,7 +25,9 @@ export const email = z
   .max(
     maxLengthPolicies.email,
     `Email should have at most ${maxLengthPolicies.email} characters`
-  );
+  )
+  // An address has one account, also when a person types capital letters.
+  .toLowerCase();
 
 export const teamName = z
   .string(message('Team name is required', 'Team name must be a string'))
@@ -115,16 +117,6 @@ export const domains = z
   .refine(
     (domains) => (domains ? domains.split(',').every(isValidDomain) : true),
     'Invalid domain in the list'
-  );
-
-export const expiredToken = z
-  .string(
-    message('Expired token is required', 'Expired token must be a string')
-  )
-  .min(1, 'Expired token is required')
-  .max(
-    maxLengthPolicies.expiredToken,
-    `Expired token should have at most ${maxLengthPolicies.expiredToken} characters`
   );
 
 export const sessionId = z

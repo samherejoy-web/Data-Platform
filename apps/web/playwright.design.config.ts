@@ -5,8 +5,6 @@ import { type PlaywrightTestConfig, devices } from '@playwright/test';
 const port = Number(process.env.DESIGN_PORT ?? 3200);
 const url = (offset: number) => `http://localhost:${port + offset}`;
 process.env.DESIGN_CLOSED_URL = url(1);
-// The workers get this value, so they can sign a session.
-process.env.DESIGN_AUTH_SECRET ??= randomBytes(32).toString('hex');
 
 const server = (offset: number, preview: string) => ({
   command:
@@ -18,7 +16,7 @@ const server = (offset: number, preview: string) => ({
     HOSTNAME: '127.0.0.1',
     APP_URL: url(offset),
     NEXTAUTH_URL: url(offset),
-    NEXTAUTH_SECRET: process.env.DESIGN_AUTH_SECRET as string,
+    NEXTAUTH_SECRET: randomBytes(32).toString('hex'),
     // Nothing listens on this port.
     DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none',
     SECURITY_HEADERS_ENABLED: 'true',

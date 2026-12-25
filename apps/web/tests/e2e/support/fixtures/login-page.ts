@@ -114,7 +114,7 @@ export class LoginPage {
     await this.yourEmailInput.fill(email);
     await this.yourPasswordInput.fill(password);
     await this.createAccountButton.click();
-    await expect(this.successfullyCreatedText).toBeVisible();
+    await this.page.waitForURL('/auth/confirm-email');
     // An invitation by link does not show that the user owns the address.
     await confirmEmail(email);
   }

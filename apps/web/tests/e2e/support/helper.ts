@@ -2,7 +2,7 @@ import { prisma } from '@/lib/prisma';
 
 export const user = {
   name: 'Jackson',
-  email: 'jackson@example.com',
+  email: 'jackson@company.example',
   password: 'password',
 } as const;
 

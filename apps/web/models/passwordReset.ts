@@ -1,23 +1,15 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { generateToken } from '@/lib/server-common';
 
-export const createPasswordReset = async ({ data }) => {
-  return await prisma.passwordReset.create({
-    data,
+// Returns the token of a new link. The link is valid for one hour.
+export const createPasswordReset = async (
+  email: string,
+  db: Prisma.TransactionClient = prisma
+) => {
+  const token = generateToken();
+  await db.passwordReset.create({
+    data: { email, token, expiresAt: new Date(Date.now() + 60 * 60 * 1000) },
   });
-};
-
-export const getPasswordReset = async (token: string) => {
-  return await prisma.passwordReset.findUnique({
-    where: {
-      token,
-    },
-  });
-};
-
-export const deletePasswordReset = async (token: string) => {
-  return await prisma.passwordReset.delete({
-    where: {
-      token,
-    },
-  });
+  return token;
 };

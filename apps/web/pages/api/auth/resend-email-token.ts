@@ -1,50 +1,19 @@
-import { sendVerificationEmail } from '@/lib/email/sendVerificationEmail';
-import { ApiError } from '@/lib/errors';
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { afterReply, api } from '@/lib/api';
+import { sendConfirmation } from '@/lib/email/sendVerificationEmail';
+import { limit } from '@/lib/limits';
+import { emailSchema, validateWithSchema } from '@/lib/zod';
 import { getUser } from 'models/user';
-import { createVerificationToken } from 'models/verificationToken';
-import { resendEmailToken, validateWithSchema } from '@/lib/zod';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  try {
-    switch (req.method) {
-      case 'POST':
-        await handlePOST(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'POST');
-        res.status(405).json({
-          error: { message: `Method ${req.method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
+export default api({
+  POST: async (req, res) => {
+    const { email } = validateWithSchema(emailSchema, req.body);
+    await limit(req, res, 'resend', email);
 
-    res.status(status).json({ error: { message } });
-  }
-}
-
-const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
-  const { email } = validateWithSchema(resendEmailToken, req.body);
-
-  const user = await getUser({ email });
-
-  if (!user) {
-    throw new ApiError(422, `We can't find a user with that e-mail address`);
-  }
-
-  const newVerificationToken = await createVerificationToken({
-    identifier: email,
-    expires: new Date(Date.now() + 24 * 60 * 60 * 1000), // Expires in 24 hours),
-  });
-
-  await sendVerificationEmail({
-    user,
-    verificationToken: newVerificationToken,
-  });
-  res.json({});
-};
+    // The answer must not show if the account exists.
+    res.json({ data: {} });
+    afterReply(async () => {
+      const user = await getUser({ email });
+      if (user && !user.emailVerified) await sendConfirmation(user);
+    });
+  },
+});

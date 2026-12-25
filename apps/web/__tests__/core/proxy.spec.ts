@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { Role } from '@prisma/client';
 import { decodeJwt } from 'jose';
+import { installPathGuard } from '@/lib/core/path-guard';
 import { prisma } from '@/lib/prisma';
 import {
   addMember,
@@ -142,6 +143,29 @@ describe('who can use the proxy', () => {
     expect(reply.status).toBe(401);
     expect(seen).toHaveLength(0);
   });
+});
+
+it('refuses a request without a session before it reads the body', async () => {
+  const status = await new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/api/core/v1/views',
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-length': 100 },
+      },
+      (response) => {
+        resolve(response.statusCode);
+        request.destroy();
+      }
+    );
+    request.on('error', reject);
+    // The body never comes.
+    request.flushHeaders();
+    setTimeout(() => resolve('no answer'), 2000).unref();
+  });
+  expect(status).toBe(401);
 });
 
 describe('the origin check', () => {
@@ -345,6 +369,25 @@ describe('a core service with a fault', () => {
     12_000
   );
 
+  it('gives 502 for an answer of more than 5 MB', async () => {
+    const megabyte = Buffer.alloc(1024 * 1024);
+    answer = (res) => {
+      // This answer never ends.
+      const more = () => {
+        while (!res.destroyed && res.write(megabyte));
+        if (!res.destroyed) res.once('drain', more);
+      };
+      more();
+    };
+    const start = Date.now();
+    const reply = await send(port, '/api/core/v1/views', {
+      headers: { cookie },
+    });
+    expect(reply.status).toBe(502);
+    expect(code(reply.body)).toBe('answer_too_large');
+    expect(Date.now() - start).toBeLessThan(4000);
+  });
+
   it('does not follow a redirect', async () => {
     answer = (res) => {
       res.writeHead(307, { location: 'http://evil.example/' });
@@ -368,4 +411,17 @@ describe('a core service with a fault', () => {
     expect(code(reply.body)).toBe('too_large');
     expect(seen).toHaveLength(0);
   });
+});
+
+it('installs the path guard one time only', () => {
+  const { emit } = http.Server.prototype;
+  try {
+    installPathGuard();
+    const first = http.Server.prototype.emit;
+    expect(first).not.toBe(emit);
+    installPathGuard();
+    expect(http.Server.prototype.emit).toBe(first);
+  } finally {
+    http.Server.prototype.emit = emit;
+  }
 });

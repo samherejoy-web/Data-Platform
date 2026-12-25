@@ -1,6 +1,8 @@
-import Stripe from 'stripe';
-import { stripe } from '@/lib/stripe';
-import type { NextApiRequest, NextApiResponse } from 'next';
+import type Stripe from 'stripe';
+import { api } from '@/lib/api';
+import { ApiError } from '@/lib/errors';
+import { getStripe } from '@/lib/stripe';
+import type { NextApiRequest } from 'next';
 import env from '@/lib/env';
 import type { Readable } from 'node:stream';
 import {
@@ -26,30 +28,25 @@ async function getRawBody(readable: Readable): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-const relevantEvents: Stripe.Event.Type[] = [
-  'customer.subscription.created',
-  'customer.subscription.updated',
-  'customer.subscription.deleted',
-];
-
-export default async function POST(req: NextApiRequest, res: NextApiResponse) {
-  const rawBody = await getRawBody(req);
-
-  const sig = req.headers['stripe-signature'] as string;
-  const { webhookSecret } = env.stripe;
-  let event: Stripe.Event;
-
+const readEvent = async (req: NextApiRequest) => {
+  const signature = req.headers['stripe-signature'];
+  const body = await getRawBody(req);
   try {
-    if (!sig || !webhookSecret) {
-      return;
-    }
-    event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret);
-  } catch (err: any) {
-    return res.status(400).json({ error: { message: err.message } });
+    return getStripe().webhooks.constructEvent(
+      body,
+      signature as string,
+      env.stripe.webhookSecret as string
+    );
+  } catch {
+    throw new ApiError(400, 'The signature is not valid.');
   }
+};
 
-  if (relevantEvents.includes(event.type)) {
-    try {
+// Stripe signs each request, so the origin does not matter.
+export default api(
+  {
+    POST: async (req, res) => {
+      const event = await readEvent(req);
       switch (event.type) {
         case 'customer.subscription.created':
           await handleSubscriptionCreated(event);
@@ -58,24 +55,14 @@ export default async function POST(req: NextApiRequest, res: NextApiResponse) {
           await handleSubscriptionUpdated(event);
           break;
         case 'customer.subscription.deleted':
-          await deleteStripeSubscription(
-            (event.data.object as Stripe.Subscription).id
-          );
+          await deleteStripeSubscription(event.data.object.id);
           break;
-        default:
-          throw new Error('Unhandled relevant event!');
       }
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (error) {
-      return res.status(400).json({
-        error: {
-          message: 'Webhook handler failed. View your nextjs function logs.',
-        },
-      });
-    }
-  }
-  return res.status(200).json({ received: true });
-}
+      res.json({ received: true });
+    },
+  },
+  { anyOrigin: true, enabled: () => env.teamFeatures.payments }
+);
 
 async function handleSubscriptionUpdated(event: Stripe.Event) {
   const {

@@ -1,14 +1,13 @@
 """Rates. Each user reads the active card. Finance and superadmin staff change the versions."""
 
-from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Path, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from prooflead.auth import Current, require_staff
-from prooflead.db import AccessContext, Database, StaffRole
+from prooflead.auth import current, require_staff, session_for
+from prooflead.db import AccessContext, StaffRole
 from prooflead.rates.models import (
     PreviewIn,
     PreviewOut,
@@ -21,24 +20,10 @@ from prooflead.rates.service import active, create_version, delete_version, quot
 
 router = APIRouter(prefix="/v1")
 
-Staff = Annotated[AccessContext, Depends(require_staff(StaffRole.superadmin, StaffRole.finance))]
-
-
-async def user_session(request: Request, ctx: Current) -> AsyncIterator[AsyncSession]:
-    database: Database = request.app.state.database
-    async with database.session(ctx) as session:
-        yield session
-
-
-async def staff_session(request: Request, ctx: Staff) -> AsyncIterator[AsyncSession]:
-    database: Database = request.app.state.database
-    async with database.session(ctx) as session:
-        yield session
-
-
-# "function" scope commits before the response goes out.
-UserSession = Annotated[AsyncSession, Depends(user_session, scope="function")]
-StaffSession = Annotated[AsyncSession, Depends(staff_session, scope="function")]
+_need_staff = require_staff(StaffRole.superadmin, StaffRole.finance)
+Staff = Annotated[AccessContext, Depends(_need_staff)]
+UserSession = Annotated[AsyncSession, session_for(current)]
+StaffSession = Annotated[AsyncSession, session_for(_need_staff)]
 
 
 @router.get("/rates", response_model_exclude_none=True)

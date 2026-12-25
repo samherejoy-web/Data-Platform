@@ -1,9 +1,9 @@
 import type { Prisma } from '@prisma/client';
 
 type ApiError = {
-  code: number;
+  code: string;
   message: string;
-  values: { [key: string]: string };
+  fields: { [key: string]: string };
 };
 
 export type ApiResponse<T = unknown> =

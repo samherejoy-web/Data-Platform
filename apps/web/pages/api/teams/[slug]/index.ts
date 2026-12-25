@@ -1,112 +1,58 @@
-import {
-  deleteTeam,
-  getCurrentUserWithTeam,
-  getTeam,
-  throwIfNoTeamAccess,
-  updateTeam,
-} from 'models/team';
-import { throwIfNotAllowed } from 'models/user';
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { ApiError } from '@/lib/errors';
+import { Prisma } from '@prisma/client';
+import { api } from '@/lib/api';
 import env from '@/lib/env';
+import { ApiError } from '@/lib/errors';
 import { updateTeamSchema, validateWithSchema } from '@/lib/zod';
-import { Prisma, Team } from '@prisma/client';
+import { deleteTeam, throwIfNoTeamAccess, updateTeam } from 'models/team';
+import { throwIfNotAllowed } from 'models/user';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  try {
-    await throwIfNoTeamAccess(req, res);
+const taken = (field: string, message: string) =>
+  new ApiError(409, message, undefined, { [field]: message });
 
-    switch (req.method) {
-      case 'GET':
-        await handleGET(req, res);
-        break;
-      case 'PUT':
-        await handlePUT(req, res);
-        break;
-      case 'DELETE':
-        await handleDELETE(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'GET, PUT, DELETE');
-        res.status(405).json({
-          error: { message: `Method ${req.method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
+export default api({
+  GET: async (req, res) => {
+    const member = await throwIfNoTeamAccess(req, res);
+    throwIfNotAllowed(member, 'team', 'read');
+    res.json({ data: member.team });
+  },
 
-    res.status(status).json({ error: { message } });
-  }
-}
-
-// Get a team by slug
-const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
-  const user = await getCurrentUserWithTeam(req, res);
-
-  throwIfNotAllowed(user, 'team', 'read');
-
-  const team = await getTeam({ id: user.team.id });
-
-  res.status(200).json({ data: team });
-};
-
-// Update a team
-const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
-  const user = await getCurrentUserWithTeam(req, res);
-
-  throwIfNotAllowed(user, 'team', 'update');
-
-  const { name, slug, domain } = validateWithSchema(updateTeamSchema, req.body);
-
-  let updatedTeam: Team | null = null;
-
-  try {
-    updatedTeam = await updateTeam(user.team.slug, {
-      name,
-      slug,
-      domain,
-    });
-  } catch (error: any) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2002' &&
-      error.meta?.target
-    ) {
-      const target = error.meta.target as string[];
-
-      if (target.includes('slug')) {
-        throw new ApiError(409, 'This slug is already taken for a team.');
+  PUT: async (req, res) => {
+    const member = await throwIfNoTeamAccess(req, res);
+    throwIfNotAllowed(member, 'team', 'update');
+    const { name, slug, domain } = validateWithSchema(
+      updateTeamSchema,
+      req.body
+    );
+    try {
+      const data = await updateTeam(member.team.slug, { name, slug, domain });
+      res.json({ data });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = (error.meta?.target ?? []) as string[];
+        if (target.includes('slug')) {
+          throw taken('slug', 'This slug is already taken for a team.');
+        }
+        if (target.includes('domain')) {
+          throw taken(
+            'domain',
+            'This domain is already associated with a team.'
+          );
+        }
       }
-
-      if (target.includes('domain')) {
-        throw new ApiError(
-          409,
-          'This domain is already associated with a team.'
-        );
-      }
+      throw error;
     }
+  },
 
-    throw error;
-  }
-
-  res.status(200).json({ data: updatedTeam });
-};
-
-// Delete a team
-const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
-  if (!env.teamFeatures.deleteTeam) {
-    throw new ApiError(404, 'Not Found');
-  }
-
-  const user = await getCurrentUserWithTeam(req, res);
-
-  throwIfNotAllowed(user, 'team', 'delete');
-
-  await deleteTeam({ id: user.team.id });
-
-  res.status(204).end();
-};
+  DELETE: async (req, res) => {
+    const member = await throwIfNoTeamAccess(req, res);
+    if (!env.teamFeatures.deleteTeam) {
+      throw new ApiError(404, 'Not found.');
+    }
+    throwIfNotAllowed(member, 'team', 'delete');
+    await deleteTeam({ id: member.teamId });
+    res.status(204).end();
+  },
+});

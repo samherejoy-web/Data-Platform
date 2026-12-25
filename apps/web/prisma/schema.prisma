@@ -61,8 +61,6 @@ model User {
   image                  String?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @default(now())
-  invalid_login_attempts Int       @default(0)
-  lockedAt               DateTime?
 
   teamMembers TeamMember[]
   accounts    Account[]
@@ -83,8 +81,22 @@ model Team {
   members         TeamMember[]
   invitations     Invitation[]
   apiKeys         ApiKey[]
+  domains         TeamDomain[]
 
   @@index([billingId])
+}
+
+// A mail domain that belongs to one team. Only staff add rows, with scripts/team-domain.mjs.
+// An identity provider of the team can sign in only people of these domains.
+model TeamDomain {
+  domain      String   @id
+  teamId      String
+  confirmedAt DateTime @default(now())
+  confirmedBy String
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
 }
 
 model TeamMember {

@@ -2,18 +2,19 @@ import useSWR from 'swr';
 import { useState } from 'react';
 import { useTranslation } from 'next-i18next';
 import { ComputerDesktopIcon } from '@heroicons/react/24/outline';
+import { Button } from 'react-daisyui';
 import toast from 'react-hot-toast';
 
 import fetcher from '@/lib/fetcher';
-import { Session } from '@prisma/client';
 import { WithLoadingAndError } from '@/components/shared';
 import ConfirmationDialog from '@/components/shared/ConfirmationDialog';
 import { Table } from '@/components/shared/table/Table';
 
-type NextAuthSession = Session & { isCurrent: boolean };
+type NextAuthSession = { id: string; expires: string; isCurrent: boolean };
 
 const ManageSessions = () => {
   const { t } = useTranslation('common');
+  const [askAll, setAskAll] = useState(false);
   const [askConfirmation, setAskConfirmation] = useState(false);
   const [sessionToDelete, setSessionToDelete] =
     useState<NextAuthSession | null>(null);
@@ -51,6 +52,18 @@ const ManageSessions = () => {
       setSessionToDelete(null);
       setAskConfirmation(false);
     }
+  };
+
+  const deleteAllSessions = async () => {
+    const response = await fetch('/api/sessions', { method: 'DELETE' });
+
+    if (!response.ok) {
+      const json = await response.json();
+      toast.error(json.error.message);
+      return;
+    }
+
+    window.location.assign('/auth/login');
   };
 
   return (
@@ -96,6 +109,20 @@ const ManageSessions = () => {
             };
           })}
         ></Table>
+
+        <Button color="error" size="sm" onClick={() => setAskAll(true)}>
+          {t('remove-all-sessions')}
+        </Button>
+
+        <ConfirmationDialog
+          visible={askAll}
+          title={t('remove-all-sessions')}
+          onCancel={() => setAskAll(false)}
+          onConfirm={deleteAllSessions}
+          confirmText={t('remove')}
+        >
+          {t('remove-all-sessions-warning')}
+        </ConfirmationDialog>
 
         {sessionToDelete && (
           <ConfirmationDialog
