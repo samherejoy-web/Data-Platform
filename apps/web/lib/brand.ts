@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { type Brand, checkBrand } from '@/components/shell/BrandProvider';
 
 const TIMEOUT_MS = 2000;
@@ -76,7 +75,7 @@ const refresh = async () => {
     });
     current.running = Promise.race([
       work,
-      sleep(WAIT_MS, null, { ref: false }),
+      new Promise((resolve) => setTimeout(resolve, WAIT_MS)),
     ]);
   }
   await current.running;
