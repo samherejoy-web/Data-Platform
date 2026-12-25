@@ -2,7 +2,8 @@ import cn from 'classnames';
 import { type ButtonHTMLAttributes, forwardRef } from 'react';
 
 const variants = {
-  primary: 'border-ac bg-ac font-semibold text-on enabled:hover:brightness-110',
+  primary:
+    'border-ace bg-ac font-semibold text-on [&:not(:disabled)]:hover:bg-ach',
   secondary: 'border-lc bg-p1 text-ink hover:bg-p2',
   danger:
     'border-no bg-no font-semibold text-on-no enabled:hover:brightness-110',

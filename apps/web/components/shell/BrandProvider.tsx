@@ -30,6 +30,8 @@ export const defaultBrand: Brand = {
 };
 
 const INK = '#f5eeea';
+// The --lc token. Its contrast is 3 or more on each surface.
+const CONTROL_EDGE = '#8c7b71';
 // --p2 is the lightest surface, so the contrast there is the lowest.
 const LIGHTEST_SURFACE = '#2b2320';
 const COLOR = /^#[0-9a-f]{6}$/;
@@ -51,6 +53,19 @@ const luminance = (color: string) =>
 export const contrast = (a: string, b: string) => {
   const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
   return (light + 0.05) / (dark + 0.05);
+};
+
+/**
+ * Moves the accent away from the colour of its text, to white or to black.
+ * So the contrast on hover is never lower than the contrast that checkBrand accepts.
+ */
+const hoverOf = ({ accent, accentInk }: Brand) => {
+  const target = luminance(accent) > luminance(accentInk) ? 255 : 0;
+  const parts = [1, 3, 5].map((start) => {
+    const part = parseInt(accent.slice(start, start + 2), 16);
+    return Math.round(part + (target - part) * 0.12);
+  });
+  return `#${parts.map((part) => part.toString(16).padStart(2, '0')).join('')}`;
 };
 
 const matching = (pattern: RegExp, value: unknown) =>
@@ -117,11 +132,13 @@ export const BrandProvider = ({
 }) => {
   const brand = useMemo(() => checkBrand(raw), [raw]);
   const [layer, setLayer] = useState<HTMLElement | null>(null);
-  const readable = contrast(brand.accent, LIGHTEST_SURFACE) >= 4.5;
+  const onSurface = contrast(brand.accent, LIGHTEST_SURFACE);
   const style = {
     '--ac': brand.accent,
     '--on': brand.accentInk,
-    '--act': readable ? brand.accent : INK,
+    '--ach': hoverOf(brand),
+    '--ace': onSurface >= 3 ? brand.accent : CONTROL_EDGE,
+    '--act': onSurface >= 4.5 ? brand.accent : INK,
   } as CSSProperties;
 
   return (

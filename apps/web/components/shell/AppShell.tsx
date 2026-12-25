@@ -46,7 +46,7 @@ const NavList = ({
               href={href}
               onClick={onNavigate}
               aria-current={href === current ? 'page' : undefined}
-              className="block whitespace-nowrap rounded-[7px] px-3 py-1.5 text-mut hover:bg-p2 hover:text-ink aria-[current=page]:bg-p2 aria-[current=page]:font-semibold aria-[current=page]:text-ink"
+              className="block whitespace-nowrap rounded-[7px] px-3 py-1.5 text-mut !-outline-offset-2 hover:bg-p2 hover:text-ink aria-[current=page]:bg-p2 aria-[current=page]:font-semibold aria-[current=page]:text-ink"
             >
               {label}
             </Link>

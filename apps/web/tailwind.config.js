@@ -13,7 +13,7 @@ module.exports = {
       colors: Object.fromEntries(
         [
           ...['bg', 'p1', 'p2', 'ln', 'lc', 'ink', 'mut', 'no', 'on-no'],
-          ...['ok', 'warn', 'ac', 'on', 'act'],
+          ...['ok', 'warn', 'ac', 'on', 'act', 'ach', 'ace'],
         ].map((name) => [name, `var(--${name})`])
       ),
       keyframes: {

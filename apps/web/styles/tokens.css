@@ -23,7 +23,8 @@
     U+2215, U+FEFF, U+FFFD;
 }
 
-:root {
+/* The old pages keep their own colours, and daisyui has its own --ac. So all rules stay below .ui-root. */
+.ui-root {
   /* Surfaces, from the page to the highest layer. */
   --bg: #181311;
   --p1: #201a17;
@@ -37,15 +38,15 @@
   --on-no: #3a0d20;
   --ok: #7fd49a;
   --warn: #f0c069;
-  /* The brand. BrandProvider replaces these three values. */
+  /* The brand. BrandProvider replaces these five values. */
   --ac: #ff8d6b;
   --on: #331005;
+  /* The accent on hover, and as the edge of a button. */
+  --ach: #ff9b7d;
+  --ace: #ff8d6b;
   /* The accent as text, focus ring or selected mark. */
   --act: #ff8d6b;
-}
 
-/* The old pages keep their own colours, so all rules stay below .ui-root. */
-.ui-root {
   background: var(--bg);
   color: var(--ink);
   color-scheme: dark;
@@ -55,8 +56,9 @@
     sans-serif;
 }
 
+/* The tokens are not available here, so this is the value of --bg. */
 :root:has(.ui-root) {
-  background: var(--bg);
+  background: #181311;
   color-scheme: dark;
 }
 

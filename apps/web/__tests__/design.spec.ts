@@ -10,6 +10,12 @@ const token = (name: string) => {
 };
 const surfaces = ['bg', 'p1', 'p2'];
 
+it('keeps the tokens below .ui-root', () => {
+  expect(css).not.toMatch(/^:root \{/m);
+  const page = /:root:has\(\.ui-root\) \{\s*background: (#\w+);/.exec(css);
+  expect(page?.[1]).toBe(token('bg'));
+});
+
 it('keeps the approved colours', () => {
   const names = ['bg', 'p1', 'p2', 'ln', 'ink', 'mut', 'no', 'ac', 'on'];
   expect(names.map(token)).toEqual([

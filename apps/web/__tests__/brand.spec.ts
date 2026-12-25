@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   BrandProvider,
   checkBrand,
+  contrast,
   defaultBrand,
   useBrand,
 } from '@/components/shell/BrandProvider';
@@ -131,6 +132,36 @@ describe('BrandProvider', () => {
     const dark = { ...good, accent: '#331005', accent_ink: '#ffffff' };
     expect(render(dark)).toContain('--act:#f5eeea');
     expect(render(good)).toContain('--act:#86dcd3');
+  });
+
+  const token = (html: string, name: string) =>
+    new RegExp(`--${name}:(#[0-9a-f]{6})`).exec(html)?.[1] ?? 'missing';
+
+  it.each([
+    ['#181311', '#8c7b71'],
+    ['#1d4ed8', '#8c7b71'],
+    ['#dc2626', '#dc2626'],
+  ])('gives a button with the accent %s the edge %s', (accent, edge) => {
+    const html = render({ ...good, accent, accent_ink: '#ffffff' });
+    expect(token(html, 'ac')).toBe(accent);
+    expect(token(html, 'ace')).toBe(edge);
+  });
+
+  it('keeps the contrast of the text on hover for each accepted accent', () => {
+    let count = 0;
+    for (let i = 0; i < 4096; i++) {
+      const accent = `#${[i >> 8, (i >> 4) & 15, i & 15]
+        .map((part) => (part * 17).toString(16).padStart(2, '0'))
+        .join('')}`;
+      for (const accent_ink of ['#ffffff', '#000000', '#331005']) {
+        if (contrast(accent, accent_ink) < 4.5) continue;
+        count++;
+        const hover = token(render({ ...good, accent, accent_ink }), 'ach');
+        if (!(contrast(hover, accent_ink) >= contrast(accent, accent_ink)))
+          throw new Error(`${accent} ${accent_ink} ${hover}`);
+      }
+    }
+    expect(count).toBeGreaterThan(1000);
   });
 
   it('gives the ProofLead brand without a provider', () => {
