@@ -8,6 +8,7 @@ import type { AppPropsWithLayout } from 'types';
 
 import '@boxyhq/react-ui/dist/react-ui.css';
 import '../styles/globals.css';
+import '../styles/tokens.css';
 import { useEffect } from 'react';
 import env from '@/lib/env';
 import { Theme, applyTheme } from '@/lib/theme';

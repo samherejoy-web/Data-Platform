@@ -50,7 +50,13 @@ const generateCSP = (): string => {
 };
 
 // These pages do not need a session.
-const PUBLIC_PATHS = ['/auth', '/invitations', '/.well-known'];
+// The design preview has only sample data, and gives 404 without DESIGN_PREVIEW.
+const PUBLIC_PATHS = [
+  '/auth',
+  '/invitations',
+  '/.well-known',
+  '/design-preview',
+];
 
 const isBelow = (pathname: string, path: string) =>
   pathname === path || pathname.startsWith(`${path}/`);
