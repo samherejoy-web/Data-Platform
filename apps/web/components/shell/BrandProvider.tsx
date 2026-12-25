@@ -81,16 +81,19 @@ const httpsUrl = (value: unknown) => {
   return username || password ? null : text;
 };
 
-const assetUrl = (value: unknown) => {
+// Visitors read the files of a published brand here.
+const PUBLIC_ASSETS = '/api/brand/assets';
+
+const assetUrl = (value: unknown, assets: string) => {
   const key = matching(ASSET_KEY, value);
-  return key && `/api/brand/assets/${key}`;
+  return key && `${assets}/${key}`;
 };
 
 /**
  * Reads the answer of GET /v1/brand/public. The core service checks these values too.
  * A bad value gets the ProofLead default, so a page can always use the result.
  */
-export const checkBrand = (value: unknown): Brand => {
+export const checkBrand = (value: unknown, assets = PUBLIC_ASSETS): Brand => {
   if (typeof value !== 'object' || value === null) return defaultBrand;
   const raw = value as Record<string, unknown>;
   const name =
@@ -104,8 +107,8 @@ export const checkBrand = (value: unknown): Brand => {
       name && name.length <= 80 && !CONTROL.test(name)
         ? name
         : defaultBrand.name,
-    logoUrl: assetUrl(raw.logo_dark_key),
-    faviconUrl: assetUrl(raw.favicon_key),
+    logoUrl: assetUrl(raw.logo_dark_key, assets),
+    faviconUrl: assetUrl(raw.favicon_key, assets),
     accent: goodPair ? accent : defaultBrand.accent,
     accentInk: goodPair ? accentInk : defaultBrand.accentInk,
     supportEmail: matching(EMAIL, raw.support_email),
@@ -125,12 +128,15 @@ export const useLayer = () => useContext(LayerContext);
 /** Gives the brand to all components below it. `brand` is the raw answer of the core service. */
 export const BrandProvider = ({
   brand: raw,
+  assets,
   children,
 }: {
   brand?: unknown;
+  /** The address of the files, without the key. A draft has a different one. */
+  assets?: string;
   children: ReactNode;
 }) => {
-  const brand = useMemo(() => checkBrand(raw), [raw]);
+  const brand = useMemo(() => checkBrand(raw, assets), [raw, assets]);
   const [layer, setLayer] = useState<HTMLElement | null>(null);
   const onSurface = contrast(brand.accent, LIGHTEST_SURFACE);
   const style = {

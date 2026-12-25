@@ -65,7 +65,11 @@ describe('the check of the audit chain', () => {
 
   it('adds the rows of all parts, and starts at 0', async () => {
     const { result, asked, progress } = await run(
-      [part({ next_after: 10 }), part({ next_after: 20 }), part({ checked: 3 })],
+      [
+        part({ next_after: 10 }),
+        part({ next_after: 20 }),
+        part({ checked: 3 }),
+      ],
       Infinity,
       true
     );
@@ -241,7 +245,11 @@ describe('the rates', () => {
   });
 
   it('knows which version is active', () => {
-    const version = (id: number, starts_at: string, created_at = starts_at) => ({
+    const version = (
+      id: number,
+      starts_at: string,
+      created_at = starts_at
+    ) => ({
       id,
       starts_at,
       created_at,

@@ -235,7 +235,9 @@ test.describe('fields', () => {
     await page.mouse.up();
     await reply;
     const status = page.getByTestId('move-status');
-    await expect(status).toHaveText(`${first} is now at position 3 of 100.`);
+    await expect(status).toHaveText(
+      `${first} is now at position 3 of ${before.length}.`
+    );
     await page.reload();
     await page.getByRole('tab', { name: 'Company' }).click();
     await expect(handle(first)).toBeVisible();
@@ -250,13 +252,17 @@ test.describe('fields', () => {
     await page.keyboard.press('Space');
     await expect(status).toContainText(`${first} is picked up`);
     await page.keyboard.press('ArrowUp');
-    await expect(status).toHaveText(`${first}, position 2 of 100.`);
+    await expect(status).toHaveText(
+      `${first}, position 2 of ${before.length}.`
+    );
     await page.keyboard.press('ArrowUp');
     await expect(handle(first)).toBeFocused();
     const again = saved(page);
     await page.keyboard.press('Space');
     await again;
-    await expect(status).toHaveText(`${first} is now at position 1 of 100.`);
+    await expect(status).toHaveText(
+      `${first} is now at position 1 of ${before.length}.`
+    );
     await expect(handle(first)).toBeFocused();
     expect(await orderOf(page)).toEqual(before);
 
@@ -554,7 +560,7 @@ test.describe('audit', () => {
     const label = dialog.getByRole('row').filter({ hasText: 'label' });
     await expect(label).toContainText('Audit test one');
     await expect(label).toContainText('Audit test two');
-    await checkPage(page, 'audit-details');
+    expect(await seriousIssues(page)).toEqual([]);
     await page.keyboard.press('Escape');
 
     await page.getByLabel('To', { exact: true }).fill('2020-01-01');

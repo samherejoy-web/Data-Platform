@@ -11,7 +11,8 @@ const time = new Intl.DateTimeFormat('en-GB', {
 });
 
 /** All times are in UTC, so two persons in different countries see the same text. */
-export const showTime = (value: string) => `${time.format(new Date(value))} UTC`;
+export const showTime = (value: string) =>
+  `${time.format(new Date(value))} UTC`;
 
 export const showNumber = (value: number) => value.toLocaleString('en-US');
 

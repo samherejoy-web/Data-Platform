@@ -38,11 +38,15 @@ export const startCore = async (
     ...(full ? storage() : noStorage),
   };
   const run = (...command: string[]) => {
-    const { status, stderr } = spawnSync('uv', ['run', '--locked', ...command], {
-      cwd: directory,
-      env,
-      encoding: 'utf8',
-    });
+    const { status, stderr } = spawnSync(
+      'uv',
+      ['run', '--locked', ...command],
+      {
+        cwd: directory,
+        env,
+        encoding: 'utf8',
+      }
+    );
     if (status !== 0) throw new Error(stderr);
   };
   run('alembic', 'upgrade', 'head');
