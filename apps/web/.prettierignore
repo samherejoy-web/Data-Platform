@@ -1,0 +1,5 @@
+check-locale.js
+node_modules
+.next
+out
+eslint.config.cjs

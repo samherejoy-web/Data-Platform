@@ -10,11 +10,14 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
       PL_OWNER_PASSWORD: ${PL_OWNER_PASSWORD:?set it in .env}
       PL_APP_PASSWORD: ${PL_APP_PASSWORD:?set it in .env}
+      PL_WEB_PASSWORD: ${PL_WEB_PASSWORD:?set it in .env}
     ports: ["127.0.0.1:5432:5432"]
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # Creates the roles pl_owner and pl_app when the volume is new.
       - ./services/core/db/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+      # Creates the role pl_web. For an old volume, run: make web-role
+      - ./apps/web/db/role.sh:/docker-entrypoint-initdb.d/web-role.sh:ro
     healthcheck:
       # -h uses TCP, which stays closed while the first start creates the database.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "prooflead", "-d", "prooflead"]
@@ -101,6 +104,77 @@ services:
       timeout: 5s
       retries: 20
     # One uploaded image of 4096 x 4096 pixels can need 260 MB.
+    mem_limit: 512m
+
+  # Catches all mail of the web app. Read it at http://localhost:8025
+  mail:
+    image: axllent/mailpit:v1.35.1
+    # The user "nobody". The mails are in a temporary file.
+    user: "65534:65534"
+    environment:
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+
+  # Runs once before web starts.
+  web-migrate:
+    image: prooflead-web:0.1.0
+    pull_policy: never
+    working_dir: /migrate
+    command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://pl_web:${PL_WEB_PASSWORD}@postgres:5432/prooflead
+    depends_on:
+      postgres: {condition: service_healthy}
+    mem_limit: 256m
+
+  web:
+    build: ./apps/web
+    image: prooflead-web:0.1.0
+    environment:
+      DATABASE_URL: postgresql://pl_web:${PL_WEB_PASSWORD}@postgres:5432/prooflead
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      NEXTAUTH_URL: ${APP_URL:-http://localhost:3000}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?run make up}
+      PL_CORE_URL: http://core:8000
+      PL_TOKEN_PRIVATE_KEY: ${PL_TOKEN_PRIVATE_KEY:?run make up}
+      SMTP_HOST: ${SMTP_HOST:-mail}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-ProofLead <no-reply@prooflead.example>}
+      # Single sign-on is off. A team needs a domain that staff confirmed: npm run team:domain
+      AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials}
+      FEATURE_TEAM_DSYNC: ${FEATURE_TEAM_DSYNC:-false}
+      # Counts the attempts. If it does not answer, each server counts in its own memory.
+      PL_REDIS_URL: redis://valkey:6379/0
+      # Only a proxy in this list can name the address of the visitor.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      CONFIRM_EMAIL: "true"
+      SECURITY_HEADERS_ENABLED: "true"
+      # The links on the login page. An empty value hides the link.
+      TERMS_URL: ${TERMS_URL:-}
+      PRIVACY_URL: ${PRIVACY_URL:-}
+      # The billing pages stay off when these two values are empty.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      core: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+      mail: {condition: service_healthy}
+      web-migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     mem_limit: 512m
 
   opensearch:

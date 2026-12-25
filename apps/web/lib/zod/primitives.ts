@@ -1,0 +1,168 @@
+import { z } from 'zod';
+import { isValidDomain, maxLengthPolicies, passwordPolicies } from '../common';
+import { Role } from '@prisma/client';
+
+// A missing value and a value of the wrong type have different messages.
+const message = (missing: string, wrongType: string) => ({
+  error: (issue: { input?: unknown }) =>
+    issue.input === undefined ? missing : wrongType,
+});
+
+export const password = z
+  .string(message('Password is required', 'Password must be a string'))
+  .max(
+    maxLengthPolicies.password,
+    `Password should have at most ${maxLengthPolicies.password} characters`
+  )
+  .min(
+    passwordPolicies.minLength,
+    `Password must have at least ${passwordPolicies.minLength} characters`
+  );
+
+export const email = z
+  .string(message('Email is required', 'Email must be a string'))
+  .email('Enter a valid email address')
+  .max(
+    maxLengthPolicies.email,
+    `Email should have at most ${maxLengthPolicies.email} characters`
+  )
+  // An address has one account, also when a person types capital letters.
+  .toLowerCase();
+
+export const teamName = z
+  .string(message('Team name is required', 'Team name must be a string'))
+  .min(1, 'Team Name is required')
+  .max(
+    maxLengthPolicies.team,
+    `Team name should have at most ${maxLengthPolicies.team} characters`
+  );
+
+export const name = (length: number = maxLengthPolicies.name) =>
+  z
+    .string(message('Name is required', 'Name must be a string'))
+    .min(1, 'Name is required')
+    .max(length, `Name should have at most ${length} characters`);
+
+export const slug = z
+  .string(message('Slug is required', 'Slug must be a string'))
+  .min(3, 'Slug must be at least 3 characters')
+  .max(
+    maxLengthPolicies.slug,
+    `Slug should have at most ${maxLengthPolicies.slug} characters`
+  );
+
+export const image = z
+  .string(message('Avatar is required', 'Avatar must be a string'))
+  .url('Enter a valid URL')
+  .refine(
+    (imageUri) => imageUri.startsWith('data:image/'),
+    'Avatar must be an image'
+  )
+  .refine((imageUri) => {
+    const [, base64] = imageUri.split(',');
+    if (!base64) {
+      return false;
+    }
+    const size = base64.length * (3 / 4) - 2;
+    return size < 2000000;
+  }, 'Avatar must be less than 2MB');
+
+export const domain = z
+  .string('Domain must be a string')
+  .max(
+    maxLengthPolicies.domain,
+    `Domain should have at most ${maxLengthPolicies.domain} characters`
+  )
+  .optional()
+  .refine(
+    (domain) => {
+      if (!domain) {
+        return true;
+      }
+
+      return isValidDomain(domain);
+    },
+    {
+      message: 'Enter a domain name in the format example.com',
+    }
+  )
+  .transform((domain) => {
+    if (!domain) {
+      return null;
+    }
+
+    return domain.trim().toLowerCase();
+  });
+
+export const apiKeyId = z
+  .string(message('API key is required', 'API key must be a string'))
+  .min(1, 'API key is required');
+
+export const token = z
+  .string(message('Token is required', 'Token must be a string'))
+  .min(1, 'Token is required');
+
+export const role = z.enum(
+  Role,
+  message('Role is required', 'Role must be a string')
+);
+
+export const sentViaEmail = z
+  .boolean('Sent via email must be a boolean')
+  .default(false);
+
+export const domains = z
+  .string('Domains must be a string')
+  .optional()
+  .refine(
+    (domains) => (domains ? domains.split(',').every(isValidDomain) : true),
+    'Invalid domain in the list'
+  );
+
+export const sessionId = z
+  .string(message('Session id is required', 'Session id must be a string'))
+  .min(1, 'Session id is required');
+
+export const priceId = z
+  .string(message('Price Id is required', 'Price Id must be a string'))
+  .min(1, 'PriceId is required');
+
+export const quantity = z.number('Quantity must be a number');
+
+export const recaptchaToken = z.string('Recaptcha token must be a string');
+
+export const sentViaEmailString = z
+  .string()
+  .max(
+    maxLengthPolicies.sendViaEmail,
+    `Send via email should be at most ${maxLengthPolicies.sendViaEmail} characters`
+  )
+  .refine((value) => value === 'true' || !value || value === 'false', {
+    message: 'sentViaEmail must be a string "true" or "false" or empty',
+  });
+
+export const invitationId = z
+  .string(
+    message('Invitation id is required', 'Invitation id must be a string')
+  )
+  .min(1, 'Invitation id is required')
+  .max(
+    maxLengthPolicies.invitationId,
+    `Invitation id should be at most ${maxLengthPolicies.invitationId} characters`
+  );
+
+export const inviteToken = z
+  .string(message('Invite token is required', 'Invite token must be a string'))
+  .min(1, 'Invite token is required')
+  .max(
+    maxLengthPolicies.inviteToken,
+    `Invite token should be at most ${maxLengthPolicies.inviteToken} characters`
+  );
+
+export const memberId = z
+  .string(message('Member id is required', 'Member id must be a string'))
+  .min(1)
+  .max(
+    maxLengthPolicies.memberId,
+    `Member id should be at most ${maxLengthPolicies.memberId} characters`
+  );
