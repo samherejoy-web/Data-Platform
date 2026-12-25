@@ -143,7 +143,9 @@ const Login: NextPageWithLayout<
               onChange={setRecaptchaToken}
               siteKey={recaptchaSiteKey}
             />
-            <SubmitButton busy={formik.isSubmitting}>{t('sign-in')}</SubmitButton>
+            <SubmitButton busy={formik.isSubmitting}>
+              {t('sign-in')}
+            </SubmitButton>
             <AgreeMessage text={t('sign-in')} />
           </form>
         )}

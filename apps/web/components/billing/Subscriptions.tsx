@@ -1,6 +1,7 @@
+import { SectionHeader } from '@/components/shared';
+import { DataTable } from '@/components/ui/data-table';
+import type { Service, Subscription } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
-
-import { Service, Subscription } from '@prisma/client';
 
 interface SubscriptionsProps {
   subscriptions: (Subscription & { product: Service })[];
@@ -14,31 +15,32 @@ const Subscriptions = ({ subscriptions }: SubscriptionsProps) => {
   }
 
   return (
-    <div className="space-y-3">
-      <h2 className="card-title text-xl font-medium leading-none tracking-tight">
-        {t('subscriptions')}
-      </h2>
-      <table className="table w-full text-sm border">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>{t('plan')}</th>
-            <th>{t('start-date')}</th>
-            <th>{t('end-date')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {subscriptions.map((subscription) => (
-            <tr key={subscription.id}>
-              <td>{subscription.id}</td>
-              <td>{subscription.product.name}</td>
-              <td>{new Date(subscription.startDate).toLocaleDateString()}</td>
-              <td>{new Date(subscription.endDate).toLocaleDateString()}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <section className="space-y-4">
+      <SectionHeader title={t('subscriptions')} />
+      <DataTable
+        label={t('subscriptions')}
+        rows={subscriptions}
+        rowKey={({ id }) => id}
+        columns={[
+          { key: 'id', header: 'ID' },
+          {
+            key: 'plan',
+            header: t('plan'),
+            cell: ({ product }) => product.name,
+          },
+          {
+            key: 'startDate',
+            header: t('start-date'),
+            cell: ({ startDate }) => new Date(startDate).toLocaleDateString(),
+          },
+          {
+            key: 'endDate',
+            header: t('end-date'),
+            cell: ({ endDate }) => new Date(endDate).toLocaleDateString(),
+          },
+        ]}
+      />
+    </section>
   );
 };
 

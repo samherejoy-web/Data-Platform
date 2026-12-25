@@ -1,128 +1,97 @@
-import { Error, LetterAvatar, Loading } from '@/components/shared';
-import { defaultHeaders } from '@/lib/common';
-import { Team } from '@prisma/client';
+import {
+  ConfirmAction,
+  Error as ErrorMessage,
+  LetterAvatar,
+  Loading,
+  SectionHeader,
+} from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { toast } from '@/components/ui/toast';
+import { roleName } from '@/lib/permissions';
+import { send } from '@/lib/send';
+import type { Team } from '@prisma/client';
 import useInvitations from 'hooks/useInvitations';
+import type { TeamInvitation } from 'models/invitation';
 import { useTranslation } from 'next-i18next';
-import React, { useState } from 'react';
-import toast from 'react-hot-toast';
-import type { ApiResponse } from 'types';
-import ConfirmationDialog from '../shared/ConfirmationDialog';
-import { TeamInvitation } from 'models/invitation';
-import { Table } from '@/components/shared/table/Table';
+import { useState } from 'react';
 
 const PendingInvitations = ({ team }: { team: Team }) => {
-  const [selectedInvitation, setSelectedInvitation] =
-    useState<TeamInvitation | null>(null);
-
-  const [confirmationDialogVisible, setConfirmationDialogVisible] =
-    useState(false);
-
+  const [removing, setRemoving] = useState<TeamInvitation | null>(null);
+  const { t } = useTranslation('common');
   const { isLoading, isError, invitations, mutateInvitation } = useInvitations({
     slug: team.slug,
     sentViaEmail: true,
   });
 
-  const { t } = useTranslation('common');
+  if (isLoading) return <Loading />;
+  if (isError) return <ErrorMessage message={isError.message} />;
+  if (!invitations?.length) return null;
 
-  if (isLoading) {
-    return <Loading />;
-  }
-
-  if (isError) {
-    return <Error message={isError.message} />;
-  }
-
-  const deleteInvitation = async (invitation: TeamInvitation | null) => {
-    if (!invitation) {
-      return;
-    }
-
-    const sp = new URLSearchParams({ id: invitation.id });
-
-    const response = await fetch(
-      `/api/teams/${team.slug}/invitations?${sp.toString()}`,
-      {
-        method: 'DELETE',
-        headers: defaultHeaders,
-      }
-    );
-
-    const json = (await response.json()) as ApiResponse<unknown>;
-
-    if (!response.ok) {
-      toast.error(json.error.message);
-      return;
-    }
-
-    mutateInvitation();
+  const remove = async () => {
+    const params = new URLSearchParams({ id: removing!.id });
+    await send('DELETE', `/api/teams/${team.slug}/invitations?${params}`);
+    await mutateInvitation();
     toast.success(t('invitation-deleted'));
   };
 
-  if (!invitations || !invitations.length) {
-    return null;
-  }
-
   return (
-    <div className="space-y-3">
-      <div className="space-y-3">
-        <h2 className="text-xl font-medium leading-none tracking-tight">
-          {t('pending-invitations')}
-        </h2>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
-          {t('description-invitations')}
-        </p>
-      </div>
+    <section className="space-y-4">
+      <SectionHeader
+        title={t('pending-invitations')}
+        description={t('description-invitations')}
+      />
 
-      <Table
-        cols={[t('email'), t('role'), t('expires-at'), t('actions')]}
-        body={invitations.map((invitation) => {
-          return {
-            id: invitation.id,
-            cells: [
-              {
-                wrap: true,
-                element: invitation.email ? (
-                  <div className="flex items-center justify-start space-x-2">
-                    <LetterAvatar name={invitation.email} />
-                    <span>{invitation.email}</span>
-                  </div>
-                ) : undefined,
-                minWidth: 250,
-              },
-              { text: invitation.role },
-              {
-                wrap: true,
-                text: new Date(invitation.expires).toDateString(),
-                minWidth: 160,
-              },
-              {
-                buttons: [
-                  {
-                    color: 'error',
-                    text: t('remove'),
-                    onClick: () => {
-                      setSelectedInvitation(invitation);
-                      setConfirmationDialogVisible(true);
-                    },
-                  },
-                ],
-              },
-            ],
-          };
-        })}
-      ></Table>
+      <DataTable
+        label={t('pending-invitations')}
+        rows={invitations}
+        rowKey={({ id }) => id}
+        columns={[
+          {
+            key: 'email',
+            header: t('email'),
+            cell: ({ email }) =>
+              email && (
+                <span className="flex items-center gap-2">
+                  <LetterAvatar name={email} />
+                  <span className="truncate">{email}</span>
+                </span>
+              ),
+          },
+          {
+            key: 'role',
+            header: t('role'),
+            cell: ({ role }) => roleName(role),
+          },
+          {
+            key: 'expires',
+            header: t('expires-at'),
+            cell: ({ expires }) => new Date(expires).toDateString(),
+          },
+          {
+            key: 'actions',
+            header: t('actions'),
+            cell: (invitation) => (
+              <Button variant="danger" onClick={() => setRemoving(invitation)}>
+                {t('remove')}
+                <span className="sr-only">: {invitation.email}</span>
+              </Button>
+            ),
+          },
+        ]}
+      />
 
-      <ConfirmationDialog
-        visible={confirmationDialogVisible}
-        onCancel={() => setConfirmationDialogVisible(false)}
-        onConfirm={() => deleteInvitation(selectedInvitation)}
+      <ConfirmAction
+        open={removing !== null}
+        onOpenChange={() => setRemoving(null)}
+        onConfirm={remove}
         title={t('confirm-delete-member-invitation')}
-      >
-        {t('delete-member-invitation-warning', {
-          email: selectedInvitation?.email,
+        description={t('delete-member-invitation-warning', {
+          email: removing?.email,
         })}
-      </ConfirmationDialog>
-    </div>
+        confirmLabel={t('delete')}
+      />
+    </section>
   );
 };
 

@@ -1,16 +1,12 @@
+import { MagicLinkEmail } from '@/components/emailTemplates';
+import { render } from '@react-email/components';
+import { currentBrand } from '../brand';
 import { sendEmail } from './sendEmail';
-import { render } from '@react-email/render';
-import app from '../app';
-import MagicLink from '@/components/emailTemplates/MagicLink';
 
 export const sendMagicLink = async (email: string, url: string) => {
-  const subject = `Sign in to ${app.name}`;
+  const brand = await currentBrand();
+  const subject = `Sign in to ${brand.name}`;
+  const html = await render(MagicLinkEmail({ brand, subject, url }));
 
-  const html = await render(MagicLink({ url, subject }));
-
-  await sendEmail({
-    to: email,
-    subject,
-    html,
-  });
+  await sendEmail({ to: email, subject, html });
 };

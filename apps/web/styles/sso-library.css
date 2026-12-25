@@ -1,0 +1,168 @@
+/*
+ * The dark design for the forms of @boxyhq/react-ui, inside an element with the class sso-library.
+ * The library has only light colours. Its class names are _name_hash_line, so these rules find
+ * them by the name. Examine this file when you update the library.
+ */
+.sso-library {
+  --primary-color: var(--act);
+  --primary-foreground-color: var(--ink);
+  --primary-hover: var(--ink);
+  --primary-active: var(--ink);
+  --primary-color-50: var(--p2);
+  --primary-color-100: var(--p2);
+  --primary-color-200: var(--ln);
+  --primary-color-500: var(--act);
+  --primary-color-700: var(--act);
+  --primary-color-800: var(--ink);
+  --primary-color-950: var(--act);
+  --secondary-color: var(--p2);
+  --primary-text-color: var(--ink);
+  --ring-offset-color: var(--act);
+  --ring-color: var(--lc);
+  --select-border: var(--lc);
+  --select-focus: var(--act);
+  --select-arrow: var(--mut);
+  --border-color: var(--lc);
+  --border-radius: 7px;
+  --alert-color-success: var(--ok);
+  --alert-color-info: var(--ink);
+  --alert-color-warning: var(--warn);
+}
+
+.sso-library [class*='_container_'] {
+  min-width: 0;
+  background: none;
+  border-color: var(--ln);
+}
+
+.sso-library :is(input, textarea):not([type='checkbox'], [type='radio']) {
+  width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--lc);
+}
+
+.sso-library :is(input[type='radio'], input[type='checkbox']) {
+  background-color: var(--bg);
+  border-color: var(--lc);
+}
+
+.sso-library :is(input, textarea):read-only:not([type]),
+.sso-library :is(input, textarea)[readonly] {
+  background: var(--p2);
+  opacity: 1;
+}
+
+.sso-library ::placeholder {
+  color: var(--mut);
+}
+
+.sso-library [class*='_div_']:has(> select) {
+  max-width: none;
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.sso-library select option {
+  background: var(--p1);
+}
+
+.sso-library [class*='_label_'] {
+  color: var(--ink);
+}
+
+.sso-library [class*='_hint_'] {
+  color: var(--mut);
+  line-height: 1.4;
+}
+
+/* The tables of the library have no area that scrolls. */
+.sso-library [class*='_tableContainer_'] {
+  overflow-x: auto;
+  border-color: var(--ln);
+}
+
+.sso-library [class*='_table_'] {
+  color: var(--ink);
+  border-color: var(--ln);
+}
+
+.sso-library :is([class*='_thead_'], [class*='_caption_']) {
+  background: var(--p1);
+  color: var(--mut);
+  border-color: var(--ln);
+}
+
+.sso-library [class*='_thead_'] {
+  font-size: 14px;
+  text-transform: none;
+}
+
+.sso-library tbody [class*='_tr_'] {
+  background: none;
+  border-color: var(--ln);
+}
+
+.sso-library tbody [class*='_tr_']:hover {
+  background: var(--p1);
+}
+
+.sso-library :is([class*='_th_'], [class*='_td_']) {
+  padding: 0.625rem 0.875rem;
+}
+
+.sso-library [class*='_badge_'] {
+  color: var(--bg);
+}
+
+.sso-library [class*='_description_'] {
+  color: var(--mut);
+}
+
+/* The box with the button that deletes the connection. */
+.sso-library [class*='_section_'] {
+  flex-wrap: wrap;
+  gap: 1rem;
+  border-color: var(--ln);
+  border-radius: 12px;
+  background: var(--p1);
+  color: var(--ink);
+}
+
+.sso-library [class*='_sectionPara_'] {
+  color: var(--mut);
+  font-weight: 400;
+}
+
+.sso-library [class*='_confirmationDiv_'] {
+  width: 100%;
+}
+
+.sso-library [class*='_display_'] {
+  border-color: var(--lc);
+  background: var(--bg);
+}
+
+.sso-library [class*='_display_']::before {
+  background: var(--mut);
+}
+
+.sso-library input:checked + [class*='_display_']::before {
+  background: var(--act);
+}
+
+.sso-library
+  :is([class*='_info_'], [class*='_success_'])[class*='_container_'] {
+  background: var(--p1);
+}
+
+.sso-library :is([class*='_error_'], [class*='_add_']) {
+  color: var(--no);
+}
+
+@media (max-width: 640px) {
+  .sso-library
+    :is([class*='_fieldsContainer_'], [class*='_headingContainer_']) {
+    flex-wrap: wrap;
+  }
+}

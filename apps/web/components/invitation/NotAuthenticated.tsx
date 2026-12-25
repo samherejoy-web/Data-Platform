@@ -1,40 +1,28 @@
-import { Button } from 'react-daisyui';
-import { useRouter } from 'next/router';
+import { buttonClass } from '@/components/ui/button';
+import type { Invitation } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
+import Link from 'next/link';
 
-import { Invitation } from '@prisma/client';
-
-interface NotAuthenticatedProps {
-  invitation: Invitation;
-}
-
-const NotAuthenticated = ({ invitation }: NotAuthenticatedProps) => {
-  const router = useRouter();
+const NotAuthenticated = ({ invitation }: { invitation: Invitation }) => {
   const { t } = useTranslation('common');
 
   return (
     <>
-      <h3 className="text-center">{t('invite-create-account')}</h3>
-      <Button
-        variant="outline"
-        fullWidth
-        onClick={() => {
-          router.push(`/auth/join?token=${invitation.token}`);
-        }}
-        size="md"
-      >
-        {t('create-a-new-account')}
-      </Button>
-      <Button
-        variant="outline"
-        fullWidth
-        onClick={() => {
-          router.push(`/auth/login?token=${invitation.token}`);
-        }}
-        size="md"
-      >
-        {t('login')}
-      </Button>
+      <p>{t('invite-create-account')}</p>
+      <div className="space-y-2.5">
+        <Link
+          href={`/auth/join?token=${invitation.token}`}
+          className={buttonClass('primary', 'w-full')}
+        >
+          {t('create-a-new-account')}
+        </Link>
+        <Link
+          href={`/auth/login?token=${invitation.token}`}
+          className={buttonClass('secondary', 'w-full')}
+        >
+          {t('login')}
+        </Link>
+      </div>
     </>
   );
 };

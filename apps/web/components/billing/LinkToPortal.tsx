@@ -1,66 +1,41 @@
-import toast from 'react-hot-toast';
-import { Button } from 'react-daisyui';
-import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
 import { ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
+import type { Team } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
+import { useState } from 'react';
 
-import { Card } from '@/components/shared';
-import { Team } from '@prisma/client';
-import { defaultHeaders } from '@/lib/common';
-import type { ApiResponse } from 'types';
-
-interface LinkToPortalProps {
-  team: Team;
-}
-
-const LinkToPortal = ({ team }: LinkToPortalProps) => {
-  const [loading, setLoading] = useState(false);
+const LinkToPortal = ({ team }: { team: Team }) => {
+  const [busy, setBusy] = useState(false);
   const { t } = useTranslation('common');
 
-  const openStripePortal = async () => {
-    setLoading(true);
-
-    const response = await fetch(
-      `/api/teams/${team.slug}/payments/create-portal-link`,
-      {
-        method: 'POST',
-        headers: defaultHeaders,
-        credentials: 'same-origin',
-      }
-    );
-
-    const result = (await response.json()) as ApiResponse<{ url: string }>;
-
-    if (!response.ok) {
-      toast.error(result.error.message);
-      return;
+  const openPortal = async () => {
+    setBusy(true);
+    try {
+      const { url } = await send<{ url: string }>(
+        'POST',
+        `/api/teams/${team.slug}/payments/create-portal-link`
+      );
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
     }
-
-    setLoading(false);
-    window.open(result.data.url, '_blank', 'noopener,noreferrer');
   };
 
   return (
-    <Card>
-      <Card.Body>
-        <Card.Header>
-          <Card.Title>{t('manage-subscription')}</Card.Title>
-          <Card.Description>{t('manage-billing-information')}</Card.Description>
-        </Card.Header>
-        <div>
-          <Button
-            type="button"
-            color="primary"
-            size="sm"
-            variant="outline"
-            loading={loading}
-            onClick={() => openStripePortal()}
-          >
-            {t('billing-portal')}
-            <ArrowTopRightOnSquareIcon className="w-5 h-5 ml-2" />
-          </Button>
-        </div>
-      </Card.Body>
+    <Card
+      className="flex-1"
+      title={t('manage-subscription')}
+      description={t('manage-billing-information')}
+    >
+      <Button busy={busy} onClick={openPortal}>
+        {t('billing-portal')}
+        <ArrowTopRightOnSquareIcon className="size-5" aria-hidden="true" />
+      </Button>
     </Card>
   );
 };

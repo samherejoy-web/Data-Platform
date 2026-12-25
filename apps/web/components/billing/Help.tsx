@@ -1,8 +1,7 @@
-import Link from 'next/link';
+import { buttonClass } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import { ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'next-i18next';
-
-import { Card } from '@/components/shared';
 
 const Help = () => {
   const { t } = useTranslation('common');
@@ -11,24 +10,20 @@ const Help = () => {
   if (!url) return null;
 
   return (
-    <Card>
-      <Card.Body>
-        <Card.Header>
-          <Card.Title>{t('need-anything-else')}</Card.Title>
-          <Card.Description>{t('billing-assistance-message')}</Card.Description>
-        </Card.Header>
-        <div>
-          <Link
-            href={url}
-            className="btn btn-primary btn-outline btn-sm"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t('contact-support')}
-            <ArrowTopRightOnSquareIcon className="w-5 h-5 ml-2" />
-          </Link>
-        </div>
-      </Card.Body>
+    <Card
+      className="flex-1"
+      title={t('need-anything-else')}
+      description={t('billing-assistance-message')}
+    >
+      <a
+        href={url}
+        className={buttonClass('secondary')}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {t('contact-support')}
+        <ArrowTopRightOnSquareIcon className="size-5" aria-hidden="true" />
+      </a>
     </Card>
   );
 };

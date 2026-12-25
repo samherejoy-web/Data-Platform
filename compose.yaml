@@ -157,9 +157,6 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       CONFIRM_EMAIL: "true"
       SECURITY_HEADERS_ENABLED: "true"
-      # The links on the login page. An empty value hides the link.
-      TERMS_URL: ${TERMS_URL:-}
-      PRIVACY_URL: ${PRIVACY_URL:-}
       # The billing pages stay off when these two values are empty.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

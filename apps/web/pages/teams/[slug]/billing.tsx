@@ -48,16 +48,14 @@ const Payments = ({ teamFeatures }) => {
             teamFeatures={teamFeatures}
           />
 
-          <div className="flex gap-6 flex-col md:flex-row">
-            <LinkToPortal team={team} />
-            <Help />
-          </div>
-
-          <div className="py-6">
+          <div className="space-y-6">
+            <div className="flex flex-col gap-[18px] md:flex-row">
+              <LinkToPortal team={team} />
+              <Help />
+            </div>
             <Subscriptions subscriptions={subscriptions} />
+            <ProductPricing plans={plans} subscriptions={subscriptions} />
           </div>
-
-          <ProductPricing plans={plans} subscriptions={subscriptions} />
         </>
       )}
     </>

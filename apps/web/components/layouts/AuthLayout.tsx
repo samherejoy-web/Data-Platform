@@ -1,3 +1,4 @@
+import cn from 'classnames';
 import { useTranslation } from 'next-i18next';
 import type { ReactNode } from 'react';
 import PageTitle from '../shared/PageTitle';
@@ -8,10 +9,12 @@ export default function AuthLayout({
   children,
   heading,
   description,
+  wide = false,
 }: {
   children?: ReactNode;
   heading?: string;
   description?: string;
+  wide?: boolean;
 }) {
   const { t } = useTranslation('common');
 
@@ -19,7 +22,10 @@ export default function AuthLayout({
     <main
       id="content"
       tabIndex={-1}
-      className="mx-auto flex min-h-dvh w-full max-w-[440px] flex-col justify-center px-[18px] py-12 !outline-none"
+      className={cn(
+        'mx-auto flex min-h-dvh w-full flex-col justify-center px-[18px] py-12 !outline-none',
+        wide ? 'max-w-2xl' : 'max-w-[440px]'
+      )}
     >
       <div className="mb-7 flex min-w-0 text-[17px] font-semibold">
         <BrandMark />

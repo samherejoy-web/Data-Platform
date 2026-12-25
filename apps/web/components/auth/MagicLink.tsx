@@ -76,10 +76,7 @@ const MagicLink = ({ csrfToken }: { csrfToken: string | undefined }) => {
           >
             {t('sign-in-with-password')}
           </Link>
-          <Link
-            href="/auth/sso"
-            className={buttonClass('secondary', 'w-full')}
-          >
+          <Link href="/auth/sso" className={buttonClass('secondary', 'w-full')}>
             {t('continue-with-saml-sso')}
           </Link>
         </div>

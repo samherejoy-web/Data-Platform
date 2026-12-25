@@ -1,4 +1,5 @@
+export { default as AccountExistsEmail } from './AccountExists';
+export { default as ConfirmEmail } from './ConfirmEmail';
+export { default as MagicLinkEmail } from './MagicLink';
 export { default as ResetPasswordEmail } from './ResetPassword';
 export { default as TeamInviteEmail } from './TeamInvite';
-export { default as VerificationEmail } from './VerificationEmail';
-export { default as AccountExistsEmail } from './AccountExists';

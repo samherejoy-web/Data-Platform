@@ -1,8 +1,10 @@
 import type { Brand } from '@/components/shell/BrandProvider';
 
+const LETTER = new RegExp('[\\p{L}\\p{N}]', 'u');
+
 /** A favicon with the first letter of the brand, for a brand without its own favicon. */
 export const letterIcon = ({ name, accent, accentInk }: Brand) => {
-  const letter = /[\p{L}\p{N}]/u.exec(name)?.[0].toUpperCase() ?? '';
+  const letter = LETTER.exec(name)?.[0].toUpperCase() ?? '';
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
     `<rect width="32" height="32" rx="7" fill="${accent}"/>` +

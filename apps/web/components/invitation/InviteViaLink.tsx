@@ -1,174 +1,134 @@
-import * as Yup from 'yup';
-import { mutate } from 'swr';
-import { useFormik } from 'formik';
-import toast from 'react-hot-toast';
-import React, { useState } from 'react';
-import { Button, Input } from 'react-daisyui';
-import { useTranslation } from 'next-i18next';
-
-import type { ApiResponse } from 'types';
-import useInvitations from 'hooks/useInvitations';
+import {
+  ConfirmAction,
+  InputWithCopyButton,
+  InputWithLabel,
+} from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
+import { isValidDomain, maxLengthPolicies } from '@/lib/common';
 import { availableRoles } from '@/lib/permissions';
+import { send } from '@/lib/send';
 import type { Team } from '@prisma/client';
-import { defaultHeaders, isValidDomain, maxLengthPolicies } from '@/lib/common';
-import { InputWithCopyButton } from '../shared';
-import ConfirmationDialog from '../shared/ConfirmationDialog';
+import { useFormik } from 'formik';
+import useInvitations from 'hooks/useInvitations';
+import { useTranslation } from 'next-i18next';
+import { useState } from 'react';
+import * as Yup from 'yup';
+import RoleField from './RoleField';
 
-interface InviteViaLinkProps {
-  team: Team;
-}
+const whoCanJoin = (domains: string) =>
+  domains
+    ? `Anyone with an email address ending with ${domains} can use this link to join your team.`
+    : 'Anyone can use this link to join your team.';
 
-const InviteViaLink = ({ team }: InviteViaLinkProps) => {
-  const [showDelDialog, setShowDelDialog] = useState(false);
+const InviteViaLink = ({ team }: { team: Team }) => {
+  const [deleting, setDeleting] = useState(false);
   const { t } = useTranslation('common');
-  const { invitations } = useInvitations({
+  const { invitations, mutateInvitation } = useInvitations({
     slug: team.slug,
     sentViaEmail: false,
   });
 
-  const FormValidationSchema = Yup.object().shape({
-    domains: Yup.string()
-      .nullable()
-      .max(maxLengthPolicies.domains)
-      .test(
-        'domains',
-        'Enter one or more valid domains, separated by commas.',
-        (value) => {
-          if (!value) {
-            return true;
-          }
-
-          return value.split(',').every(isValidDomain);
-        }
-      ),
-    role: Yup.string()
-      .required(t('required-role'))
-      .oneOf(availableRoles.map((r) => r.id)),
-  });
-
-  // Create a new invitation link
   const formik = useFormik({
     initialValues: {
       domains: '',
       role: availableRoles[0].id,
       sentViaEmail: false,
     },
-    validationSchema: FormValidationSchema,
+    validationSchema: Yup.object().shape({
+      domains: Yup.string()
+        .nullable()
+        .max(maxLengthPolicies.domains)
+        .test(
+          'domains',
+          'Enter one or more valid domains, separated by commas.',
+          (value) => !value || value.split(',').every(isValidDomain)
+        ),
+      role: Yup.string()
+        .required(t('required-role'))
+        .oneOf(availableRoles.map((r) => r.id)),
+    }),
     onSubmit: async (values) => {
-      const response = await fetch(`/api/teams/${team.slug}/invitations`, {
-        method: 'POST',
-        headers: defaultHeaders,
-        body: JSON.stringify(values),
-      });
-
-      if (!response.ok) {
-        const result = (await response.json()) as ApiResponse;
-        toast.error(result.error.message);
-        return;
+      try {
+        await send('POST', `/api/teams/${team.slug}/invitations`, values);
+        await mutateInvitation();
+        toast.success(t('invitation-link-created'));
+        formik.resetForm();
+      } catch (error) {
+        toast.error((error as Error).message);
       }
-
-      mutate(`/api/teams/${team.slug}/invitations?sentViaEmail=false`);
-      toast.success(t('invitation-link-created'));
-      formik.resetForm();
     },
   });
 
-  // Delete an existing invitation link
-  const deleteInvitationLink = async (id: string) => {
-    const response = await fetch(
-      `/api/teams/${team.slug}/invitations?id=${id}`,
-      {
-        method: 'DELETE',
-        headers: defaultHeaders,
-      }
+  const invitation = invitations?.[0];
+
+  const deleteLink = async () => {
+    await send(
+      'DELETE',
+      `/api/teams/${team.slug}/invitations?id=${invitation!.id}`
     );
-
-    if (!response.ok) {
-      const result = (await response.json()) as ApiResponse;
-      toast.error(result.error.message);
-      return;
-    }
-
-    mutate(`/api/teams/${team.slug}/invitations?sentViaEmail=false`);
+    await mutateInvitation();
     toast.success(t('invitation-link-deleted'));
-    setShowDelDialog(false);
   };
 
-  const invitation = invitations ? invitations[0] : null;
-
-  if (invitation) {
-    return (
-      <div className="pt-4">
-        {invitation.url && (
-          <InputWithCopyButton
-            label={t('share-invitation-link')}
-            value={invitation.url}
-            className="text-sm w-full"
-          />
-        )}
-        <p className="text-sm text-slate-500 my-2">
-          {invitation.allowedDomains.length > 0
-            ? `Anyone with an email address ending with ${invitation.allowedDomains} can use this link to join your team.`
-            : 'Anyone can use this link to join your team.'}
-          <Button
-            className="btn btn-xs btn-link link-error"
-            onClick={() => setShowDelDialog(true)}
-          >
+  return (
+    <div>
+      {invitation ? (
+        <>
+          {invitation.url && (
+            <InputWithCopyButton
+              label={t('share-invitation-link')}
+              value={invitation.url}
+            />
+          )}
+          <p className="my-3 text-sm text-mut [overflow-wrap:anywhere]">
+            {whoCanJoin(invitation.allowedDomains.join(', '))}
+          </p>
+          <Button variant="danger" onClick={() => setDeleting(true)}>
             {t('delete-link')}
           </Button>
-        </p>
-        <ConfirmationDialog
-          visible={showDelDialog}
-          onCancel={() => setShowDelDialog(false)}
-          onConfirm={() => deleteInvitationLink(invitation.id)}
-          title={t('delete-invitation-link')}
-        >
-          {t('delete-invitation-warning')}
-        </ConfirmationDialog>
-      </div>
-    );
-  }
-
-  return (
-    <form onSubmit={formik.handleSubmit} method="POST" className="pt-4">
-      <h3 className="font-medium text-[14px] pb-2">{t('invite-via-link')}</h3>
-      <div className="flex gap-1">
-        <Input
-          name="domains"
-          onChange={formik.handleChange}
-          value={formik.values.domains}
-          placeholder="Restrict domain: company.example"
-          className="text-sm w-1/2"
-        />
-        <select
-          className="select-bordered select rounded"
-          name="role"
-          onChange={formik.handleChange}
-          value={formik.values.role}
-          required
-        >
-          {availableRoles.map((role) => (
-            <option value={role.id} key={role.id}>
-              {role.name}
-            </option>
-          ))}
-        </select>
-        <Button
-          type="submit"
-          color="primary"
-          loading={formik.isSubmitting}
-          disabled={!formik.isValid}
-          className="flex-grow"
-        >
-          {t('create-link')}
-        </Button>
-      </div>
-      <p className="text-sm text-slate-500 my-2">
-        {formik.values.domains && !formik.errors.domains
-          ? `Anyone with an email address ending with ${formik.values.domains} can use this link to join your team.`
-          : 'Anyone can use this link to join your team.'}
-      </p>
-    </form>
+        </>
+      ) : (
+        <form onSubmit={formik.handleSubmit} noValidate>
+          <h3 className="mb-3 font-semibold">{t('invite-via-link')}</h3>
+          <div className="space-y-3">
+            <InputWithLabel
+              label={t('allowed-domains')}
+              name="domains"
+              onChange={formik.handleChange}
+              value={formik.values.domains}
+              error={formik.errors.domains}
+              hint={whoCanJoin(
+                formik.errors.domains ? '' : formik.values.domains
+              )}
+              placeholder="Restrict domain: company.example"
+            />
+            <RoleField
+              slug={team.slug}
+              value={formik.values.role}
+              onChange={formik.handleChange}
+            />
+          </div>
+          <Button
+            type="submit"
+            variant="primary"
+            className="mt-4"
+            busy={formik.isSubmitting}
+            disabled={!formik.isValid}
+          >
+            {t('create-link')}
+          </Button>
+        </form>
+      )}
+      <ConfirmAction
+        open={deleting}
+        onOpenChange={setDeleting}
+        onConfirm={deleteLink}
+        title={t('delete-invitation-link')}
+        description={t('delete-invitation-warning')}
+        confirmLabel={t('delete')}
+      />
+    </div>
   );
 };
 

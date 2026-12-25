@@ -63,11 +63,7 @@ export const BrandMark = () => {
   return logoUrl ? (
     // The logo has no fixed size, and next/image does not change small files here.
     // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={logoUrl}
-      alt={name}
-      className="max-h-7 max-w-40 object-contain"
-    />
+    <img src={logoUrl} alt={name} className="max-h-7 max-w-40 object-contain" />
   ) : (
     <span className="truncate">{name}</span>
   );

@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 
+import { currentBrand } from '../brand';
 import env from '../env';
 
 const transporter = nodemailer.createTransport({
@@ -24,9 +25,9 @@ export const sendEmail = async (data: EmailData) => {
     return;
   }
 
-  const emailDefaults = {
-    from: env.smtp.from,
-  };
+  // SMTP_FROM is an address, or a name and an address. The name comes from the brand.
+  const address = /<([^<>]+)>/.exec(env.smtp.from ?? '')?.[1] ?? env.smtp.from;
+  const from = address && { name: (await currentBrand()).name, address };
 
-  await transporter.sendMail({ ...emailDefaults, ...data });
+  await transporter.sendMail({ from, ...data });
 };

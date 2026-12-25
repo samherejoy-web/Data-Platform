@@ -1,21 +1,15 @@
-import { Button } from 'react-daisyui';
+import type { Invitation } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
-
-import { Invitation } from '@prisma/client';
-import { useCustomSignOut } from 'hooks/useCustomSignout';
-
-interface EmailDomainMismatchProps {
-  invitation: Invitation;
-  emailDomain: string;
-}
+import SignOutHint from './SignOutHint';
 
 const EmailDomainMismatch = ({
-  invitation,
+  invitation: { allowedDomains },
   emailDomain,
-}: EmailDomainMismatchProps) => {
+}: {
+  invitation: Invitation;
+  emailDomain: string;
+}) => {
   const { t } = useTranslation('common');
-  const { allowedDomains } = invitation;
-  const signOut = useCustomSignOut();
 
   const allowedDomainsString =
     allowedDomains.length === 1
@@ -23,23 +17,13 @@ const EmailDomainMismatch = ({
       : `one of the following domains: ${allowedDomains.join(', ')}`;
 
   return (
-    <>
-      <p className="text-sm text-center">
-        {t('email-domain-not-allowed', { emailDomain, allowedDomainsString })}
-      </p>
-      <p className="text-sm text-center">
-        {t('accept-invitation-email-domain-instruction')}
-      </p>
-      <Button
-        fullWidth
-        color="error"
-        size="md"
-        variant="outline"
-        onClick={signOut}
-      >
-        {t('logout')}
-      </Button>
-    </>
+    <SignOutHint
+      reason={t('email-domain-not-allowed', {
+        emailDomain,
+        allowedDomainsString,
+      })}
+      next={t('accept-invitation-email-domain-instruction')}
+    />
   );
 };
 
