@@ -148,6 +148,26 @@ test('the keyboard operates a menu', async ({ page }) => {
   await expect(opener).toBeFocused();
 });
 
+test('the focus returns to the menu button after a dialog', async ({
+  page,
+}) => {
+  await page.goto('/design-preview');
+  const opener = button(page, 'Row actions');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(
+    page.getByRole('menuitem', { name: 'Delete all rows' })
+  ).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByLabel('Reason')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
 test('the keyboard operates tabs', async ({ page }) => {
   await page.goto('/design-preview');
   await page.getByRole('tab', { name: 'People' }).focus();
@@ -155,7 +175,7 @@ test('the keyboard operates tabs', async ({ page }) => {
   const companies = page.getByRole('tab', { name: 'Companies' });
   await expect(companies).toBeFocused();
   await expect(companies).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel')).toContainText('company');
+  await expect(page.getByRole('tabpanel')).toContainText('160 companies');
 });
 
 test('the keyboard sorts a table', async ({ page }) => {
@@ -271,7 +291,8 @@ test('the font is local, and no request goes to an outside host', async ({
       if (!request.url().startsWith(`${baseURL}/`)) outside.push(request.url());
   });
   page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
+    if (message.type() === 'error')
+      errors.push(`${message.text()} ${message.location().url}`);
   });
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/design-preview', { waitUntil: 'networkidle' });

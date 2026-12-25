@@ -20,7 +20,7 @@ export const Card = ({
     <section
       aria-labelledby={title ? id : undefined}
       className={cn(
-        'overflow-hidden rounded-xl border border-ln bg-p1',
+        'min-w-0 overflow-hidden rounded-xl border border-ln bg-p1',
         className
       )}
     >

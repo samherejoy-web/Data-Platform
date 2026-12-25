@@ -157,7 +157,9 @@ const Layers = () => {
           </DropdownMenuItem>
           <DropdownMenuItem disabled>Merge</DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem danger>Remove from the list</DropdownMenuItem>
+          <DropdownMenuItem danger onSelect={() => setOpen('delete')}>
+            Delete all rows
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Tooltip content="One credit pays for one delivered record.">
@@ -422,8 +424,8 @@ const PreviewLayout = ({ children }: { children: ReactNode }) => {
                 { label: 'Design', href: '/design-preview' },
               ]
             : [
-                { label: 'Search', href: '/search' },
-                { label: 'Lists', href: '/lists' },
+                { label: 'Teams', href: '/teams' },
+                { label: 'Account', href: '/settings/account' },
                 { label: 'Design', href: '/design-preview' },
               ]
         }

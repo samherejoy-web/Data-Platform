@@ -3,7 +3,10 @@ import cn from 'classnames';
 import type { ComponentProps } from 'react';
 import { useLayer } from '../shell/BrandProvider';
 
-export const DropdownMenu = Radix.Root;
+/** The page behind the menu stays available to a screen reader. */
+export const DropdownMenu = (props: ComponentProps<typeof Radix.Root>) => (
+  <Radix.Root modal={false} {...props} />
+);
 
 /** Use it with `asChild` and one Button. */
 export const DropdownMenuTrigger = Radix.Trigger;

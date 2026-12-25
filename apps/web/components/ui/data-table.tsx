@@ -54,13 +54,17 @@ export const DataTable = <Row,>({
   const shownRows = error ? [] : rows;
   const edge = 'sticky left-0 border-r max-sm:max-w-[46vw]';
 
-  const headerOf = ({ key, header, sortable }: Column<Row>) => {
+  const headerOf = ({ key, header, sortable, align }: Column<Row>) => {
     if (!sortable || !onSort) return header;
     const current = sort?.key === key ? sort.direction : null;
     return (
       <button
         type="button"
-        className="rounded py-1 !-outline-offset-2 hover:text-ink"
+        className={cn(
+          'inline-flex rounded py-1 !-outline-offset-2 hover:text-ink',
+          // The arrow goes before the text, so the text stays above the numbers.
+          align === 'end' && 'flex-row-reverse'
+        )}
         onClick={() =>
           onSort({
             key,
@@ -69,7 +73,7 @@ export const DataTable = <Row,>({
         }
       >
         {header}
-        <span aria-hidden="true" className="inline-block w-4 text-center">
+        <span aria-hidden="true" className="w-4 text-center">
           {current && (current === 'ascending' ? '↑' : '↓')}
         </span>
       </button>
@@ -77,7 +81,7 @@ export const DataTable = <Row,>({
   };
 
   return (
-    <div aria-busy={loading} className="relative border-y border-ln">
+    <div aria-busy={loading} className="relative min-w-0 border-y border-ln">
       {loading && rows.length > 0 && (
         <div
           role="status"
