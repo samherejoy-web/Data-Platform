@@ -1,8 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
+import { contrast } from '../../components/shell/BrandProvider';
 
 const shells = ['/design-preview', '/design-preview?shell=admin'];
+const brands = [...shells, '/design-preview?brand=dark'];
 const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 
@@ -33,7 +35,7 @@ const sidewaysScroll = (page: Page) =>
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true });
 
-for (const path of shells) {
+for (const path of brands) {
   for (const size of [desktop, phone]) {
     test(`axe finds no serious issue: ${path} at ${size.width} px`, async ({
       page,
@@ -43,7 +45,9 @@ for (const path of shells) {
       expect(await problems(page)).toEqual([]);
     });
   }
+}
 
+for (const path of shells) {
   test(`no sideways scroll at 360 px: ${path}`, async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(path);
@@ -134,6 +138,119 @@ test('the confirm dialog needs a reason', async ({ page }) => {
   await expect(reason).toHaveValue('');
 });
 
+test('two clicks at the same time start one action', async ({ page }) => {
+  await page.goto('/design-preview');
+  await button(page, 'Delete the list').click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByLabel('Reason').fill('Two clicks.');
+  await dialog
+    .getByRole('button', { name: 'Delete', exact: true })
+    .evaluate((el: HTMLElement) => {
+      el.click();
+      el.click();
+    });
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Deleted. Reason: Two clicks.')).toHaveCount(1);
+});
+
+test('a busy dialog waits for the result', async ({ page }) => {
+  await page.goto('/design-preview');
+  await button(page, 'Delete the list').click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByLabel('Reason').fill('This must wait.');
+  const confirm = dialog.getByRole('button', { name: 'Delete', exact: true });
+  await confirm.click();
+  await expect(confirm).toHaveAttribute('aria-busy', 'true');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  // A normal click waits for aria-disabled, so this sends the event directly.
+  await confirm.dispatchEvent('click');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Deleted. Reason: This must wait.')).toHaveCount(
+    1
+  );
+});
+
+test('a click on a message does not close a dialog', async ({ page }) => {
+  await page.goto('/design-preview');
+  await button(page, 'Show an error').click();
+  await button(page, 'Rename the list').click();
+  const dialog = page.getByRole('dialog', { name: 'Rename the list' });
+  await dialog.getByLabel('List name').fill('A new name');
+  const message = page.getByText('The list is not saved. Try again.');
+  await message.click();
+  await expect(dialog.getByLabel('List name')).toHaveValue('A new name');
+  await page.getByLabel('Close message').click();
+  await expect(message).toBeHidden();
+  await expect(dialog).toBeVisible();
+  // A click on the page behind the dialog closes it.
+  await page.mouse.click(5, 400);
+  await expect(dialog).toBeHidden();
+});
+
+test('the focus goes to the content if the opener is gone', async ({
+  page,
+}) => {
+  await page.goto('/design-preview');
+  await button(page, 'Delete the draft').click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(button(page, 'Delete the draft')).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeFocused();
+});
+
+for (const brand of ['northline', 'dark', 'red']) {
+  test(`the primary button is easy to see and read: ${brand}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/design-preview?brand=${brand}`);
+    const primary = button(page, 'Primary');
+    const look = async () => {
+      const style = await primary.evaluate((el) => {
+        const { color, backgroundColor, borderColor, filter } =
+          getComputedStyle(el);
+        return { color, backgroundColor, borderColor, filter };
+      });
+      const hex = (rgb: string) =>
+        `#${(rgb.match(/\d+/g) ?? [])
+          .map((part) => Number(part).toString(16).padStart(2, '0'))
+          .join('')}`;
+      // A filter changes the colours after this calculation.
+      expect(style.filter).toBe('none');
+      expect(
+        contrast(hex(style.color), hex(style.backgroundColor))
+      ).toBeGreaterThanOrEqual(4.5);
+      for (const surface of ['#181311', '#201a17', '#2b2320'])
+        expect(
+          contrast(hex(style.borderColor), surface)
+        ).toBeGreaterThanOrEqual(3);
+      return style.backgroundColor;
+    };
+    const normal = await look();
+    await primary.hover();
+    expect(await look()).not.toBe(normal);
+  });
+}
+
+test('the old pages keep the colours of daisyui', async ({ page }) => {
+  const token = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--ac')
+    );
+  await page.goto('/auth/login');
+  expect(await token()).not.toContain('#');
+  await page.goto('/design-preview');
+  expect(await token()).not.toContain('#');
+  expect(
+    await page.evaluate(
+      () => getComputedStyle(document.documentElement).backgroundColor
+    )
+  ).toBe('rgb(24, 19, 17)');
+});
+
 test('the keyboard operates a menu', async ({ page }) => {
   await page.goto('/design-preview');
   const opener = button(page, 'Row actions');
@@ -202,14 +319,18 @@ test('the keyboard sorts a table', async ({ page }) => {
   await expect(tags).not.toHaveAttribute('aria-sort', /./);
 });
 
-for (const path of shells) {
+for (const path of brands) {
   test(`each control has a visible focus: ${path}`, async ({ page }) => {
     await page.goto(path);
+    // A dark accent is not visible on the page, so the ring has the text colour.
+    const ring = path.includes('dark')
+      ? 'rgb(245, 238, 234)'
+      : 'rgb(255, 141, 107)';
     const bad: string[] = [];
     let count = 0;
     for (; count < 150; count++) {
       await page.keyboard.press('Tab');
-      const seen = await page.evaluate(() => {
+      const seen = await page.evaluate((ring) => {
         const el = document.activeElement as HTMLElement;
         if (!el || el === document.body || el.dataset.seen) return null;
         el.dataset.seen = '1';
@@ -217,9 +338,30 @@ for (const path of shells) {
         const visible =
           style.outlineStyle === 'solid' &&
           parseFloat(style.outlineWidth) >= 2 &&
-          style.outlineColor === 'rgb(255, 141, 107)';
-        return { visible, html: el.outerHTML.slice(0, 200) };
-      });
+          style.outlineColor === ring;
+        // A parent that scrolls or hides its overflow can cut off the ring.
+        const reach =
+          parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        const box = el.getBoundingClientRect();
+        let clipped = false;
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          if (up === document.body) break;
+          if (getComputedStyle(up).overflow === 'visible') continue;
+          const area = up.getBoundingClientRect();
+          const left = area.left + up.clientLeft;
+          const top = area.top + up.clientTop;
+          // Half a pixel is a rounding error.
+          clipped ||=
+            box.left - reach < left - 0.5 ||
+            box.top - reach < top - 0.5 ||
+            box.right + reach > left + up.clientWidth + 0.5 ||
+            box.bottom + reach > top + up.clientHeight + 0.5;
+        }
+        return {
+          visible: visible && !clipped,
+          html: `${clipped ? 'cut off: ' : ''}${el.outerHTML.slice(0, 200)}`,
+        };
+      }, ring);
       if (!seen) break;
       if (!seen.visible) bad.push(seen.html);
     }

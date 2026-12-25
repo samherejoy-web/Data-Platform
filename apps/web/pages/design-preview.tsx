@@ -32,6 +32,9 @@ const brands: Record<string, unknown> = {
     accent: '#86dcd3',
     accent_ink: '#05302c',
   },
+  // These two are valid, but they are hard to see on the dark page.
+  dark: { product_name: 'Dark', accent: '#181311', accent_ink: '#ffffff' },
+  red: { product_name: 'Red', accent: '#dc2626', accent_ink: '#ffffff' },
   bad: {
     product_name: 'Bad colour',
     accent: '#86dcd3;background:url(https://bad.example)',
@@ -43,6 +46,7 @@ const brands: Record<string, unknown> = {
 const descriptions = {
   rename: 'Your team sees the new name immediately.',
   remove: 'This removes the list for the full team. You cannot get it back.',
+  draft: 'The button for this action goes away too.',
   fields: 'A label, a hint and an error text.',
   noLists: 'Save a search to make your first list.',
   error: 'Your data is safe. Load the page again.',
@@ -140,12 +144,16 @@ const Row = ({ children }: { children: ReactNode }) => (
 );
 
 const Layers = () => {
-  const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
+  const [open, setOpen] = useState<'rename' | 'delete' | 'draft' | null>(null);
+  const [hasDraft, setHasDraft] = useState(true);
   const [name, setName] = useState('Heads of sales, Pune');
   const close = () => setOpen(null);
   const remove = async (reason: string) => {
     // One text fails, to show the error state.
     if (reason === 'This must fail.') throw new Error('The sample error');
+    // One text is slow, to show the busy state.
+    if (reason === 'This must wait.')
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     toast.success(`Deleted. Reason: ${reason}`);
   };
   return (
@@ -180,6 +188,9 @@ const Layers = () => {
       <Button onClick={() => toast.error('The list is not saved. Try again.')}>
         Show an error
       </Button>
+      {hasDraft && (
+        <Button onClick={() => setOpen('draft')}>Delete the draft</Button>
+      )}
 
       <Dialog
         open={open === 'rename'}
@@ -215,6 +226,15 @@ const Layers = () => {
         reasonRequired
         reasonHint="The audit list keeps this text."
         onConfirm={remove}
+      />
+      <ConfirmDialog
+        open={open === 'draft'}
+        onOpenChange={close}
+        title="Delete the draft?"
+        description={descriptions.draft}
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => setHasDraft(false)}
       />
     </Row>
   );
