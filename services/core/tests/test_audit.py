@@ -1,12 +1,16 @@
 import asyncio
+from collections.abc import Callable
+from typing import Any
 
 import pytest
-from conftest import DatabaseUrls, run_as
-from sqlalchemy import text
+from alembic import command
+from conftest import DatabaseUrls, alembic_config, run_as, scalars
+from sqlalchemy import Executable, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncResult
 
 from prooflead.audit import ChainResult, record, verify_chain
-from prooflead.db import AccessContext, Database, StaffRole
+from prooflead.db import AccessContext, Database, Role, StaffRole
 
 STAFF = AccessContext("staff-1", None, None, StaffRole.operations, True)
 
@@ -38,7 +42,7 @@ async def test_record_stores_the_row(database: Database) -> None:
 
 
 async def test_an_empty_log_is_a_valid_chain(database: Database) -> None:
-    assert await check(database) == ChainResult(ok=True, first_bad_id=None)
+    assert await check(database) == ChainResult(ok=True, first_bad_id=None, checked=0)
 
 
 async def test_values_that_the_database_rewrites_stay_valid(database: Database) -> None:
@@ -46,7 +50,7 @@ async def test_values_that_the_database_rewrites_stay_valid(database: Database) 
     await add(database, "t", after={"b": 1e20, "a": [1.50, -0.0, "é"], "c": None})
     await add(database, "t", after=None)
 
-    assert await check(database) == ChainResult(ok=True, first_bad_id=None)
+    assert await check(database) == ChainResult(ok=True, first_bad_id=None, checked=2)
 
 
 async def test_concurrent_records_make_one_chain(database_urls: DatabaseUrls) -> None:
@@ -55,29 +59,29 @@ async def test_concurrent_records_make_one_chain(database_urls: DatabaseUrls) ->
         ids = await asyncio.gather(*(add(database, f"field:{n}") for n in range(20)))
 
         assert sorted(ids) == list(range(1, 21))
-        assert await check(database) == ChainResult(ok=True, first_bad_id=None)
+        assert await check(database) == ChainResult(ok=True, first_bad_id=None, checked=20)
     finally:
         await database.dispose()
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "checked"),
     [
-        "UPDATE core.audit_log SET target = 'other' WHERE id = 2",
-        """UPDATE core.audit_log SET after = '{"label": "Other"}' WHERE id = 2""",
-        "UPDATE core.audit_log SET at = at - interval '1 day' WHERE id = 2",
-        "DELETE FROM core.audit_log WHERE id = 1",
+        ("UPDATE core.audit_log SET target = 'other' WHERE id = 2", 2),
+        ("""UPDATE core.audit_log SET after = '{"label": "Other"}' WHERE id = 2""", 2),
+        ("UPDATE core.audit_log SET at = at - interval '1 day' WHERE id = 2", 2),
+        ("DELETE FROM core.audit_log WHERE id = 1", 1),
     ],
 )
 async def test_verify_finds_a_changed_row(
-    database: Database, database_urls: DatabaseUrls, change: str
+    database: Database, database_urls: DatabaseUrls, change: str, checked: int
 ) -> None:
     for n in range(3):
         await add(database, f"field:{n}")
 
     await run_as(database_urls.superuser, "SET session_replication_role = replica", change)
 
-    assert await check(database) == ChainResult(ok=False, first_bad_id=2)
+    assert await check(database) == ChainResult(ok=False, first_bad_id=2, checked=checked)
 
 
 @pytest.mark.parametrize("role", ["app", "owner"])
@@ -98,7 +102,7 @@ async def test_the_log_refuses_changes(
     with pytest.raises(DBAPIError, match=refusal):
         await run_as(getattr(database_urls, role), statement)
 
-    assert await check(database) == ChainResult(ok=True, first_bad_id=None)
+    assert await check(database) == ChainResult(ok=True, first_bad_id=None, checked=1)
 
 
 async def test_a_rollback_removes_the_audit_row(database: Database) -> None:
@@ -109,3 +113,116 @@ async def test_a_rollback_removes_the_audit_row(database: Database) -> None:
 
     async with database.session(STAFF) as session:
         assert await session.scalar(text("SELECT count(*) FROM core.audit_log")) == 0
+
+
+USER = AccessContext("user-1", "a", Role.owner, None, False)
+VISITOR = AccessContext("", None, None, None, False)
+STAFF_WITHOUT_MFA = AccessContext("staff-1", None, None, StaffRole.superadmin, False)
+NOT_STAFF = [USER, VISITOR, STAFF_WITHOUT_MFA]
+COUNT = text("SELECT count(*) FROM core.audit_log")
+
+
+@pytest.mark.parametrize("ctx", NOT_STAFF, ids=["user", "visitor", "staff-without-mfa"])
+async def test_only_a_staff_session_reads_rows(database: Database, ctx: AccessContext) -> None:
+    await add(database, "field:title")
+
+    async with database.session(ctx) as session:
+        assert await session.scalar(COUNT) == 0
+    async with database.session(STAFF) as session:
+        assert await session.scalar(COUNT) == 1
+
+
+@pytest.mark.parametrize("ctx", NOT_STAFF, ids=["user", "visitor", "staff-without-mfa"])
+async def test_each_session_can_record(database: Database, ctx: AccessContext) -> None:
+    await add(database, "field:first")
+
+    async with database.session(ctx) as session:
+        assert await record(session, ctx, "view.share", "view:1", None, None) == 2
+        assert await record(session, ctx, "view.share", "view:2", None, None) == 3
+
+    assert await check(database) == ChainResult(ok=True, first_bad_id=None, checked=3)
+
+
+async def test_the_check_refuses_a_session_without_staff_rights(database: Database) -> None:
+    await add(database, "field:title")
+
+    # Such a session sees no rows, so the check does not reach the last row.
+    async with database.session(USER) as session:
+        with pytest.raises(PermissionError):
+            await verify_chain(session)
+
+
+@pytest.fixture
+def own_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls:
+    """A database that a test can change. The other tests do not see it."""
+    urls = make_database()
+    command.upgrade(alembic_config(urls.owner), "head")
+    return urls
+
+
+@pytest.mark.parametrize("visible", ["id < 3", "false"])
+async def test_the_check_refuses_a_policy_that_hides_the_last_rows(
+    own_database: DatabaseUrls, visible: str
+) -> None:
+    database = Database(own_database.app)
+    try:
+        for n in range(3):
+            await add(database, f"field:{n}")
+        policy = f"ALTER POLICY staff_read ON core.audit_log USING ({visible})"
+        await run_as(own_database.owner, policy)
+
+        with pytest.raises(PermissionError):
+            await check(database)
+    finally:
+        await database.dispose()
+
+
+async def test_a_row_that_arrives_during_the_check_is_no_error(
+    database_urls: DatabaseUrls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = Database(database_urls.app, pool_size=2, max_overflow=0)
+    try:
+        await add(database, "field:first")
+        async with database.session(STAFF) as session:
+            stream = session.stream
+
+            async def stream_then_write(statement: Executable) -> AsyncResult[Any]:
+                result = await stream(statement)
+                await add(database, "field:second")
+                return result
+
+            monkeypatch.setattr(session, "stream", stream_then_write)
+
+            assert await verify_chain(session) == ChainResult(ok=True, first_bad_id=None, checked=1)
+    finally:
+        await database.dispose()
+
+
+async def test_the_check_does_not_stop_writers(database_urls: DatabaseUrls) -> None:
+    database = Database(database_urls.app, pool_size=2, max_overflow=0)
+    try:
+        await add(database, "field:first")
+        async with asyncio.timeout(5):
+            # The transaction of the check stays open while another session writes.
+            async with database.session(STAFF) as session:
+                assert (await verify_chain(session)).checked == 1
+                assert await add(database, "field:second") == 2
+            # A writer that did not commit holds the lock. The check does not wait for it.
+            async with database.session(STAFF) as session:
+                await record(session, STAFF, "field.update", "field:third", None, None)
+                assert (await check(database)).checked == 2
+    finally:
+        await database.dispose()
+
+
+async def test_the_function_for_the_last_row_is_narrow(database_urls: DatabaseUrls) -> None:
+    query = text(
+        "SELECT concat_ws('|', pg_get_function_result(oid), prosecdef, proconfig,"
+        " has_function_privilege('pl_app', oid, 'EXECUTE'),"
+        " EXISTS (SELECT FROM aclexplode(proacl) WHERE grantee = 0))"
+        " FROM pg_proc WHERE oid = 'core.audit_last()'::regprocedure"
+    )
+
+    assert await scalars(database_urls.superuser, query) == [
+        'TABLE(id bigint, hash bytea)|t|{"search_path=pg_catalog, pg_temp"}|t|f'
+    ]

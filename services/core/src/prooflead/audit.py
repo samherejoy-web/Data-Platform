@@ -14,7 +14,9 @@ from prooflead.db import AccessContext
 _FIRST_HASH = bytes(32)
 # Any fixed number. All writers of the log take the same lock.
 _LOCK = text("SELECT pg_advisory_xact_lock(7266001)")
-_LAST = text("SELECT id, hash FROM core.audit_log ORDER BY id DESC LIMIT 1")
+# Only a staff session can read the rows. This database function gives each session
+# the two values that a new row needs.
+_LAST = text("SELECT id, hash FROM core.audit_last()")
 # The database supplies the time. jsonb can change the form of a value, for example of
 # a large number, so we hash the values that the database returns.
 _PREPARE = text(
@@ -37,6 +39,7 @@ _ALL = text(
 class ChainResult:
     ok: bool
     first_bad_id: int | None
+    checked: int  # The number of rows that the check read.
 
 
 def _to_json(value: dict[str, Any] | None) -> str | None:
@@ -98,14 +101,25 @@ async def record(
 
 
 async def verify_chain(session: AsyncSession) -> ChainResult:
-    """Checks every row. It cannot find rows that are missing from the end."""
-    previous = _FIRST_HASH
+    """Checks every row. It cannot find rows that are missing from the end.
+
+    The session needs staff rights. It takes no lock that stops a writer. It raises
+    PermissionError if the session cannot see the last row of the log.
+    """
+    # Read this before the stream starts, so that a row that arrives later is no error.
+    last = (await session.execute(_LAST)).one_or_none()
+    previous, checked, reached = _FIRST_HASH, 0, 0
+    # A stream reads the rows in small groups, so the memory does not grow with the log.
     result = await session.stream(_ALL)
     async for stored in result.mappings():
         row = dict(stored)
+        checked += 1
         prev_hash, row_hash = row.pop("prev_hash"), row.pop("hash")
         if prev_hash != previous or row_hash != _hash(previous, row):
             await result.close()
-            return ChainResult(ok=False, first_bad_id=row["id"])
-        previous = row_hash
-    return ChainResult(ok=True, first_bad_id=None)
+            return ChainResult(ok=False, first_bad_id=row["id"], checked=checked)
+        previous, reached = row_hash, row["id"]
+    # Row security can hide rows. A check that did not see them must not pass.
+    if last is not None and reached < last.id:
+        raise PermissionError("the check of the audit chain cannot see all rows")
+    return ChainResult(ok=True, first_bad_id=None, checked=checked)

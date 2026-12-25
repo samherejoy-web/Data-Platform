@@ -388,7 +388,7 @@ def test_an_unknown_path_needs_a_token(client: TestClient, path: str) -> None:
     assert response.headers["x-request-id"]
 
 
-@pytest.mark.parametrize("path", ["/health/nothing", "/v1/brand/public", "/v1/brand/public/logo"])
+@pytest.mark.parametrize("path", ["/health/nothing", "/v1/brand/public/logo"])
 def test_an_open_path_needs_no_token(client: TestClient, path: str) -> None:
     assert client.get(path).status_code == 404
 

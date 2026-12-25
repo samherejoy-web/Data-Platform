@@ -3,12 +3,15 @@
 from datetime import datetime
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.audit import record
 from prooflead.db import AccessContext
 from prooflead.errors import ApiError
 from prooflead.rates.models import RateCard, RateVersion, VersionCreate, VersionOut
+
+_RAISED_BY_TRIGGER = "P0001"  # The PostgreSQL code of RAISE EXCEPTION.
 
 
 async def active(session: AsyncSession, at: datetime | None = None) -> RateVersion:
@@ -74,18 +77,31 @@ async def create_version(
     return version
 
 
+def _already_started() -> ApiError:
+    return ApiError(409, "already_started", "This rate version has started.")
+
+
 async def delete_version(session: AsyncSession, ctx: AccessContext, version_id: int) -> None:
     """Deletes a version that has not started."""
     # One statement checks the start time and deletes.
-    version = await session.scalar(
-        delete(RateVersion)
-        .where(RateVersion.id == version_id, RateVersion.starts_at > func.clock_timestamp())
-        .returning(RateVersion)
-    )
+    try:
+        version = await session.scalar(
+            delete(RateVersion)
+            .where(RateVersion.id == version_id, RateVersion.starts_at > func.clock_timestamp())
+            .returning(RateVersion)
+        )
+    except DBAPIError as error:
+        # The version can start while the delete waits for the row. Then the trigger refuses.
+        if getattr(error.orig, "sqlstate", None) != _RAISED_BY_TRIGGER:
+            raise
+        raise _already_started() from None
     if version is None:
         if await session.get(RateVersion, version_id) is None:
             raise ApiError(404, "not_found", "This rate version does not exist.")
-        raise ApiError(409, "already_started", "This rate version has started.")
+        raise _already_started()
     await record(
         session, ctx, "rate.delete", f"rate_version:{version_id}", _audit_form(version), None
     )
+    # The audit log can make us wait. This error also rolls back the delete.
+    if version.starts_at <= (await session.execute(select(func.clock_timestamp()))).scalar_one():
+        raise _already_started()

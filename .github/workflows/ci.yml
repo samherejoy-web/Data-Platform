@@ -50,6 +50,14 @@ jobs:
           POSTGRES_DB: prooflead
           PL_OWNER_PASSWORD: local-only-owner-password
           PL_APP_PASSWORD: local-only-app-password
+      # A service container cannot get the command that storage needs. Keep this the same as compose.yaml.
+      - run: |
+          docker run -d --name storage -p 127.0.0.1:8333:8333 \
+            -e AWS_ACCESS_KEY_ID=local-only-s3-access-key \
+            -e AWS_SECRET_ACCESS_KEY=local-only-s3-secret-key \
+            chrislusf/seaweedfs:4.59 server -dir=/data -s3 -s3.port=8333 -ip.bind=0.0.0.0 \
+            -volume.max=200 -master.volumeSizeLimitMB=64
+          timeout 60 sh -c 'until curl -fsS http://127.0.0.1:8333/healthz; do sleep 1; done'
       - run: uv run --locked pytest -q
         working-directory: services/core
 
