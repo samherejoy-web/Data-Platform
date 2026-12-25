@@ -365,6 +365,22 @@ describe('npm run staff:grant', () => {
     expect(await sessionOf(before)).toBeNull();
   });
 
+  it('ends the old sessions also when the role stays the same', async () => {
+    const user = await confirmedUser();
+    expect(grant(user.email, 'support').status).toBe(0);
+    const old = await sessionCookie(user.id);
+    expect(grant(user.email, 'support').status).toBe(0);
+    expect(await sessionOf(old)).toBeNull();
+    // With a second factor, the same role again changes nothing.
+    await prisma.staffMember.update({
+      where: { userId: user.id },
+      data: { totpConfirmedAt: new Date() },
+    });
+    const active = await activeCookie(user.id);
+    expect(grant(user.email, 'support').status).toBe(0);
+    expect((await sessionOf(active))!.staffSession).not.toBeNull();
+  });
+
   it('keeps the login of a person with a second factor', async () => {
     const { id, email } = await createStaffWithFactor('support');
     await prisma.user.update({

@@ -1,7 +1,7 @@
 // Gives a staff role to a person who has an account. This is the only way to make the first
 // superadmin. The person then sets up a second factor at /admin/security.
 //
-// The person must sign in again after the first grant.
+// The person must sign in again after each grant until a second factor is confirmed.
 //
 // Usage: STAFF_NAME=NAME npm run staff:grant -- <email> <role>
 // In the container: docker compose exec -e STAFF_NAME=NAME web node scripts/staff-grant.mts <email> <role>
@@ -34,18 +34,20 @@ const grant = async (prisma: PrismaClient) => {
       SELECT pg_advisory_xact_lock(hashtext('prooflead.staff'))`;
     const userId = user.id;
     const old = await tx.staffMember.findUnique({ where: { userId } });
-    if (old?.role === role && !old.disabledAt) return;
+    const same = old?.role === role && !old.disabledAt;
+    // The same rule as endAccess in lib/staff/members.ts. A stolen session must not make the
+    // second factor, also when the role stays the same.
+    if (!old?.totpConfirmedAt) {
+      await tx.session.deleteMany({ where: { userId } });
+    } else if (!same) {
+      await tx.staffSession.deleteMany({ where: { session: { userId } } });
+    }
+    if (same) return;
     await tx.staffMember.upsert({
       where: { userId },
       create: { userId, role },
       update: { role, disabledAt: null },
     });
-    // The same rule as endAccess in lib/staff/members.ts.
-    if (old?.totpConfirmedAt) {
-      await tx.staffSession.deleteMany({ where: { session: { userId } } });
-    } else {
-      await tx.session.deleteMany({ where: { userId } });
-    }
     await tx.staffEvent.create({
       data: {
         actor: `command:${operator}`,
