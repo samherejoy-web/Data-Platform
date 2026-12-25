@@ -185,8 +185,8 @@ const Preview = ({ values }: { values: BrandValues }) => {
           preview shows the ProofLead colours.
         </p>
       )}
-      <BrandProvider brand={values} assets={DRAFT_ASSETS}>
-        <div className="overflow-hidden rounded-xl border border-ln">
+      <div className="overflow-hidden rounded-xl border border-ln">
+        <BrandProvider brand={values} assets={DRAFT_ASSETS}>
           <div className="flex min-h-14 min-w-0 items-center border-b border-ln bg-p1 px-[18px] text-[17px] font-semibold">
             <BrandMark />
           </div>
@@ -199,8 +199,8 @@ const Preview = ({ values }: { values: BrandValues }) => {
               <span className={buttonClass('secondary')}>Other action</span>
             </div>
           </div>
-        </div>
-      </BrandProvider>
+        </BrandProvider>
+      </div>
     </Card>
   );
 };

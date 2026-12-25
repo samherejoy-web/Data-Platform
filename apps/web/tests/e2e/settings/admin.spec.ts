@@ -146,7 +146,9 @@ test.describe('fields', () => {
       )
     ).map((name) => name?.replace('Move ', ''));
   const action = async (page: Page, field: string, name: string) => {
-    await page.getByRole('button', { name: `Actions for ${field}` }).click();
+    await page
+      .getByRole('button', { name: `Actions for ${field}`, exact: true })
+      .click();
     await page.getByRole('menuitem', { name, exact: true }).click();
   };
   const saved = (page: Page) =>
@@ -176,7 +178,9 @@ test.describe('fields', () => {
     await dialog.getByLabel('Other names').fill('Round\nLast round');
     await dialog.getByRole('button', { name: 'Add the field' }).click();
     await expect(dialog).toBeHidden();
-    const row = rowsOf(page, table).filter({ hasText: 'funding_round' });
+    // A standard field has the key funding_rounds.
+    const isField = { has: page.getByText('funding_round', { exact: true }) };
+    const row = rowsOf(page, table).filter(isField);
     await expect(row).toContainText('Funding round');
 
     await action(page, 'Funding round', 'Edit');
@@ -205,9 +209,7 @@ test.describe('fields', () => {
     await expect(page.getByRole('main')).toBeFocused();
 
     await page.getByRole('tab', { name: 'Archived' }).click();
-    const old = rowsOf(page, 'Archived fields').filter({
-      hasText: 'funding_round',
-    });
+    const old = rowsOf(page, 'Archived fields').filter(isField);
     await expect(old).toContainText('UTC');
     await checkPage(page, 'fields-archived');
     await old.getByRole('button', { name: /^Restore/ }).click();
@@ -546,7 +548,7 @@ test.describe('audit', () => {
   test('staff filter the log and see the values', async ({ page }) => {
     test.setTimeout(90_000);
     await checkPage(page, 'audit');
-    await page.getByLabel('Person').selectOption({ label: names.superadmin });
+    await page.getByLabel('Person').selectOption(ids.superadmin);
     await page.getByLabel('Action').selectOption('field.update');
     const rows = rowsOf(page, list);
     await expect(rows.first()).toContainText(names.superadmin);
