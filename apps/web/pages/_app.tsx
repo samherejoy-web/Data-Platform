@@ -71,13 +71,15 @@ function MyApp({ Component, pageProps, router, brand: first }: Props) {
 MyApp.getInitialProps = async (context: AppContext) => {
   const props = await App.getInitialProps(context);
   // Not in the browser, and not for a page that the build makes. Such a page has no visitor yet.
+  // The import is inside this condition, so the build leaves it out of the browser files.
   if (
-    typeof window !== 'undefined' ||
-    process.env.NEXT_PHASE === 'phase-production-build'
-  )
-    return props;
-  const { publicBrand } = await import('@/lib/brand');
-  return { ...props, brand: await publicBrand() };
+    typeof window === 'undefined' &&
+    process.env.NEXT_PHASE !== 'phase-production-build'
+  ) {
+    const { publicBrand } = await import('@/lib/brand');
+    return { ...props, brand: await publicBrand() };
+  }
+  return props;
 };
 
 export default appWithTranslation<never>(MyApp);

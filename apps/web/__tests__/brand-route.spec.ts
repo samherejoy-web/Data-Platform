@@ -106,6 +106,14 @@ describe('the public brand', () => {
     expect(asked).toHaveLength(2);
   });
 
+  it('gives an email the new brand, also after a quiet time', async () => {
+    await publicBrand();
+    answer = (_url, res) =>
+      res.end(JSON.stringify({ ...northline, product_name: 'Southline' }));
+    now += 5001;
+    expect((await currentBrand()).name).toBe('Southline');
+  });
+
   describe('with a core service that never answers', () => {
     // The clock of the brand does not move in these tests.
     const timeOf = async (work: () => Promise<unknown>) => {
@@ -122,12 +130,17 @@ describe('the public brand', () => {
       expect(asked).toHaveLength(1);
     });
 
-    it('does not wait for pages and emails when it had a brand', async () => {
+    it('gives pages the last brand immediately, and emails after a short time', async () => {
       await publicBrand();
       answer = () => {};
       now += 5001;
       expect(await timeOf(publicBrand)).toBeLessThan(100);
-      expect((await currentBrand()).name).toBe('Northline');
+      let mail = '';
+      const work = async () => (mail = (await currentBrand()).name);
+      const time = await timeOf(work);
+      expect(time).toBeGreaterThan(300);
+      expect(time).toBeLessThan(900);
+      expect(mail).toBe('Northline');
       const reply = await call(route('brand/index'), {});
       expect(reply.json.data).toEqual(northline);
       expect(asked).toHaveLength(2);

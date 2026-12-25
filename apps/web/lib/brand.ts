@@ -97,9 +97,9 @@ export const latestBrand = async () => {
   return state().good;
 };
 
-/** The checked brand, for emails. */
+/** The checked brand, for emails. An email cannot change later, so it waits for a new answer. */
 export const currentBrand = async (): Promise<Brand> =>
-  checkBrand(await publicBrand());
+  checkBrand(await latestBrand());
 
 /** Null means that the file is not public or does not exist. */
 export const brandAsset = async (key: string) => {

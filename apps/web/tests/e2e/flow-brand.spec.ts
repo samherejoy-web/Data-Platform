@@ -1,6 +1,8 @@
 /* A small server in this file replaces the public part of the core service. */
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { checkPage, watchPolicy } from './support/page-checks';
@@ -66,14 +68,30 @@ test.afterAll(async () => {
   // The server keeps the last brand when the core service is down, and the next test needs the
   // default brand.
   brand = {};
-  await endOfCache();
-  await fetch(`${process.env.APP_URL}/api/brand`);
+  await expect
+    .poll(
+      async () => (await fetch(`${process.env.APP_URL}/api/brand`)).json(),
+      { timeout: 20_000 }
+    )
+    .toEqual({ data: {} });
   core.closeAllConnections();
   await new Promise((resolve) => core.close(resolve));
 });
 
 // The server keeps the brand for 5 seconds.
 const endOfCache = () => new Promise((resolve) => setTimeout(resolve, 5500));
+
+test('the browser files have no code that asks the core service', () => {
+  const folder = '.next/static';
+  const files = fs
+    .readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.js'));
+  expect(files.length).toBeGreaterThan(20);
+  const found = files.filter((file) =>
+    fs.readFileSync(path.join(folder, file), 'utf8').includes('/v1/brand')
+  );
+  expect(found).toEqual([]);
+});
 
 test('a new brand shows after one reload', async ({ page }) => {
   test.setTimeout(90_000);

@@ -68,7 +68,6 @@ const Login: NextPageWithLayout<
       password: Yup.string().required().max(maxLengthPolicies.password),
     }),
     onSubmit: async ({ email, password }) => {
-      setMessage(null);
       try {
         await send('POST', '/api/auth/login', {
           email,
@@ -110,7 +109,11 @@ const Login: NextPageWithLayout<
         )}
 
         {authProviders.credentials && (
-          <Form formik={formik} className="space-y-4">
+          <Form
+            formik={formik}
+            onTry={() => setMessage(null)}
+            className="space-y-4"
+          >
             <InputWithLabel
               type="email"
               label={t('email')}

@@ -5,12 +5,15 @@ import { toast } from '../ui/toast';
 /** A form of formik. After a submit with a bad value, the first bad field gets the focus. */
 const Form = ({
   formik: { submitCount, isSubmitting, isValid, handleSubmit },
+  onTry,
   ...props
 }: Omit<FormHTMLAttributes<HTMLFormElement>, 'onSubmit'> & {
   formik: Pick<
     ReturnType<typeof useFormik>,
     'submitCount' | 'isSubmitting' | 'isValid' | 'handleSubmit'
   >;
+  /** Runs at each submit, also with a bad value. */
+  onTry?: () => void;
 }) => {
   const form = useRef<HTMLFormElement>(null);
 
@@ -30,6 +33,7 @@ const Form = ({
       noValidate
       onSubmit={(event) => {
         toast.clearErrors();
+        onTry?.();
         handleSubmit(event);
       }}
     />

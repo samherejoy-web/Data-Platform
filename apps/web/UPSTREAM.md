@@ -39,7 +39,7 @@
 - `/api/core/**` goes to the core service. `lib/core/path-guard.ts` refuses paths that are not safe.
 - The build makes `.next/standalone` for the container.
 - All pages and emails use our own dark components in `components/ui`. The packages of daisyui and the theme switch are not here.
-- The name, logo, colours, favicon and legal links come from the core service. See `lib/brand.ts`.
+- The name, logo, colours, favicon, support address and legal links come from the core service. See `lib/brand.ts`.
 - The link in the confirmation mail opens a page with a button. Only the button confirms the email.
 - After two sign-ups with one email, the owner sees the name of the first sign-up and can change it.
 - A role list shows only the roles that the user can give.

@@ -463,9 +463,10 @@ test('a bad form moves the focus, and an old error ends', async ({ page }) => {
   await page.keyboard.type('N');
   await expect(page.getByPlaceholder('Team Name')).toBeFocused();
 
+  // The sign-in page shows its error in the page.
   await page.goto('/auth/login');
   const button = page.getByRole('button', { name: 'Sign in' });
-  const error = page.getByRole('button', { name: 'Close message' });
+  const error = page.getByRole('main').getByRole('alert');
   const fail = async () => {
     await page.getByPlaceholder('Email').fill(mail('nobody'));
     await page.getByPlaceholder('Password').fill('a-wrong-password');
@@ -478,11 +479,34 @@ test('a bad form moves the focus, and an old error ends', async ({ page }) => {
   await button.click();
   await expect(error).toHaveCount(0);
   await expect(page.getByPlaceholder('Password')).toBeFocused();
+
+  // Other forms show it in a message above the page.
+  const toast = page.getByRole('button', { name: 'Close message' });
+  await page.route('**/api/auth/join', (route) =>
+    route.fulfill({
+      status: 400,
+      json: { error: { code: 'bad_request', message: 'Not possible.' } },
+    })
+  );
+  await page.goto('/auth/join');
+  await page.getByPlaceholder('Your Name').fill('Nora');
+  await page.getByPlaceholder('Team Name').fill('Nora Team');
+  await page.getByPlaceholder('name@company.example').fill(mail('nobody'));
+  await page.getByPlaceholder('Password').fill(password);
+  const create = page.getByRole('button', { name: 'Create Account' });
+  await create.click();
+  await expect(toast).toHaveCount(1);
+  // The next submit, also with an empty field.
+  await page.getByPlaceholder('Password').fill('');
+  await create.click();
+  await expect(toast).toHaveCount(0);
   // The next page.
-  await fail();
-  await page.getByRole('link', { name: 'Create a free account' }).click();
-  await page.waitForURL('/auth/join');
-  await expect(error).toHaveCount(0);
+  await page.getByPlaceholder('Password').fill(password);
+  await create.click();
+  await expect(toast).toHaveCount(1);
+  await page.getByRole('link', { name: 'Sign in' }).click();
+  await page.waitForURL('/auth/login');
+  await expect(toast).toHaveCount(0);
 });
 
 test('the mails have the dark design and no forbidden word', async ({
