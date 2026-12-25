@@ -24,8 +24,11 @@ from prooflead.db import Base, StaffRole
 from prooflead.errors import ApiError
 
 PAGE_SIZE = 50
+# 100,000 rows need about 12 seconds, and the web app waits 8 seconds for an answer.
+CHAIN_PART = 10_000
 _MAX_ID = 2**63 - 1
-# A check reads all rows, so only one runs at a time. The lock ends with the transaction.
+# A check reads many rows, so only one part runs at a time. The lock ends with the transaction,
+# so a different check can take it between two parts. Then the client sends the same part again.
 _TRY_CHECK_LOCK = text("SELECT pg_try_advisory_xact_lock(7266003)")
 
 router = APIRouter(prefix="/v1/admin/audit")
@@ -144,8 +147,15 @@ async def list_actions(session: StaffSession) -> list[str]:
 
 
 @router.get("/chain")
-async def check_chain(session: StaffSession) -> ChainResult:
-    """Reads all rows, so it is not part of the list."""
+async def check_chain(
+    session: StaffSession, after: Annotated[int, Query(ge=0, le=_MAX_ID)] = 0
+) -> ChainResult:
+    """Checks one part of the log. The next request sends `next_after` as `after`."""
     if not await session.scalar(_TRY_CHECK_LOCK):
         raise ApiError(409, "check_running", "A check of the log is running. Try again later.")
-    return await verify_chain(session)
+    try:
+        return await verify_chain(session, after, CHAIN_PART)
+    except LookupError:
+        # The rows after a good part are gone, or the client did not send `next_after`.
+        message = "The log is shorter than before. Start the check again."
+        raise ApiError(409, "log_changed", message) from None
