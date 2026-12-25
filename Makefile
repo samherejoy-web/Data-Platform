@@ -57,9 +57,11 @@ web-packages: $(WEB_MODULES)
 # Two groups: Jest (it also starts the real core service), then the browser tests.
 # Each group makes its own database and drops it.
 test-web: secrets web-packages
-	docker compose up -d --wait postgres valkey mail
+	docker compose up -d --wait postgres valkey mail storage
 	app="$(call env,PL_DATABASE_URL)"; owner="$(call env,PL_MIGRATION_DATABASE_URL)"; \
-	password="$(call env,POSTGRES_PASSWORD)"; container="$$(docker compose ps -q postgres)"; \
+	password="$(call env,POSTGRES_PASSWORD)"; \
+	export PL_TEST_S3_ACCESS_KEY="$(call env,PL_S3_ACCESS_KEY)" PL_TEST_S3_SECRET_KEY="$(call env,PL_S3_SECRET_KEY)"; \
+	container="$$(docker compose ps -q postgres)"; \
 	cd $(WEB) && export PL_TEST_POSTGRES_CONTAINER="$$container" PL_TEST_DATABASE_URL="$$app" PL_TEST_MIGRATION_DATABASE_URL="$$owner" \
 		PL_TEST_SUPERUSER_DATABASE_URL="postgresql+asyncpg://prooflead:$$password@127.0.0.1:5432/prooflead" \
 		&& node scripts/with-test-db.mjs npm test \

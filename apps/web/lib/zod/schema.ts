@@ -180,3 +180,17 @@ export const staffChangeSchema = staffReasonSchema
     ({ role, disabled }) => (role === undefined) !== (disabled === undefined),
     'Give a role, or the value "disabled".'
   );
+
+// The filters of the list of staff events. The audit list of the core service has the same ones.
+export const staffEventsSchema = z.object({
+  actor: z.string().max(200).optional(),
+  action: z.string().max(200).optional(),
+  from: z.iso.datetime('Give a time in UTC.').optional(),
+  to: z.iso.datetime('Give a time in UTC.').optional(),
+  cursor: z.coerce
+    .number('This value is not valid.')
+    .int('This value is not valid.')
+    .positive('This value is not valid.')
+    .max(2 ** 31 - 1, 'This value is not valid.')
+    .optional(),
+});

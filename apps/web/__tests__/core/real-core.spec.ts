@@ -1,7 +1,6 @@
 /* The real core service checks the tokens of the web app. */
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import http from 'node:http';
-import path from 'node:path';
 import { Role } from '@prisma/client';
 import pg from 'pg';
 import { CoreError, coreFetch } from '@/lib/core/client';
@@ -17,71 +16,23 @@ import {
   send,
   sessionCookie,
 } from './support';
+import { startCore, stopCore } from '../../tests/support/real-core';
 import { activeCookie, createStaffWithFactor } from '../staff/support';
-
-const directory = path.resolve(__dirname, '../../../../services/core');
-const asyncpg = (name: string) =>
-  (process.env[name] as string).replace('postgresql:', 'postgresql+asyncpg:');
 
 let core: ChildProcess;
 let url: string;
 
-const startCore = async () => {
+beforeAll(async () => {
   const unused = http.createServer();
   const port = await listen(unused);
   await close(unused);
-  const env = {
-    ...process.env,
-    PL_ENV: 'test',
-    PL_DATABASE_URL: asyncpg('TEST_CORE_DATABASE_URL'),
-    PL_MIGRATION_DATABASE_URL: asyncpg('TEST_CORE_MIGRATION_DATABASE_URL'),
-    PL_REDIS_URL: 'redis://127.0.0.1:1/0',
-    PL_S3_ENDPOINT: 'http://127.0.0.1:1',
-    PL_S3_BUCKET: 'test',
-    PL_S3_ACCESS_KEY: 'test',
-    PL_S3_SECRET_KEY: 'test',
-    PL_TOKEN_PUBLIC_KEY: process.env.TEST_PUBLIC_KEY,
-  };
-  const uv = ['run', '--locked'];
-  const migration = spawnSync('uv', [...uv, 'alembic', 'upgrade', 'head'], {
-    cwd: directory,
-    env,
-    encoding: 'utf8',
-  });
-  if (migration.status !== 0) throw new Error(migration.stderr);
-  core = spawn(
-    'uv',
-    [
-      ...uv,
-      'uvicorn',
-      'prooflead.app:app_from_env',
-      '--factory',
-      '--no-access-log',
-      '--port',
-      `${port}`,
-    ],
-    { cwd: directory, env, stdio: 'ignore' }
-  );
+  core = await startCore(port, process.env.TEST_PUBLIC_KEY as string);
   url = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const live = await fetch(`${url}/health/live`).catch(() => null);
-    if (live?.ok) return;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  throw new Error('The core service did not start');
-};
-
-beforeAll(async () => {
-  await startCore();
   process.env.PL_CORE_URL = url;
 }, 90_000);
 
 afterAll(async () => {
-  if (core) {
-    const stopped = new Promise((resolve) => core.once('exit', resolve));
-    core.kill('SIGTERM');
-    await stopped;
-  }
+  await stopCore(core);
   await prisma.$disconnect();
 });
 
