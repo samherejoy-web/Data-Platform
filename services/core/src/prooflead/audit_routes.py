@@ -27,7 +27,8 @@ PAGE_SIZE = 50
 # 100,000 rows need about 12 seconds, and the web app waits 8 seconds for an answer.
 CHAIN_PART = 10_000
 _MAX_ID = 2**63 - 1
-# A check reads all rows, so only one runs at a time. The lock ends with the transaction.
+# A check reads many rows, so only one part runs at a time. The lock ends with the transaction,
+# so a different check can take it between two parts. Then the client sends the same part again.
 _TRY_CHECK_LOCK = text("SELECT pg_try_advisory_xact_lock(7266003)")
 
 router = APIRouter(prefix="/v1/admin/audit")
@@ -155,7 +156,6 @@ async def check_chain(
     try:
         return await verify_chain(session, after, CHAIN_PART)
     except LookupError:
-        message = "The log has no such row."
-        raise ApiError(
-            422, "invalid_request", "The request is not valid.", {"after": message}
-        ) from None
+        # The rows after a good part are gone, or the client did not send `next_after`.
+        message = "The log is shorter than before. Start the check again."
+        raise ApiError(409, "log_changed", message) from None

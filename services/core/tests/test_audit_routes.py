@@ -295,7 +295,7 @@ def test_the_chain_route_checks_in_parts(
     assert all(part["ok"] for part in parts)
 
 
-@pytest.mark.parametrize("after", ["-1", "x", "1.5", str(2**63), "4"])
+@pytest.mark.parametrize("after", ["-1", "x", "1.5", str(2**63)])
 def test_the_chain_route_refuses_a_wrong_start(
     client: TestClient, database_urls: DatabaseUrls, after: str
 ) -> None:
@@ -305,6 +305,31 @@ def test_the_chain_route_refuses_a_wrong_start(
 
     assert response.status_code == 422, response.text
     assert list(response.json()["error"]["fields"]) == ["after"]
+
+
+def test_a_later_part_shows_a_changed_row(
+    client: TestClient, database_urls: DatabaseUrls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit_routes, "CHAIN_PART", 2)
+    add(database_urls, *[("staff-1", "field.update")] * 5)
+    change = "UPDATE core.audit_log SET target = 'other' WHERE id = 4"
+    asyncio.run(run_as(database_urls.superuser, "SET session_replication_role = replica", change))
+    path = "/v1/admin/audit/chain"
+
+    assert get(client, path)["next_after"] == 2
+    part = get(client, path, after="2")
+    assert (part["ok"], part["first_bad_id"]) == (False, 4)
+
+
+def test_a_log_that_became_shorter_is_a_conflict(
+    client: TestClient, database_urls: DatabaseUrls
+) -> None:
+    add(database_urls, ("staff-1", "field.update"))
+
+    response = client.get("/v1/admin/audit/chain", params={"after": "2"}, headers=headers())
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "log_changed"
 
 
 def test_one_chain_check_at_a_time(client: TestClient, database_urls: DatabaseUrls) -> None:

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from prooflead.db import AccessContext
 
 _FIRST_HASH = bytes(32)
+_LOWEST_ID = -(2**63)
 # Any fixed number. All writers of the log take the same lock.
 _LOCK = text("SELECT pg_advisory_xact_lock(7266001)")
 # Only a staff session can read the rows. This database function gives each session
@@ -106,8 +107,10 @@ async def verify_chain(
 ) -> ChainResult:
     """Checks the rows after the row `after`, and not more than `limit` rows.
 
-    A check in parts starts at 0 and continues with `next_after`. Only the full series of parts
-    shows that the log is complete. It cannot find rows that are missing from the end.
+    A check in parts starts at 0 and continues with `next_after`. The result of one part says
+    nothing about the rows before it, so only the full series counts. It cannot find rows that are
+    missing from the end. If somebody writes the log again between two parts, only a new check
+    from 0 finds it.
 
     The session needs staff rights. It takes no lock that stops a writer. It raises
     PermissionError if the session cannot see all rows up to its end, and LookupError if `after`
@@ -122,7 +125,9 @@ async def verify_chain(
     # The row `after` was good in the part before this one. It is read again, because it can
     # change between two parts.
     first = after > 0
-    parameters = {"start": after, "limit": None if limit is None else limit + first}
+    # The first part also reads rows with an ID below 1. Such a row is always false.
+    start = after if first else _LOWEST_ID
+    parameters = {"start": start, "limit": None if limit is None else limit + first}
     # A stream reads the rows in small groups, so the memory does not grow with the log.
     result = await session.stream(_FROM, parameters)
     async for stored in result.mappings():
@@ -135,7 +140,7 @@ async def verify_chain(
             first, previous = False, row_hash
             continue
         checked += 1
-        if prev_hash != previous or row_hash != _hash(previous, row):
+        if row["id"] < 1 or prev_hash != previous or row_hash != _hash(previous, row):
             await result.close()
             return ChainResult(ok=False, first_bad_id=row["id"], checked=checked)
         previous, reached = row_hash, row["id"]

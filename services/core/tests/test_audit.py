@@ -172,6 +172,23 @@ async def test_a_later_part_finds_a_change_at_its_start(
         await database.dispose()
 
 
+@pytest.mark.parametrize("row_id", [-1, 0])
+async def test_the_check_finds_a_row_before_the_first(
+    own_database: DatabaseUrls, row_id: int
+) -> None:
+    database = Database(own_database.app)
+    try:
+        await add(database, "field:title")
+        # The application can add rows, so the database accepts this one.
+        copy = f"""INSERT INTO core.audit_log SELECT (r).* FROM (
+            SELECT jsonb_populate_record(a, '{{"id": {row_id}}}') AS r FROM core.audit_log a) x"""  # noqa: S608
+        await run_as(own_database.superuser, copy)
+
+        assert await check(database) == ChainResult(ok=False, first_bad_id=row_id, checked=1)
+    finally:
+        await database.dispose()
+
+
 async def test_the_last_part_ends_the_check(database: Database) -> None:
     for n in range(2):
         await add(database, f"field:{n}")
