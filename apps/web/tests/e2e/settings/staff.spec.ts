@@ -153,7 +153,8 @@ test('another person sees the page of an address that does not exist', async ({
   const request = async (path: string, method: string, data?: string) => {
     const reply = await page.request.fetch(path, {
       method,
-      data,
+      // Playwright changes a text that is not JSON, so this sends bytes.
+      data: data === undefined ? undefined : Buffer.from(data),
       headers: { 'content-type': 'application/json' },
     });
     const headers = reply.headers();
