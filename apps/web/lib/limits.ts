@@ -40,8 +40,8 @@ export const LIMITS = {
   reset: { address: { max: 30, seconds: 15 * MINUTE } },
   password: { account: { max: 10, seconds: 15 * MINUTE } },
   sso: {
+    // No limit for the account. Else a stranger can use it up and block the person.
     address: { max: 100, seconds: 15 * MINUTE },
-    account: { max: 20, seconds: 15 * MINUTE },
   },
   // Making an invitation, and opening one with its token.
   invite: { account: { max: 50, seconds: HOUR } },
@@ -71,6 +71,7 @@ const PAUSE_MS = 5000;
 // One connection for the server, also when Next.js loads this module more than once.
 const shared = global as {
   valkey?: { client: RedisClientType; connected: Promise<unknown> };
+  localLimits?: Map<string, { count: number; until: number }>;
 };
 let pausedUntil = 0;
 
@@ -89,7 +90,7 @@ const connect = () => {
   return shared.valkey;
 };
 
-// If Valkey does not answer, the web app works without limits. The log shows this.
+// Returns undefined if Valkey does not answer. The log shows this.
 const withValkey = async <T>(
   work: (valkey: RedisClientType) => Promise<T>
 ): Promise<T | undefined> => {
@@ -104,7 +105,10 @@ const withValkey = async <T>(
     return await Promise.race([work(client), timeout]);
   } catch (error) {
     pausedUntil = Date.now() + PAUSE_MS;
-    console.error('rate limit is off, no Valkey', (error as Error)?.name);
+    console.error(
+      'rate limit counts in memory, no Valkey',
+      (error as Error)?.name
+    );
     return undefined;
   } finally {
     clearTimeout(timer);
@@ -126,6 +130,27 @@ const keyOf = (name: LimitName, kind: string, value: string) =>
 const pairOf = (req: IncomingMessage, account: string) =>
   `${clientAddress(req)} ${account}`;
 
+const MAX_LOCAL = 10_000;
+const local = (shared.localLimits ??= new Map());
+
+// Counts in this server when Valkey does not answer.
+const countLocal = (key: string, seconds: number) => {
+  const now = Date.now();
+  let entry = local.get(key);
+  if (!entry || entry.until <= now) {
+    if (local.size >= MAX_LOCAL) {
+      for (const [old, { until }] of Array.from(local))
+        if (until <= now) local.delete(old);
+      // The first key is the oldest.
+      if (local.size >= MAX_LOCAL) local.delete(local.keys().next().value!);
+    }
+    entry = { count: 0, until: now + seconds * 1000 };
+    local.set(key, entry);
+  }
+  entry.count++;
+  return { attempts: entry.count, wait: (entry.until - now) / 1000 };
+};
+
 const count = async (
   res: ServerResponse,
   setting: Limit | undefined,
@@ -135,8 +160,11 @@ const count = async (
   const answer = await withValkey((valkey) =>
     valkey.multi().incr(key).expire(key, setting.seconds, 'NX').ttl(key).exec()
   );
-  if (answer && Number(answer[0]) > setting.max) {
-    res.setHeader('Retry-After', Math.max(1, Number(answer[2])));
+  const { attempts, wait } = answer
+    ? { attempts: Number(answer[0]), wait: Number(answer[2]) }
+    : countLocal(key, setting.seconds);
+  if (attempts > setting.max) {
+    res.setHeader('Retry-After', Math.max(1, Math.ceil(wait)));
     throw new ApiError(429, 'Too many attempts. Try again later.');
   }
 };
@@ -176,7 +204,8 @@ export const limit = async (
 };
 
 // Call this after a correct password.
-export const clearLoginLimit = (req: IncomingMessage, email: string) =>
-  withValkey((valkey) =>
-    valkey.del(keyOf('login', 'pair', pairOf(req, email)))
-  );
+export const clearLoginLimit = (req: IncomingMessage, email: string) => {
+  const key = keyOf('login', 'pair', pairOf(req, email));
+  local.delete(key);
+  return withValkey((valkey) => valkey.del(key));
+};

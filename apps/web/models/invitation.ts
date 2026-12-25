@@ -2,7 +2,7 @@ import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
 import { canGive } from '@/lib/rbac';
-import type { Invitation, Role } from '@prisma/client';
+import type { Invitation, Prisma, Role } from '@prisma/client';
 import { randomUUID } from 'crypto';
 
 export type TeamInvitation = Pick<
@@ -68,7 +68,8 @@ export const createInvitation = async (
   params: Omit<
     Invitation,
     'id' | 'token' | 'expires' | 'createdAt' | 'updatedAt'
-  >
+  >,
+  db: Prisma.TransactionClient = prisma
 ) => {
   const data: Omit<Invitation, 'id' | 'createdAt' | 'updatedAt'> = {
     ...params,
@@ -76,7 +77,7 @@ export const createInvitation = async (
     expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   };
 
-  return await prisma.invitation.create({
+  return await db.invitation.create({
     data,
   });
 };

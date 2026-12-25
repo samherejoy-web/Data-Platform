@@ -105,6 +105,37 @@ describe('login', () => {
   });
 });
 
+describe('many requests at one time', () => {
+  it('do not turn the limits off', async () => {
+    const { email } = await makeUser();
+    const attacker = newAddress();
+    const log = jest.spyOn(console, 'error').mockImplementation();
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        post('auth/login', { email, password: 'wrong-password' }, attacker)
+      )
+    );
+    const faults = JSON.stringify(log.mock.calls);
+    log.mockRestore();
+    const count = (status: number) =>
+      replies.filter((reply) => reply.status === status).length;
+    expect([count(401), count(429)]).toEqual([5, 15]);
+    expect(faults).not.toContain('rate limit');
+  });
+
+  it('do not stop the server during a password check', async () => {
+    let longest = 0;
+    let last = Date.now();
+    const timer = setInterval(() => {
+      longest = Math.max(longest, Date.now() - last);
+      last = Date.now();
+    }, 5);
+    await Promise.all(Array.from({ length: 6 }, () => hashPassword('a-text')));
+    clearInterval(timer);
+    expect(longest).toBeLessThan(250);
+  });
+});
+
 describe('the address', () => {
   const attempts = async (addresses: string[]) => {
     LIMITS.forgot.address!.max = 2;
@@ -166,7 +197,6 @@ describe('other routes', () => {
     ['join', 'auth/join', join],
     ['forgot', 'auth/forgot-password', (address) => ({ email: address })],
     ['resend', 'auth/resend-email-token', (address) => ({ email: address })],
-    ['sso', 'auth/sso/verify', (address) => ({ email: address })],
   ])(
     '%s has a limit for the address and the account',
     async (name, path, body) => {
@@ -185,6 +215,28 @@ describe('other routes', () => {
       expect((await post(path, make(account.toUpperCase()))).status).toBe(429);
     }
   );
+
+  it('sso has a limit for the address, so nobody can block a person', async () => {
+    LIMITS.sso.address!.max = 25;
+    const attacker = newAddress();
+    const account = email();
+    const attempt = async (address?: string) =>
+      (await post('auth/sso/verify', { email: account }, address)).status;
+    for (let i = 0; i < 25; i++) expect(await attempt(attacker)).toBe(404);
+    expect(await attempt(attacker)).toBe(429);
+    expect(await attempt()).toBe(404);
+  });
+
+  it('the sign-in with a link counts only real emails', async () => {
+    for (const address of ['ann@a.example,1', 'ann@a.example, b@b.example'])
+      expect(
+        (
+          await post('auth/[...nextauth]', { email: address }, undefined, {
+            query: { nextauth: ['signin', 'email'] },
+          })
+        ).status
+      ).toBe(422);
+  });
 
   it('reset has a limit for the address', async () => {
     LIMITS.reset.address!.max = 2;

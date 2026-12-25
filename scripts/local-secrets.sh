@@ -4,6 +4,8 @@
 set -eu
 umask 077
 file=$1
+# A stop between the two steps of put must not leave the secrets in this file.
+trap 'rm -f "$file.new"' EXIT
 # Only the owner can read the secrets.
 chmod 600 "$file"
 

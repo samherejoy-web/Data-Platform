@@ -97,7 +97,6 @@ export const authOptions: NextAuthOptions = {
   providers,
   pages: {
     signIn: '/auth/login',
-    verifyRequest: '/auth/verify-request',
   },
   session: {
     strategy: 'database',
@@ -123,11 +122,12 @@ export const authOptions: NextAuthOptions = {
         );
       }
 
-      if (!isEmailAllowed(user.email)) {
+      const address = user.email.toLowerCase();
+      if (!isEmailAllowed(address)) {
         return '/auth/login?error=allow-only-work-email';
       }
 
-      const existingUser = await getUser({ email: user.email });
+      const existingUser = await getUser({ email: address });
 
       if (account.provider === 'email') {
         return Boolean(email?.verificationRequest || existingUser);
@@ -137,7 +137,7 @@ export const authOptions: NextAuthOptions = {
       if (!existingUser) {
         const newUser = await createUser({
           name: `${user.name}`,
-          email: user.email,
+          email: address,
         });
         await adapter.linkAccount!({
           providerAccountId: account.providerAccountId,

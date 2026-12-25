@@ -7,7 +7,9 @@ import { isEmailAllowed } from '@/lib/email/utils';
 import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
 import { limit } from '@/lib/limits';
+import { prisma } from '@/lib/prisma';
 import { validateRecaptcha } from '@/lib/recaptcha';
+import { endOldAccess } from '@/lib/session';
 import { joinSchema, validateWithSchema } from '@/lib/zod';
 import { getOpenInvitation } from 'models/invitation';
 import { createFirstTeam } from 'models/team';
@@ -31,6 +33,23 @@ const createNewUser = async (data: Parameters<typeof createUser>[0]) => {
     throw error;
   }
 };
+
+// Nobody has shown yet that they own this account, so its password can be from a stranger.
+const correctUnconfirmed = (
+  email: string,
+  owner: { name: string; password: string } | null
+) =>
+  prisma.$transaction(async (tx) => {
+    const { count } = await tx.user.updateMany({
+      where: { email, emailVerified: null },
+      // Without an owner, two people possibly signed up. Then neither password is valid, and the
+      // link in the mail asks for a new one.
+      data: owner
+        ? { ...owner, emailVerified: new Date() }
+        : { password: null },
+    });
+    if (count && owner) await endOldAccess(tx, email);
+  });
 
 const sendMail = async (email: string, isNew: boolean) => {
   const user = await getUser({ email });
@@ -66,14 +85,21 @@ export default api({
       throw fieldError('email', 'Use your work email.');
     }
 
+    const hash = await hashPassword(password);
     const user = await createNewUser({
       name,
       email,
-      password: await hashPassword(password),
+      password: hash,
       emailVerified: isConfirmed ? new Date() : null,
     });
     if (user && !invitation) {
       await createFirstTeam(user.id, team as string);
+    }
+    if (!user && (isConfirmed || env.confirmEmail)) {
+      await correctUnconfirmed(
+        email,
+        isConfirmed ? { name, password: hash } : null
+      );
     }
 
     // The answer is the same for an existing account. Only the owner of the address gets a mail

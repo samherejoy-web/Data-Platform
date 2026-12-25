@@ -1,3 +1,4 @@
+import type { Invitation } from '@prisma/client';
 import { afterReply, api } from '@/lib/api';
 import { sendTeamInviteEmail } from '@/lib/email/sendTeamInviteEmail';
 import { domainOf, isEmailAllowed } from '@/lib/email/utils';
@@ -20,7 +21,7 @@ import {
   getInvitations,
   getOpenInvitation,
 } from 'models/invitation';
-import { addTeamMember, throwIfNoTeamAccess } from 'models/team';
+import { addTeamMember, lockTeam, throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
 
 export default api({
@@ -51,10 +52,23 @@ export default api({
     throwIfCannotGive(member.role, role);
     await limit(req, res, 'invite', member.userId);
 
+    // The role can change after the check above, so check it again with the lock.
+    const create = (
+      data: Pick<Invitation, 'email' | 'sentViaEmail' | 'allowedDomains'>
+    ) =>
+      prisma.$transaction(async (tx) => {
+        await lockTeam(tx, member.teamId);
+        const now = await tx.teamMember.findUnique({
+          where: { id: member.id },
+        });
+        if (!now) throw new ApiError(404, 'Not found.');
+        throwIfNotAllowed(now, 'team_invitation', 'create');
+        throwIfCannotGive(now.role, role);
+        return createInvitation({ ...common, ...data }, tx);
+      });
     const common = { teamId: member.teamId, invitedBy: member.userId, role };
     if (!sentViaEmail) {
-      await createInvitation({
-        ...common,
+      await create({
         email: null,
         sentViaEmail: false,
         allowedDomains: domains
@@ -82,8 +96,7 @@ export default api({
     if (await prisma.invitation.count({ where: { ...where, email } }))
       throw new ApiError(400, 'An invitation already exists for this email.');
 
-    const invitation = await createInvitation({
-      ...common,
+    const invitation = await create({
       email,
       sentViaEmail: true,
       allowedDomains: [],
@@ -137,11 +150,17 @@ export default api({
       );
     }
 
-    await addTeamMember(invitation.teamId, user.id, invitation.role);
-
-    if (invitation.sentViaEmail) {
-      await deleteInvitation({ token: inviteToken });
-    }
+    await prisma.$transaction(async (tx) => {
+      await lockTeam(tx, invitation.teamId);
+      // The lock of this row makes a cancel wait. No row means that somebody cancelled it.
+      const open = await tx.$queryRaw<unknown[]>`
+        SELECT 1 FROM "Invitation" WHERE "id" = ${invitation.id} FOR UPDATE`;
+      if (!open.length) throw new ApiError(404, 'Not found.');
+      await addTeamMember(invitation.teamId, user.id, invitation.role, tx);
+      if (invitation.sentViaEmail) {
+        await tx.invitation.delete({ where: { id: invitation.id } });
+      }
+    });
     res.status(204).end();
   },
 });

@@ -55,20 +55,41 @@ export const endSession = async (req: Request, res: Response) => {
   setCookie(res, '', new Date(0));
 };
 
-// Call this only after the person has shown who they are.
+// Call this only after the person has shown who they are. `password` is the hash that the person
+// used. Returns false if a different request changed it during the check.
 export const startSession = async (
   req: Request,
   res: Response,
-  userId: string
+  userId: string,
+  password?: string
 ) => {
   await endSession(req, res);
   const token = randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + SESSION_MAX_AGE * 1000);
-  await prisma.session.create({
-    data: { sessionToken: hashToken(token), userId, expires },
+  const made = await prisma.$transaction(async (tx) => {
+    // savePassword changes this row first, so it waits, or this transaction sees the new hash.
+    const [row] = await tx.$queryRaw<{ password: string | null }[]>`
+      SELECT "password" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+    if (password !== undefined && row?.password !== password) return false;
+    await tx.session.create({
+      data: { sessionToken: hashToken(token), userId, expires },
+    });
+    return true;
   });
+  if (!made) return false;
   res.removeHeader('Set-Cookie');
   setCookie(res, token, expires);
+  return true;
+};
+
+// Ends all sessions and the open links of an account. Call it when the owner of the email is known.
+export const endOldAccess = async (
+  tx: Prisma.TransactionClient,
+  email: string
+) => {
+  await tx.passwordReset.deleteMany({ where: { email } });
+  await tx.verificationToken.deleteMany({ where: { identifier: email } });
+  await tx.session.deleteMany({ where: { user: { email } } });
 };
 
 // Saves a new password. The open reset links and all sessions except `keep` end at the same time.

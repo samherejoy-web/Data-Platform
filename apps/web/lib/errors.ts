@@ -8,6 +8,7 @@ const CODES: Record<number, string> = {
   413: 'too_large',
   422: 'validation_error',
   429: 'too_many_requests',
+  503: 'busy',
 };
 
 // The browser can see each part of this error.

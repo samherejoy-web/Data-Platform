@@ -5,11 +5,15 @@ import { limit } from '@/lib/limits';
 import { SESSION_COOKIE, authOptions } from '@/lib/nextAuth';
 import { prisma } from '@/lib/prisma';
 import { hashToken } from '@/lib/session-adapter';
+import { emailSchema, validateWithSchema } from '@/lib/zod';
 
 const handle = async (req: NextApiRequest, res: NextApiResponse) => {
   const [action, provider] = [req.query.nextauth ?? []].flat();
   if (action === 'signin' && provider === 'email' && req.method === 'POST') {
-    await limit(req, res, 'magic', String(req.body?.email ?? ''));
+    // NextAuth changes an unusual text after this, so the limit would count a different email.
+    const { email } = validateWithSchema(emailSchema, req.body);
+    req.body.email = email;
+    await limit(req, res, 'magic', email);
   }
 
   // With a session, NextAuth keeps the old token, or links the new account to the person of that

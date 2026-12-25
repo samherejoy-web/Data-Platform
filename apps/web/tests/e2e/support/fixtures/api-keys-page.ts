@@ -46,7 +46,7 @@ export class ApiKeysPage {
   async createNewApiKey(name: string) {
     await this.fillNewApiKeyName(name);
     await this.modalCreateApiKeyButton.click();
-    await expect(this.apiKeyTextBox.inputValue()).toBeTruthy();
+    await expect(this.apiKeyTextBox).toHaveValue(/^[0-9a-f]{32}$/);
   }
 
   async fillNewApiKeyName(name: string) {

@@ -30,7 +30,6 @@ const config: PlaywrightTestConfig = {
     reuseExistingServer: false,
     env: {
       PORT: port,
-      HOSTNAME: '127.0.0.1',
       APP_URL: appUrl,
       NEXTAUTH_URL: appUrl,
       NEXTAUTH_SECRET: randomBytes(32).toString('hex'),

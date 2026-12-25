@@ -80,6 +80,22 @@ it('signs in with a new token each time, and stores only its hash', async () => 
   expect(await isOpen(cookieOf(replies[0]).cookie)).toBe(true);
 });
 
+it('makes no session when the password changes during the check', async () => {
+  const { password: old } = await prisma.user.findUniqueOrThrow({
+    where: { id: user.id },
+  });
+  const slow = jest
+    .spyOn(prisma.user, 'findUnique')
+    .mockResolvedValueOnce({ ...user, password: old } as never);
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { password: await hashPassword('the-new-password') },
+  });
+  expect((await login()).status).toBe(401);
+  slow.mockRestore();
+  expect(await prisma.session.count({ where: { userId: user.id } })).toBe(0);
+});
+
 it('uses a secure cookie on an https site', async () => {
   const saved = [process.env.APP_URL, process.env.NEXTAUTH_URL];
   process.env.APP_URL = process.env.NEXTAUTH_URL = 'https://web.example';

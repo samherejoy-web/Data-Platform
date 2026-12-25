@@ -11,7 +11,7 @@ const all = readdirSync(root, { recursive: true, encoding: 'utf8' })
   // The proxy has its own tests.
   .filter((name) => !name.startsWith('core/'));
 // Other servers call these. They have a signature, a secret or a one-time code.
-const forOtherSites = /^(oauth|scim|webhooks)\/|^auth\/sso\/acs$/;
+const forOtherSites = /^(oauth|scim|webhooks)\//;
 const kit = all.filter((name) => !forOtherSites.test(name));
 
 afterAll(() => prisma.$disconnect());

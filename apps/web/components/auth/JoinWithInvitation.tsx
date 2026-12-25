@@ -65,7 +65,7 @@ const JoinWithInvitation = ({
       name: '',
       email: '',
       password: '',
-      sentViaEmail: invitation?.sentViaEmail || true,
+      sentViaEmail: invitation?.sentViaEmail ?? true,
     },
     validationSchema: JoinUserSchema,
     enableReinitialize: true,
@@ -82,7 +82,9 @@ const JoinWithInvitation = ({
         }),
       });
 
-      const json = (await response.json()) as ApiResponse;
+      const json = (await response.json()) as ApiResponse<{
+        confirmEmail: boolean;
+      }>;
 
       recaptchaRef.current?.reset();
 
@@ -92,6 +94,10 @@ const JoinWithInvitation = ({
       }
 
       formik.resetForm();
+      if (json.data.confirmEmail) {
+        router.push('/auth/confirm-email');
+        return;
+      }
       toast.success(t('successfully-joined'));
       router.push(`/auth/login?token=${inviteToken}`);
     },

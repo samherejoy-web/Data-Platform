@@ -27,5 +27,18 @@ it('login works without Valkey, and the log shows the fault', async () => {
   const lines = JSON.stringify(log.mock.calls);
   expect(lines).toContain('rate limit');
   expect(lines).not.toContain(email);
+
+  // The server counts in its own memory.
+  const statuses: number[] = [];
+  for (let i = 0; i < 6; i++)
+    statuses.push(
+      (
+        await call(route('auth/login'), {
+          method: 'POST',
+          body: { email, password: 'wrong-password' },
+        })
+      ).status
+    );
+  expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
   log.mockRestore();
 });

@@ -12,6 +12,10 @@ const base = PrismaAdapter(prisma) as Required<Adapter>;
 // NextAuth puts the token of its results in the cookie, so each result gets the real token back.
 export const adapter: Adapter = {
   ...base,
+  // Each email in the table has small letters.
+  getUserByEmail: (email) => base.getUserByEmail(email.toLowerCase()),
+  createUser: (user) =>
+    base.createUser({ ...user, email: user.email.toLowerCase() }),
   createSession: async (session) => ({
     ...(await base.createSession({
       ...session,

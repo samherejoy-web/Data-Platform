@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
+import http from 'node:http';
 import { register } from '../../instrumentation';
 
 const good = process.env.PL_TOKEN_PRIVATE_KEY as string;
@@ -24,6 +25,12 @@ const start = async (key: string | undefined) => {
   log.mockRestore();
   return result;
 };
+
+// register() changes this function for the process, and Jest runs other files in the same process.
+const { emit } = http.Server.prototype;
+afterEach(() => {
+  http.Server.prototype.emit = emit;
+});
 
 it.each([
   ['missing', undefined],

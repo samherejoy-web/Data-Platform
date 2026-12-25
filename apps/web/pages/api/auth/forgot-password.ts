@@ -1,19 +1,15 @@
 import { afterReply, api } from '@/lib/api';
 import { sendPasswordResetEmail } from '@/lib/email/sendPasswordResetEmail';
 import { limit } from '@/lib/limits';
-import { prisma } from '@/lib/prisma';
 import { validateRecaptcha } from '@/lib/recaptcha';
-import { generateToken } from '@/lib/server-common';
 import { forgotPasswordSchema, validateWithSchema } from '@/lib/zod';
+import { createPasswordReset } from 'models/passwordReset';
 import { getUser } from 'models/user';
 
 const sendLink = async (email: string) => {
   const user = await getUser({ email });
   if (!user) return;
-  const token = generateToken();
-  await prisma.passwordReset.create({
-    data: { email, token, expiresAt: new Date(Date.now() + 60 * 60 * 1000) },
-  });
+  const token = await createPasswordReset(email);
   await sendPasswordResetEmail(user, encodeURIComponent(token));
 };
 

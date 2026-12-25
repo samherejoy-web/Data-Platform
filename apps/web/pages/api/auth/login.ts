@@ -8,10 +8,12 @@ import { startSession } from '@/lib/session';
 import { loginSchema, validateWithSchema } from '@/lib/zod';
 import { getUser } from 'models/user';
 
-// The hash of a random text that nobody knows. A check of it takes the same time as a real check,
-// so the time of the answer does not show if the account exists.
-const NO_PASSWORD =
-  '$2b$12$wicBUh2Dmy9wqchPsNPweOHxlwmFOmDQ54RpFgb5lKwkF9ML3fzAm';
+const wrongPassword = () =>
+  new ApiError(
+    401,
+    'The email or the password is not correct.',
+    'invalid_credentials'
+  );
 
 export default api(
   {
@@ -24,16 +26,9 @@ export default api(
       await validateRecaptcha(recaptchaToken);
 
       const user = await getUser({ email });
-      const correct = await verifyPassword(
-        password,
-        user?.password ?? NO_PASSWORD
-      );
+      const correct = await verifyPassword(password, user?.password);
       if (!user?.password || !correct) {
-        throw new ApiError(
-          401,
-          'The email or the password is not correct.',
-          'invalid_credentials'
-        );
+        throw wrongPassword();
       }
       if (env.confirmEmail && !user.emailVerified) {
         throw new ApiError(
@@ -43,8 +38,10 @@ export default api(
         );
       }
 
+      if (!(await startSession(req, res, user.id, user.password))) {
+        throw wrongPassword();
+      }
       await clearLoginLimit(req, email);
-      await startSession(req, res, user.id);
       res.json({ data: {} });
     },
   },

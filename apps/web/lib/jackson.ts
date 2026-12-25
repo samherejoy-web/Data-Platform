@@ -25,6 +25,8 @@ const opts = {
     warn: quiet,
     error: () => console.error('sso library fault'),
   },
+  // The traces hold profiles and tokens of people whose sign-in failed.
+  ssoTraces: { disable: true },
   // Without this option, the library sends usage data to Mixpanel each day.
   noAnalytics: true,
 } as JacksonOption;

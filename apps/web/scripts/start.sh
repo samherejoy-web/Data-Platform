@@ -3,4 +3,5 @@
 set -eu
 cp -r public .next/standalone/
 cp -r .next/static .next/standalone/.next/
-exec node .next/standalone/server.js
+# Next.js reads HOSTNAME, and a container sets it to its own name.
+HOSTNAME="${WEB_HOST:-127.0.0.1}" exec node .next/standalone/server.js

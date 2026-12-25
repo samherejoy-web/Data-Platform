@@ -69,13 +69,18 @@ export const deleteTeam = async (key: { id: string } | { slug: string }) => {
 export const addTeamMember = async (
   teamId: string,
   userId: string,
-  role: Role
+  role: Role,
+  db: Prisma.TransactionClient = prisma
 ) => {
-  await prisma.teamMember.createMany({
+  await db.teamMember.createMany({
     data: { teamId, userId, role },
     skipDuplicates: true,
   });
 };
+
+// Changes of members and invitations in one team wait for each other.
+export const lockTeam = (tx: Prisma.TransactionClient, teamId: string) =>
+  tx.$queryRaw`SELECT 1 FROM "Team" WHERE "id" = ${teamId} FOR UPDATE`;
 
 // Changes the role of a member. The role null removes the member.
 // `by` is the user who asks for the change. Without it, the member or the directory asks.
@@ -86,8 +91,8 @@ export const changeTeamMember = (
   by?: string
 ) =>
   prisma.$transaction(async (tx) => {
-    // Two changes in one team wait for each other. Else two owners can leave at the same time.
-    await tx.$queryRaw`SELECT 1 FROM "Team" WHERE "id" = ${teamId} FOR UPDATE`;
+    // Without the lock, two owners can leave at the same time.
+    await lockTeam(tx, teamId);
     const find = (id: string) =>
       tx.teamMember.findUnique({
         where: { teamId_userId: { teamId, userId: id } },

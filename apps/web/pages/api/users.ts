@@ -6,6 +6,9 @@ import { requireSession } from '@/lib/session';
 import { updateAccountSchema, validateWithSchema } from '@/lib/zod';
 import { getUser, updateUser } from 'models/user';
 
+// An avatar of 2 MB is longer as text.
+export const config = { api: { bodyParser: { sizeLimit: '3mb' } } };
+
 export default api({
   PUT: async (req, res) => {
     const session = await requireSession(req, res);

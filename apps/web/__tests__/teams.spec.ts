@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Role } from '@prisma/client';
+import { type Prisma, Role } from '@prisma/client';
 import * as team from 'pages/api/teams/[slug]/index';
 import * as invitations from 'pages/api/teams/[slug]/invitations';
 import * as members from 'pages/api/teams/[slug]/members';
@@ -159,6 +159,68 @@ describe('invitations', () => {
     expect(await roleOf(member.id)).toBe('MEMBER');
   });
 });
+
+describe('two requests at one time', () => {
+  // Holds the lock of the team until the function ends.
+  const during = async (
+    start: () => Promise<{ status: number }>,
+    change: (tx: Prisma.TransactionClient) => Promise<unknown>
+  ) => {
+    const { reply } = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Team" WHERE "id" = ${ours.id} FOR UPDATE`;
+      const reply = start();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await change(tx);
+      return { reply };
+    });
+    return (await reply).status;
+  };
+
+  it('a cancelled invitation gives no membership', async () => {
+    const owner = await person(Role.OWNER);
+    const guest = await createUser();
+    const cookie = await sessionCookie(guest.id);
+    const { id, token } = await invite(owner.id, Role.MEMBER);
+    const status = await during(
+      () =>
+        as({ cookie })(invitations, 'PUT', { body: { inviteToken: token } }),
+      (tx) => tx.invitation.delete({ where: { id } })
+    );
+    expect(status).toBe(404);
+    expect(await roleOf(guest.id)).toBeUndefined();
+  });
+
+  it('a person who loses the role makes no invitation', async () => {
+    const admin = await person(Role.ADMIN);
+    const status = await during(
+      () =>
+        as(admin)(invitations, 'POST', {
+          body: { role: 'ADMIN', sentViaEmail: false, domains: '' },
+        }),
+      (tx) =>
+        tx.teamMember.updateMany({
+          where: { userId: admin.id },
+          data: { role: Role.MEMBER },
+        })
+    );
+    expect(status).toBe(403);
+    expect(await prisma.invitation.count({ where: { teamId: ours.id } })).toBe(
+      0
+    );
+  });
+});
+
+it.each(['C++', '!!!', '日本語'])(
+  'refuses the address %s, because the team would have no page',
+  async (slug) => {
+    const owner = await person(Role.OWNER);
+    const reply = await as(owner)(team, 'PUT', {
+      body: { name: 'Test Team', slug, domain: '' },
+    });
+    expect(reply.status).toBe(422);
+    expect(reply.json.error.fields.slug).toBeTruthy();
+  }
+);
 
 describe('roles', () => {
   it('lets only an owner give the role BILLING', async () => {

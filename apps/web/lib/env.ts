@@ -5,7 +5,7 @@ const list = (value: string | undefined) =>
     .filter(Boolean);
 
 // Single sign-on and directory sync stay off until somebody puts them in the settings.
-const authProviders = process.env.AUTH_PROVIDERS || 'credentials';
+const authProviders = list(process.env.AUTH_PROVIDERS || 'credentials');
 
 const env = {
   databaseUrl: `${process.env.DATABASE_URL}`,
@@ -65,7 +65,7 @@ const env = {
   darkModeEnabled: process.env.NEXT_PUBLIC_DARK_MODE !== 'false',
 
   teamFeatures: {
-    sso: list(authProviders).includes('saml'),
+    sso: authProviders.includes('saml'),
     dsync: process.env.FEATURE_TEAM_DSYNC === 'true',
     apiKey: process.env.FEATURE_TEAM_API_KEY !== 'false',
     payments:

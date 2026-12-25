@@ -37,7 +37,13 @@ export const teamSlugSchema = z.object({
 
 export const updateTeamSchema = z.object({
   name: teamName,
-  slug: slug.transform((slug) => slugify(slug)),
+  // Without letters or numbers, nothing is left for the address of the team.
+  slug: slug
+    .transform((slug) => slugify(slug))
+    .refine(
+      (slug) => slug.length >= 3,
+      'Slug must have at least 3 letters or numbers from a to z'
+    ),
   domain,
 });
 

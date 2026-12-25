@@ -20,6 +20,14 @@ const toApiError = (error: unknown) => {
     if (error.code === 'P2002')
       return new ApiError(409, 'This exists already.');
   }
+  // An error of the SSO library. Its message can hold details of the provider.
+  const { name, statusCode } = (error ?? {}) as {
+    name?: string;
+    statusCode?: number;
+  };
+  if (name === 'JacksonError' && statusCode && statusCode < 500) {
+    return new ApiError(statusCode, 'The sign-in is not valid. Start again.');
+  }
   return new ApiError(500, 'Something went wrong.');
 };
 

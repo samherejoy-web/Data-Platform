@@ -138,6 +138,7 @@ describe('the sign-in from an identity provider', () => {
     expect(accepted).toBe(true);
     expect(userId).toBe(user.id);
     expect(await roleOf(other.id, user.id)).toBe('ADMIN');
+    expect(await roleOf(team.id, user.id)).toBe('ADMIN');
     expect(await prisma.teamMember.count({ where: { userId } })).toBe(2);
   });
 
@@ -442,7 +443,7 @@ it('has no SSO and no directory sync in the default settings', async () => {
   try {
     jest.resetModules();
     const { default: settings } = await import('@/lib/env');
-    expect(settings.authProviders).toBe('credentials');
+    expect(settings.authProviders).toEqual(['credentials']);
     expect(settings.teamFeatures).toMatchObject({ sso: false, dsync: false });
   } finally {
     names.forEach((name, index) => (process.env[name] = saved[index]));
