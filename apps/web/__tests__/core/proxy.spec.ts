@@ -13,6 +13,11 @@ import {
   send,
   sessionCookie,
 } from './support';
+import {
+  activeCookie,
+  createStaff,
+  createStaffWithFactor,
+} from '../staff/support';
 
 type Seen = {
   method: string;
@@ -142,6 +147,83 @@ describe('who can use the proxy', () => {
     const reply = await send(port, '/api/core/v1/me', { headers: { cookie } });
     expect(reply.status).toBe(401);
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe('staff rights', () => {
+  const ADMIN = '/api/core/v1/admin/fields';
+  const claims = async (path: string, headers: object) => {
+    seen = [];
+    expect((await send(port, path, { headers })).status).toBe(200);
+    return tokenOf(seen[0]);
+  };
+
+  it('go to the admin paths only', async () => {
+    const { id } = await createStaffWithFactor('operations');
+    await addMember(teamA, id, Role.MEMBER);
+    const headers = { cookie: await activeCookie(id), 'x-account-id': teamA };
+    for (const path of [ADMIN, ADMIN + '?a=b', '/api/core/v1/admin'])
+      expect(await claims(path, headers)).toMatchObject({
+        sub: id,
+        acc: teamA,
+        role: 'member',
+        staff: 'operations',
+        mfa: true,
+      });
+    for (const path of [
+      '/api/core/v1/views',
+      '/api/core/v1/administrators',
+      '/api/core/v1/views?next=/v1/admin/fields',
+      '/api/core/v2/v1/admin/fields',
+      '/api/core/v1/views/v1/admin',
+    ])
+      expect(await claims(path, headers)).toMatchObject({
+        role: 'member',
+        staff: null,
+        mfa: false,
+      });
+  });
+
+  it('do not need a team', async () => {
+    const { id } = await createStaffWithFactor('compliance');
+    expect(
+      await claims(ADMIN, { cookie: await activeCookie(id) })
+    ).toMatchObject({ acc: null, role: null, staff: 'compliance', mfa: true });
+  });
+
+  it('show when the second factor is missing or at its end', async () => {
+    const { id } = await createStaffWithFactor('operations');
+    for (const cookie of [
+      await sessionCookie(id),
+      await activeCookie(id, new Date(Date.now() - 1)),
+      await activeCookie((await createStaff('operations')).id),
+    ])
+      expect(await claims(ADMIN, { cookie })).toMatchObject({
+        staff: 'operations',
+        mfa: false,
+      });
+  });
+
+  it('change on the next request', async () => {
+    const { id } = await createStaffWithFactor('operations');
+    const headers = { cookie: await activeCookie(id) };
+    const update = (data: object) =>
+      prisma.staffMember.update({ where: { userId: id }, data });
+    expect(await claims(ADMIN, headers)).toMatchObject({ staff: 'operations' });
+    await update({ role: 'finance' });
+    expect(await claims(ADMIN, headers)).toMatchObject({ staff: 'finance' });
+    await update({ disabledAt: new Date() });
+    expect(await claims(ADMIN, headers)).toMatchObject({
+      staff: null,
+      mfa: false,
+    });
+  });
+
+  it('are not for a normal user', async () => {
+    expect(await claims(ADMIN, { cookie })).toMatchObject({
+      staff: null,
+      mfa: false,
+    });
   });
 });
 

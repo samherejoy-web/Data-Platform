@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 
 // Each test file gets a new key pair. No key is in the repository.
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -10,6 +10,7 @@ process.env.PL_TOKEN_PRIVATE_KEY = oneLine(
 process.env.TEST_PUBLIC_KEY = oneLine(
   publicKey.export({ type: 'spki', format: 'pem' }) as string
 );
+process.env.PL_TOTP_KEY = randomBytes(32).toString('hex');
 process.env.NEXTAUTH_SECRET = 'a-secret-for-tests-only';
 process.env.NEXTAUTH_URL = 'http://web.example';
 process.env.APP_URL = 'http://web.example';

@@ -18,9 +18,13 @@ const remove = async (teamId: string, email: string) => {
     if (error instanceof ApiError) return;
     throw error;
   }
-  // The user has no other team, so nobody else needs the account.
+  // The user has no other team, so nobody else needs the account. A customer cannot delete staff.
   await prisma.user.deleteMany({
-    where: { id: member.userId, teamMembers: { none: {} } },
+    where: {
+      id: member.userId,
+      teamMembers: { none: {} },
+      staffMember: { is: null },
+    },
   });
 };
 

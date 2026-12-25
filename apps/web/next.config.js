@@ -12,7 +12,8 @@ const nextConfig = {
   outputFileTracingIncludes: {
     '/**': [
       './locales/**',
-      // The staff command. See scripts/team-domain.mjs.
+      // The staff commands.
+      './scripts/staff-grant.mts',
       './scripts/team-domain.mjs',
       './lib/email/freeEmailService.json',
     ],

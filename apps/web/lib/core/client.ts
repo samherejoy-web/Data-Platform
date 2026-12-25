@@ -1,8 +1,9 @@
-import type { Role } from '@prisma/client';
-import type { NextApiRequest, NextApiResponse } from 'next';
+import type { Role, StaffRole } from '@prisma/client';
+import type { NextApiRequest } from 'next';
 import { ApiError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
-import { getSession } from '@/lib/session';
+import { readSession } from '@/lib/session';
+import { findStaff } from '@/lib/staff/guard';
 import { mintCoreToken } from './token';
 
 // The proxy must answer in less than 10 seconds.
@@ -26,25 +27,37 @@ export type Caller = {
   userId: string;
   accountId: string | null;
   role: Role | null;
+  staff: StaffRole | null;
+  mfa: boolean;
+};
+
+// `fetch` reads the path in the same way, so ".." cannot change the result after this check.
+const isAdminPath = (path: string) =>
+  /^\/v1\/admin(\/|$)/.test(new URL(path, 'http://core').pathname);
+
+// Staff rights go only to the admin paths. On all other paths, staff are normal members.
+const staffRights = async (sessionId: string, path: string) => {
+  const staff = isAdminPath(path) ? await findStaff(prisma, sessionId) : null;
+  return {
+    staff: staff?.role ?? null,
+    mfa: staff?.secondFactor === 'active',
+  };
 };
 
 // Reads the member from the database for each call, because a user can leave a team at any time.
 export const authorizeCore = async (
   req: SessionRequest,
-  accountId: string | null
+  accountId: string | null,
+  path: string
 ): Promise<Caller> => {
-  // NextAuth writes a new cookie to the response. This call only reads, so it gets an empty one.
-  const noResponse = { getHeader() {}, setHeader() {} };
-  const session = await getSession(
-    req as NextApiRequest,
-    noResponse as unknown as NextApiResponse
-  );
-  const userId = session?.user?.id;
-  if (!userId) {
+  const session = await readSession(req);
+  if (!session) {
     throw new CoreError(401, 'unauthorized', 'Sign in to continue.');
   }
+  const userId = session.user.id;
   if (accountId === null) {
-    return { userId, accountId, role: null };
+    const rights = await staffRights(session.id, path);
+    return { userId, accountId, role: null, ...rights };
   }
   const member = await prisma.teamMember.findUnique({
     where: { teamId_userId: { teamId: accountId, userId } },
@@ -53,7 +66,8 @@ export const authorizeCore = async (
   if (!member) {
     throw new CoreError(403, 'forbidden', 'You are not in this team.');
   }
-  return { userId, accountId, role: member.role };
+  const rights = await staffRights(session.id, path);
+  return { userId, accountId, role: member.role, ...rights };
 };
 
 const readAnswer = async (response: Response) => {
@@ -83,7 +97,7 @@ export const callCore = async (
 ): Promise<{ response: Response; body: Buffer }> => {
   const headers = new Headers(init.headers);
   headers.delete('x-account-id');
-  const token = await mintCoreToken({ ...caller, staff: null, mfa: false });
+  const token = await mintCoreToken(caller);
   headers.set('authorization', `Bearer ${token}`);
   try {
     const response = await fetch(`${process.env.PL_CORE_URL}${path}`, {
@@ -115,7 +129,7 @@ export const coreFetch = async <T>(
     new Headers(init?.headers).get('x-account-id') ??
     (req.headers['x-account-id'] as string | undefined) ??
     null;
-  const caller = await authorizeCore(req, accountId);
+  const caller = await authorizeCore(req, accountId, path);
   const { response, body } = await callCore(caller, path, init);
   const data = body.length ? JSON.parse(body.toString()) : undefined;
   if (!response.ok) {

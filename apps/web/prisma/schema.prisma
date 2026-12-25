@@ -41,6 +41,8 @@ model Session {
   expires      DateTime
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  staffSession StaffSession?
+
   @@index([userId])
 }
 
@@ -53,19 +55,71 @@ model VerificationToken {
 }
 
 model User {
-  id                     String    @id @default(uuid())
-  name                   String
-  email                  String    @unique
-  emailVerified          DateTime?
-  password               String?
-  image                  String?
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @default(now())
+  id            String    @id @default(uuid())
+  name          String
+  email         String    @unique
+  emailVerified DateTime?
+  password      String?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @default(now())
 
   teamMembers TeamMember[]
   accounts    Account[]
   sessions    Session[]
   invitations Invitation[]
+  staffMember StaffMember?
+}
+
+enum StaffRole {
+  superadmin
+  support
+  operations
+  finance
+  compliance
+}
+
+// A person of our own company. The migration has a trigger that keeps one active superadmin.
+model StaffMember {
+  userId          String     @id
+  role            StaffRole
+  // The TOTP secret, encrypted with PL_TOTP_KEY. It has no use before totpConfirmedAt has a value.
+  totpSecretEnc   String?
+  totpConfirmedAt DateTime?  @db.Timestamptz(3)
+  // The time step of the last good code. A code of this step or an older step fails.
+  lastStep        Int?
+  recoveryHashes  String[]   @default([])
+  // The wrong codes of the last 15 minutes.
+  failedAt        DateTime[] @default([]) @db.Timestamptz(3)
+  lockedUntil     DateTime?  @db.Timestamptz(3)
+  disabledAt      DateTime?  @db.Timestamptz(3)
+  createdAt       DateTime   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  // Restrict: staff access must end on purpose, and not together with an account.
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+}
+
+// The proof of a second factor. It ends together with its login session.
+model StaffSession {
+  sessionId String   @id
+  expiresAt DateTime @db.Timestamptz(3)
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+// The history of staff access. A trigger refuses each change of a row. The database gives the time,
+// because now() here would use the clock of the web server.
+model StaffEvent {
+  id     Int      @id @default(autoincrement())
+  at     DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  // A user ID, or "command:NAME" for scripts/staff-grant.mts.
+  actor  String
+  action String
+  // A user ID.
+  target String
+  before Json?
+  after  Json?
+  reason String?
 }
 
 model Team {

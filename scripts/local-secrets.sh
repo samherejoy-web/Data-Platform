@@ -33,6 +33,9 @@ one_line() { awk '{ printf "%s%s", separator, $0; separator = "\\n" }'; }
 [ -n "$(value NEXTAUTH_SECRET)" ] ||
   put NEXTAUTH_SECRET "$(openssl rand -base64 32)"
 
+[ -n "$(value PL_TOTP_KEY)" ] ||
+  put PL_TOTP_KEY "$(openssl rand -hex 32)"
+
 if [ -z "$(value PL_TOKEN_PRIVATE_KEY)" ]; then
   if [ -n "$(value PL_TOKEN_PUBLIC_KEY)" ]; then
     echo "$file has PL_TOKEN_PUBLIC_KEY, but not PL_TOKEN_PRIVATE_KEY. Add it, or empty both." >&2
