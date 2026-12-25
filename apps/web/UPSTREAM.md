@@ -16,7 +16,7 @@
 - Svix webhooks, Retraced audit logs, Sentry, OpenTelemetry metrics, Mixpanel and Slack messages.
 - The usage reports that `@boxyhq/saml-jackson` sends to Mixpanel (`noAnalytics` in `lib/jackson.ts`).
 - The landing page, the sample product page, the sample API route, the seed script and the release scripts.
-- Avatars from dicebear.com, and the logo and icon from boxyhq.com. A simple logo replaces them.
+- Avatars from dicebear.com, and the logo and icon from boxyhq.com. The name of the brand and its first letter replace them.
 - The mode that uses a separate Jackson server, and the webhook for it. The kit routes use the library directly.
 - The kit has only English text, so there was no other language to remove.
 - The kit tests that need its SAML test server.
@@ -38,6 +38,13 @@
 - The forms read validation errors in the format of zod 4.
 - `/api/core/**` goes to the core service. `lib/core/path-guard.ts` refuses paths that are not safe.
 - The build makes `.next/standalone` for the container.
+- All pages and emails use our own dark components in `components/ui`. The packages of daisyui and the theme switch are not here.
+- The name, logo, colours, favicon and legal links come from the core service. See `lib/brand.ts`.
+- The link in the confirmation mail opens a page with a button. Only the button confirms the email.
+- After two sign-ups with one email, the owner sees the name of the first sign-up and can change it.
+- A role list shows only the roles that the user can give.
+- The content security policy permits only script files of our own server.
+- `styles/sso-library.css` gives `@boxyhq/react-ui` the dark design. It uses the class names of the library, so examine it at each update.
 
 ## Dependencies
 
