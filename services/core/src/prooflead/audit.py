@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from prooflead.db import AccessContext
 
 _FIRST_HASH = bytes(32)
+_LOWEST_ID = -(2**63)
 # Any fixed number. All writers of the log take the same lock.
 _LOCK = text("SELECT pg_advisory_xact_lock(7266001)")
 # Only a staff session can read the rows. This database function gives each session
@@ -29,9 +30,9 @@ _INSERT = text(
     " VALUES (:id, :at, :actor_id, :staff_role, :action, :target,"
     " CAST(:before AS jsonb), CAST(:after AS jsonb), :reason, :prev_hash, :hash)"
 )
-_ALL = text(
+_FROM = text(
     "SELECT id, at, actor_id, staff_role, action, target, before, after, reason,"
-    " prev_hash, hash FROM core.audit_log ORDER BY id"
+    " prev_hash, hash FROM core.audit_log WHERE id >= :start ORDER BY id LIMIT :limit"
 )
 
 
@@ -40,6 +41,7 @@ class ChainResult:
     ok: bool
     first_bad_id: int | None
     checked: int  # The number of rows that the check read.
+    next_after: int | None = None  # The start of the next part. None if the check ended.
 
 
 def _to_json(value: dict[str, Any] | None) -> str | None:
@@ -100,26 +102,51 @@ async def record(
     return int(row["id"])
 
 
-async def verify_chain(session: AsyncSession) -> ChainResult:
-    """Checks every row. It cannot find rows that are missing from the end.
+async def verify_chain(
+    session: AsyncSession, after: int = 0, limit: int | None = None
+) -> ChainResult:
+    """Checks the rows after the row `after`, and not more than `limit` rows.
+
+    A check in parts starts at 0 and continues with `next_after`. The result of one part says
+    nothing about the rows before it, so only the full series counts. It cannot find rows that are
+    missing from the end. If somebody writes the log again between two parts, only a new check
+    from 0 finds it.
 
     The session needs staff rights. It takes no lock that stops a writer. It raises
-    PermissionError if the session cannot see the last row of the log.
+    PermissionError if the session cannot see all rows up to its end, and LookupError if `after`
+    is above the last row.
     """
     # Read this before the stream starts, so that a row that arrives later is no error.
     last = (await session.execute(_LAST)).one_or_none()
-    previous, checked, reached = _FIRST_HASH, 0, 0
+    last_id = last.id if last else 0
+    if after > last_id:
+        raise LookupError("the log has no such row")
+    previous, checked, reached = _FIRST_HASH, 0, after
+    # The row `after` was good in the part before this one. It is read again, because it can
+    # change between two parts.
+    first = after > 0
+    # The first part also reads rows with an ID below 1. Such a row is always false.
+    start = after if first else _LOWEST_ID
+    parameters = {"start": start, "limit": None if limit is None else limit + first}
     # A stream reads the rows in small groups, so the memory does not grow with the log.
-    result = await session.stream(_ALL)
+    result = await session.stream(_FROM, parameters)
     async for stored in result.mappings():
         row = dict(stored)
-        checked += 1
         prev_hash, row_hash = row.pop("prev_hash"), row.pop("hash")
-        if prev_hash != previous or row_hash != _hash(previous, row):
+        if first:
+            if row["id"] != after or row_hash != _hash(prev_hash, row):
+                await result.close()
+                return ChainResult(ok=False, first_bad_id=after, checked=checked)
+            first, previous = False, row_hash
+            continue
+        checked += 1
+        if row["id"] < 1 or prev_hash != previous or row_hash != _hash(previous, row):
             await result.close()
             return ChainResult(ok=False, first_bad_id=row["id"], checked=checked)
         previous, reached = row_hash, row["id"]
+    if reached < last_id and checked == limit:
+        return ChainResult(ok=True, first_bad_id=None, checked=checked, next_after=reached)
     # Row security can hide rows. A check that did not see them must not pass.
-    if last is not None and reached < last.id:
+    if first or reached < last_id:
         raise PermissionError("the check of the audit chain cannot see all rows")
     return ChainResult(ok=True, first_bad_id=None, checked=checked)
