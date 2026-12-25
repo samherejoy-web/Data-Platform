@@ -1,23 +1,16 @@
-import { useState, useRef } from 'react';
-import { InputWithLabel } from '@/components/shared';
-import { defaultHeaders, passwordPolicies } from '@/lib/common';
+import { InputWithLabel, PasswordField } from '@/components/shared';
+import GoogleReCAPTCHA from '@/components/shared/GoogleReCAPTCHA';
+import { toast } from '@/components/ui/toast';
+import { maxLengthPolicies, passwordPolicies } from '@/lib/common';
+import { send } from '@/lib/send';
 import { useFormik } from 'formik';
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
-import { Button } from 'react-daisyui';
-import toast from 'react-hot-toast';
-import type { ApiResponse } from 'types';
+import { useRef, useState } from 'react';
+import type ReCAPTCHA from 'react-google-recaptcha';
 import * as Yup from 'yup';
-import TogglePasswordVisibility from '../shared/TogglePasswordVisibility';
-import AgreeMessage, { type LegalLinks } from './AgreeMessage';
-import GoogleReCAPTCHA from '../shared/GoogleReCAPTCHA';
-import ReCAPTCHA from 'react-google-recaptcha';
-import { maxLengthPolicies } from '@/lib/common';
-
-interface JoinProps {
-  recaptchaSiteKey: string | null;
-  legal: LegalLinks;
-}
+import AgreeMessage from './AgreeMessage';
+import SubmitButton from './SubmitButton';
 
 const JoinUserSchema = Yup.object().shape({
   name: Yup.string().required().max(maxLengthPolicies.name),
@@ -29,123 +22,89 @@ const JoinUserSchema = Yup.object().shape({
   team: Yup.string().required().min(3).max(maxLengthPolicies.team),
 });
 
-const Join = ({ recaptchaSiteKey, legal }: JoinProps) => {
+const Join = ({ recaptchaSiteKey }: { recaptchaSiteKey: string | null }) => {
   const router = useRouter();
   const { t } = useTranslation('common');
-  const [isPasswordVisible, setIsPasswordVisible] = useState<boolean>(false);
-  const [recaptchaToken, setRecaptchaToken] = useState<string>('');
+  const [recaptchaToken, setRecaptchaToken] = useState('');
   const recaptchaRef = useRef<ReCAPTCHA>(null);
 
-  const handlePasswordVisibility = () => {
-    setIsPasswordVisible((prev) => !prev);
-  };
-
   const formik = useFormik({
-    initialValues: {
-      name: '',
-      email: '',
-      password: '',
-      team: '',
-    },
+    initialValues: { name: '', email: '', password: '', team: '' },
     validationSchema: JoinUserSchema,
     validateOnChange: false,
     validateOnBlur: false,
     onSubmit: async (values) => {
-      const response = await fetch('/api/auth/join', {
-        method: 'POST',
-        headers: defaultHeaders,
-        body: JSON.stringify({
-          ...values,
-          recaptchaToken,
-        }),
-      });
-
-      const json = (await response.json()) as ApiResponse<{
-        confirmEmail: boolean;
-      }>;
-
-      recaptchaRef.current?.reset();
-
-      if (!response.ok) {
-        toast.error(json.error.message);
-        return;
-      }
-
-      formik.resetForm();
-
-      if (json.data.confirmEmail) {
-        router.push('/auth/confirm-email');
-      } else {
-        toast.success(t('successfully-joined'));
-        router.push('/auth/login');
+      try {
+        const { confirmEmail } = await send<{ confirmEmail: boolean }>(
+          'POST',
+          '/api/auth/join',
+          { ...values, recaptchaToken }
+        );
+        formik.resetForm();
+        if (confirmEmail) {
+          router.push('/auth/confirm-email');
+        } else {
+          toast.success(t('successfully-joined'));
+          router.push('/auth/login');
+        }
+      } catch (error) {
+        toast.error((error as Error).message);
+      } finally {
+        recaptchaRef.current?.reset();
       }
     },
   });
 
   return (
-    <form onSubmit={formik.handleSubmit}>
-      <div className="space-y-1">
-        <InputWithLabel
-          type="text"
-          label={t('name')}
-          name="name"
-          placeholder={t('your-name')}
-          value={formik.values.name}
-          error={formik.touched.name ? formik.errors.name : undefined}
-          onChange={formik.handleChange}
-        />
-        <InputWithLabel
-          type="text"
-          label={t('team')}
-          name="team"
-          placeholder={t('team-name')}
-          value={formik.values.team}
-          error={formik.errors.team}
-          onChange={formik.handleChange}
-        />
-        <InputWithLabel
-          type="email"
-          label={t('email')}
-          name="email"
-          placeholder={t('email-placeholder')}
-          value={formik.values.email}
-          error={formik.errors.email}
-          onChange={formik.handleChange}
-        />
-        <div className="relative flex">
-          <InputWithLabel
-            type={isPasswordVisible ? 'text' : 'password'}
-            label={t('password')}
-            name="password"
-            placeholder={t('password')}
-            value={formik.values.password}
-            error={formik.errors.password}
-            onChange={formik.handleChange}
-          />
-          <TogglePasswordVisibility
-            isPasswordVisible={isPasswordVisible}
-            handlePasswordVisibility={handlePasswordVisibility}
-          />
-        </div>
-        <GoogleReCAPTCHA
-          recaptchaRef={recaptchaRef}
-          onChange={setRecaptchaToken}
-          siteKey={recaptchaSiteKey}
-        />
-      </div>
-      <div className="mt-3 space-y-3">
-        <Button
-          type="submit"
-          color="primary"
-          loading={formik.isSubmitting}
-          active={formik.dirty}
-          fullWidth
-          size="md"
-        >
-          {t('create-account')}
-        </Button>
-        <AgreeMessage text={t('create-account')} legal={legal} />
-      </div>
+    <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+      <InputWithLabel
+        type="text"
+        label={t('name')}
+        name="name"
+        autoComplete="name"
+        placeholder={t('your-name')}
+        value={formik.values.name}
+        error={formik.errors.name}
+        onChange={formik.handleChange}
+      />
+      <InputWithLabel
+        type="text"
+        label={t('team')}
+        name="team"
+        autoComplete="organization"
+        placeholder={t('team-name')}
+        value={formik.values.team}
+        error={formik.errors.team}
+        onChange={formik.handleChange}
+      />
+      <InputWithLabel
+        type="email"
+        label={t('email')}
+        name="email"
+        autoComplete="email"
+        placeholder={t('email-placeholder')}
+        value={formik.values.email}
+        error={formik.errors.email}
+        onChange={formik.handleChange}
+      />
+      <PasswordField
+        label={t('password')}
+        name="password"
+        autoComplete="new-password"
+        placeholder={t('password')}
+        value={formik.values.password}
+        error={formik.errors.password}
+        onChange={formik.handleChange}
+      />
+      <GoogleReCAPTCHA
+        recaptchaRef={recaptchaRef}
+        onChange={setRecaptchaToken}
+        siteKey={recaptchaSiteKey}
+      />
+      <SubmitButton busy={formik.isSubmitting}>
+        {t('create-account')}
+      </SubmitButton>
+      <AgreeMessage text={t('create-account')} />
     </form>
   );
 };

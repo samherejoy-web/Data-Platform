@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Role } from '@prisma/client';
+import { createPasswordReset } from 'models/passwordReset';
 import { getServerSideProps } from 'pages/auth/confirm-email-token';
+import { getServerSideProps as resetPage } from 'pages/auth/reset-password/[token]';
 import env from '@/lib/env';
 import { authOptions } from '@/lib/nextAuth';
 import { prisma } from '@/lib/prisma';
@@ -49,9 +51,11 @@ const tokens = async (identifier: string, count: number) => {
   throw new Error('No mail');
 };
 
+// The click on the button of the page.
 const open = async (token: string): Promise<string> => {
-  const result: any = await getServerSideProps({ query: { token } } as any);
-  return result.redirect.destination;
+  const reply = await post('auth/confirm-email', { token });
+  expect(reply.status).toBe(200);
+  return reply.json.data.next;
 };
 
 const newEmail = () => `${randomUUID()}@company.example`;
@@ -63,6 +67,66 @@ it('confirms the password of the only sign-up', async () => {
   expect(await open(token)).toBe('/auth/login?success=email-confirmed');
   expect(await login(email, 'the-owner-password')).toBe(200);
   expect(await open(token)).toContain('token-not-found');
+});
+
+it('a mail scanner that only loads the page changes nothing', async () => {
+  const email = newEmail();
+  await join(email, 'the-owner-password');
+  const [token] = await tokens(email, 1);
+  const read = () => prisma.user.findUniqueOrThrow({ where: { email } });
+  const before = await read();
+  for (let i = 0; i < 2; i++) {
+    const page: any = await getServerSideProps({ query: { token } } as any);
+    expect(page.props.token).toBe(token);
+  }
+  expect((await call(route('auth/confirm-email'), {})).status).toBe(405);
+  expect(await read()).toEqual(before);
+  expect(await tokens(email, 1)).toEqual([token]);
+  expect(await open(token)).toBe('/auth/login?success=email-confirmed');
+});
+
+it('the page does not exist without a token', async () => {
+  for (const query of [{}, { token: '' }, { token: ['a', 'b'] }])
+    expect(await getServerSideProps({ query } as any)).toEqual({
+      notFound: true,
+    });
+});
+
+it('the owner sees and changes the name of the first sign-up', async () => {
+  const email = newEmail();
+  await join(email, 'the-attacker-password', { name: 'A Stranger' });
+  await tokens(email, 1);
+  await join(email, 'the-owner-password', { name: 'The Owner' });
+  const next = await open((await tokens(email, 2))[1]);
+  const token = next.split('/').at(-1) as string;
+  const page: any = await resetPage({ params: { token } } as any);
+  expect(page.props.name).toBe('A Stranger');
+  const reply = await post('auth/reset-password', {
+    token,
+    password: 'the-new-password',
+    name: 'The Owner',
+  });
+  expect(reply.status).toBe(200);
+  const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+  expect(user.name).toBe('The Owner');
+  // The link is used, so the page shows nothing about the account.
+  const used: any = await resetPage({ params: { token } } as any);
+  expect(used.props.name).toBeNull();
+});
+
+it('a usual reset does not show or change the name', async () => {
+  const email = newEmail();
+  await prisma.user.create({ data: { name: 'Owner', email, password: 'x' } });
+  const token = await createPasswordReset(email);
+  const page: any = await resetPage({ params: { token } } as any);
+  expect(page.props.name).toBeNull();
+  await post('auth/reset-password', {
+    token,
+    password: 'the-new-password',
+    name: 'Somebody else',
+  });
+  const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+  expect(user.name).toBe('Owner');
 });
 
 it.each([

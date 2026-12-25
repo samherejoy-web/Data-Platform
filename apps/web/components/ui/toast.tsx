@@ -6,9 +6,6 @@ import {
 import cn from 'classnames';
 import { Toaster as HotToaster, toast as hotToast } from 'react-hot-toast';
 
-// The old pages have their own Toaster without this name, so a message does not show twice.
-const toasterId = 'ui';
-
 const show = (message: string, error: boolean) =>
   hotToast.custom(
     ({ id, visible }) => (
@@ -35,7 +32,7 @@ const show = (message: string, error: boolean) =>
         <button
           type="button"
           aria-label="Close message"
-          onClick={() => hotToast.dismiss(id, toasterId)}
+          onClick={() => hotToast.dismiss(id)}
           className="-m-1 rounded-[7px] p-1.5 text-mut hover:text-ink"
         >
           <XMarkIcon className="size-4" aria-hidden="true" />
@@ -43,7 +40,7 @@ const show = (message: string, error: boolean) =>
       </div>
     ),
     // An error stays until the user closes it.
-    { toasterId, duration: error ? Infinity : 6000 }
+    { duration: error ? Infinity : 6000 }
   );
 
 export const toast = {
@@ -55,6 +52,6 @@ export const toast = {
 export const Toaster = () => (
   // The live region exists before the first message, so a screen reader reads each message.
   <div aria-live="polite" data-ui-messages="">
-    <HotToaster toasterId={toasterId} position="bottom-right" />
+    <HotToaster position="bottom-right" />
   </div>
 );

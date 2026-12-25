@@ -1,61 +1,75 @@
-import app from '@/lib/app';
 import { SessionProvider } from 'next-auth/react';
 import { appWithTranslation } from 'next-i18next';
+import App, { type AppContext } from 'next/app';
 import Head from 'next/head';
-import { Toaster } from 'react-hot-toast';
-import colors from 'tailwindcss/colors';
+import { useEffect, useState } from 'react';
 import type { AppPropsWithLayout } from 'types';
 
 import '@boxyhq/react-ui/dist/react-ui.css';
 import '../styles/globals.css';
 import '../styles/tokens.css';
-import { useEffect } from 'react';
-import env from '@/lib/env';
-import { Theme, applyTheme } from '@/lib/theme';
-import { Themer } from '@boxyhq/react-ui/shared';
+import '../styles/sso-library.css';
 import { AccountLayout } from '@/components/layouts';
+import { BrandProvider, useBrand } from '@/components/shell/BrandProvider';
+import { Toaster } from '@/components/ui/toast';
+import type { RawBrand } from '@/lib/brand';
+import { letterIcon } from '@/lib/letter-icon';
 
-function MyApp({ Component, pageProps }: AppPropsWithLayout) {
+// `brand` is undefined if this render has no answer about it, and null if the brand is the default.
+type Props = AppPropsWithLayout & { brand?: RawBrand };
+
+const BrandHead = () => {
+  const brand = useBrand();
+  return (
+    <Head>
+      <title key="title">{brand.name}</title>
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <link
+        key="icon"
+        rel="icon"
+        href={brand.faviconUrl ?? letterIcon(brand)}
+      />
+    </Head>
+  );
+};
+
+function MyApp({ Component, pageProps, brand: given }: Props) {
   const { session, ...props } = pageProps;
+  const [brand, setBrand] = useState(given);
 
   useEffect(() => {
-    if (env.darkModeEnabled) {
-      applyTheme(localStorage.getItem('theme') as Theme);
-    }
-  }, []);
+    if (given !== undefined) setBrand(given);
+  }, [given]);
+
+  useEffect(() => {
+    if (brand !== undefined) return;
+    // The server made this page during the build, for example the 404 page.
+    fetch('/api/brand')
+      .then((response) => response.json())
+      .then(({ data }) => setBrand(data ?? null))
+      .catch(() => setBrand(null));
+  }, [brand]);
 
   const getLayout =
     Component.getLayout || ((page) => <AccountLayout>{page}</AccountLayout>);
 
   return (
-    <>
-      <Head>
-        <title>{app.name}</title>
-        <link rel="icon" href="/logo.png" />
-      </Head>
-      <SessionProvider session={session}>
-        <Toaster toastOptions={{ duration: 4000 }} />
-        <Themer
-          overrideTheme={{
-            '--primary-color': colors.blue['500'],
-            '--primary-hover': colors.blue['600'],
-            '--primary-color-50': colors.blue['50'],
-            '--primary-color-100': colors.blue['100'],
-            '--primary-color-200': colors.blue['200'],
-            '--primary-color-300': colors.blue['300'],
-            '--primary-color-500': colors.blue['500'],
-            '--primary-color-600': colors.blue['600'],
-            '--primary-color-700': colors.blue['700'],
-            '--primary-color-800': colors.blue['800'],
-            '--primary-color-900': colors.blue['900'],
-            '--primary-color-950': colors.blue['950'],
-          }}
-        >
-          {getLayout(<Component {...props} />)}
-        </Themer>
-      </SessionProvider>
-    </>
+    <SessionProvider session={session}>
+      <BrandProvider brand={brand}>
+        <BrandHead />
+        {getLayout(<Component {...props} />)}
+        <Toaster />
+      </BrandProvider>
+    </SessionProvider>
   );
 }
+
+MyApp.getInitialProps = async (context: AppContext) => {
+  const props = await App.getInitialProps(context);
+  // Not in the browser, and not for a page that has no request because the build makes it.
+  if (typeof window !== 'undefined' || !context.ctx.req) return props;
+  const { publicBrand } = await import('@/lib/brand');
+  return { ...props, brand: await publicBrand() };
+};
 
 export default appWithTranslation<never>(MyApp);

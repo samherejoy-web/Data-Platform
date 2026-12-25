@@ -1,22 +1,18 @@
-import { Alert, Loading } from '@/components/shared';
+import type { ReactNode } from 'react';
+import Error from './Error';
+import Loading from './Loading';
 
-interface WithLoadingAndErrorProps {
+const WithLoadingAndError = ({
+  isLoading,
+  error,
+  children,
+}: {
   isLoading: boolean;
-  error: any;
-  children: React.ReactNode;
-}
-
-const WithLoadingAndError = (props: WithLoadingAndErrorProps) => {
-  const { isLoading, error, children } = props;
-
-  if (isLoading) {
-    return <Loading />;
-  }
-
-  if (error) {
-    return <Alert status="error">{error.message}</Alert>;
-  }
-
+  error?: { message?: string } | null;
+  children: ReactNode;
+}) => {
+  if (isLoading) return <Loading />;
+  if (error) return <Error message={error.message} />;
   return <>{children}</>;
 };
 

@@ -36,6 +36,16 @@ it.each(['/auth/login', '/auth/reset-password/x', '/invitations/x', '/api/x'])(
   }
 );
 
+it('permits only the script files of our own server', async () => {
+  const site = await load();
+  const { headers } = await site.get('/auth/login');
+  site.restore();
+  const policy = headers.get('content-security-policy');
+  expect(policy).toContain("script-src 'self';");
+  expect(policy).toContain("object-src 'none'");
+  expect(policy).toContain("base-uri 'none'");
+});
+
 it('permits the Google hosts only with reCAPTCHA', async () => {
   const site = await load({
     RECAPTCHA_SITE_KEY: 'site',

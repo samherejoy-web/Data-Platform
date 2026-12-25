@@ -13,8 +13,14 @@ const GoogleReCAPTCHA = ({ recaptchaRef, onChange, siteKey }: Props) => {
   }
 
   return (
-    <div className="pt-4">
-      <ReCAPTCHA ref={recaptchaRef} onChange={onChange} sitekey={siteKey} />
+    <div className="overflow-x-auto">
+      <ReCAPTCHA
+        ref={recaptchaRef}
+        // The token is null after its end time.
+        onChange={(token) => onChange(token ?? '')}
+        sitekey={siteKey}
+        theme="dark"
+      />
     </div>
   );
 };

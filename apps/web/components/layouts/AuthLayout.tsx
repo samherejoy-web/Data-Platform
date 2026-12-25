@@ -1,44 +1,37 @@
-import app from '@/lib/app';
 import { useTranslation } from 'next-i18next';
-import Image from 'next/image';
+import type { ReactNode } from 'react';
+import PageTitle from '../shared/PageTitle';
+import { BrandMark } from '../shell/AppShell';
 
-interface AuthLayoutProps {
-  children: React.ReactNode;
-  heading?: string;
-  description?: string;
-}
-
+/** The frame of the pages that work without a session. */
 export default function AuthLayout({
   children,
   heading,
   description,
-}: AuthLayoutProps) {
+}: {
+  children?: ReactNode;
+  heading?: string;
+  description?: string;
+}) {
   const { t } = useTranslation('common');
 
   return (
-    <>
-      <div className="flex min-h-full flex-1 flex-col justify-center px-6 py-20 lg:px-8">
-        <div className="sm:mx-auto sm:w-full sm:max-w-sm">
-          <Image
-            src="/logo.png"
-            className="mx-auto h-12"
-            alt={app.name}
-            width={48}
-            height={48}
-          />
-          {heading && (
-            <h2 className="mt-6 text-center text-2xl font-bold leading-9 tracking-tight text-gray-900">
-              {t(heading)}
-            </h2>
-          )}
-          {description && (
-            <p className="text-center text-gray-600 dark:text-white">
-              {t(description)}
-            </p>
-          )}
-        </div>
-        <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md">{children}</div>
+    <main
+      id="content"
+      tabIndex={-1}
+      className="mx-auto flex min-h-dvh w-full max-w-[440px] flex-col justify-center px-[18px] py-12 !outline-none"
+    >
+      <div className="mb-7 flex min-w-0 text-[17px] font-semibold">
+        <BrandMark />
       </div>
-    </>
+      {heading && (
+        <>
+          <PageTitle title={t(heading)} />
+          <h1 className="text-2xl font-semibold leading-tight">{t(heading)}</h1>
+        </>
+      )}
+      {description && <p className="mt-1.5 text-mut">{t(description)}</p>}
+      <div className={heading && 'mt-6'}>{children}</div>
+    </main>
   );
 }

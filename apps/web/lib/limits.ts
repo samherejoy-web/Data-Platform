@@ -38,6 +38,7 @@ export const LIMITS = {
     account: { max: 5, seconds: HOUR },
   },
   reset: { address: { max: 30, seconds: 15 * MINUTE } },
+  confirm: { address: { max: 30, seconds: 15 * MINUTE } },
   password: { account: { max: 10, seconds: 15 * MINUTE } },
   sso: {
     // No limit for the account. Else a stranger can use it up and block the person.
@@ -59,6 +60,7 @@ type LimitName =
   | 'resend'
   | 'magic'
   | 'reset'
+  | 'confirm'
   | 'password'
   | 'sso'
   | 'invite'

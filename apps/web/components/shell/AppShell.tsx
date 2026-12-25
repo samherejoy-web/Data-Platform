@@ -57,6 +57,22 @@ const NavList = ({
   );
 };
 
+/** The logo, or the name if the brand has no logo. The parent needs `flex min-w-0`. */
+export const BrandMark = () => {
+  const { name, logoUrl } = useBrand();
+  return logoUrl ? (
+    // The logo has no fixed size, and next/image does not change small files here.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={logoUrl}
+      alt={name}
+      className="max-h-7 max-w-40 object-contain"
+    />
+  ) : (
+    <span className="truncate">{name}</span>
+  );
+};
+
 /** The common frame of AppShell and AdminShell. */
 export const ShellFrame = ({
   nav,
@@ -69,7 +85,6 @@ export const ShellFrame = ({
   badge,
   children,
 }: ShellProps & { sideNav?: boolean; badge?: ReactNode }) => {
-  const { name, logoUrl } = useBrand();
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="flex min-h-dvh flex-col">
@@ -92,17 +107,7 @@ export const ShellFrame = ({
           href={homeHref}
           className="flex min-w-0 items-center gap-2 text-[17px] font-semibold"
         >
-          {logoUrl ? (
-            // The logo has no fixed size, and next/image does not change small files here.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={logoUrl}
-              alt={name}
-              className="max-h-7 max-w-40 object-contain"
-            />
-          ) : (
-            <span className="truncate">{name}</span>
-          )}
+          <BrandMark />
         </Link>
         {badge}
         {!sideNav && (

@@ -1,31 +1,30 @@
 import { useTranslation } from 'next-i18next';
-import Link from 'next/link';
+import { useBrand } from '../shell/BrandProvider';
 
-// The server reads the two links at run time. See env.legal.
-export type LegalLinks = { terms: string | null; privacy: string | null };
-
-const AgreeMessage = ({ text, legal }: { text: string; legal: LegalLinks }) => {
+const AgreeMessage = ({ text }: { text: string }) => {
   const { t } = useTranslation('common');
-  const links = (['terms', 'privacy'] as const).filter((name) => legal[name]);
+  const { termsUrl, privacyUrl } = useBrand();
+  const links = [
+    { name: t('terms'), url: termsUrl },
+    { name: t('privacy'), url: privacyUrl },
+  ].filter(({ url }) => url);
 
-  if (!links.length) {
-    return null;
-  }
+  if (!links.length) return null;
 
   return (
-    <p className="text-sm text-center">
+    <p className="text-sm text-mut">
       {t('agree-message-part', { button: text })}{' '}
-      {links.map((name, index) => (
+      {links.map(({ name, url }, index) => (
         <span key={name}>
           {index > 0 && ` ${t('and')} `}
-          <Link
+          <a
             rel="noopener noreferrer"
             target="_blank"
-            href={legal[name] as string}
-            className="font-medium text-primary hover:text-[color-mix(in_oklab,oklch(var(--p)),black_7%)]"
+            href={url as string}
+            className="ui-link"
           >
-            {t(name)}
-          </Link>
+            {name}
+          </a>
         </span>
       ))}
     </p>

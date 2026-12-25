@@ -1,5 +1,7 @@
 import { useRouter } from 'next/router';
 import { type ReactElement, useEffect } from 'react';
+import { AuthLayout } from '@/components/layouts';
+import { Loading } from '@/components/shared';
 import { defaultHeaders } from '@/lib/common';
 import env from '@/lib/env';
 
@@ -25,9 +27,9 @@ export default function SAMLIdPLogin() {
     );
   }, [isReady, query.code]);
 
-  return null;
+  return <Loading />;
 }
 
 SAMLIdPLogin.getLayout = function getLayout(page: ReactElement) {
-  return <>{page}</>;
+  return <AuthLayout>{page}</AuthLayout>;
 };

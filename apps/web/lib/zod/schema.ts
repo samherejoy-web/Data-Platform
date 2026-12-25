@@ -84,7 +84,11 @@ export const emailSchema = z.object({ email });
 export const resetPasswordSchema = z.object({
   password,
   token,
+  // Only after two sign-ups. See pages/api/auth/reset-password.ts.
+  name: name().optional(),
 });
+
+export const confirmEmailSchema = z.object({ token });
 
 export const inviteSchema = z.object({
   // The form for a link does not send an email.

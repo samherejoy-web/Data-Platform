@@ -5,9 +5,8 @@ export const isValidDomain = (domain: string): boolean => {
   return domainRegex.test(domain);
 };
 
-export const copyToClipboard = (text: string) => {
+export const copyToClipboard = (text: string) =>
   navigator.clipboard.writeText(text);
-};
 
 export const defaultHeaders = {
   'Content-Type': 'application/json',
