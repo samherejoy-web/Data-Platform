@@ -1,4 +1,4 @@
-import { PasswordField } from '@/components/shared';
+import { Form, PasswordField } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
@@ -34,7 +34,7 @@ const UpdatePassword = () => {
   });
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate>
+    <Form formik={formik}>
       <Card
         title={t('password')}
         description={t('change-password-text')}
@@ -76,7 +76,7 @@ const UpdatePassword = () => {
           />
         </div>
       </Card>
-    </form>
+    </Form>
   );
 };
 

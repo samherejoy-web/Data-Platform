@@ -1,4 +1,4 @@
-import { InputWithLabel } from '@/components/shared';
+import { Form, InputWithLabel } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
@@ -60,7 +60,7 @@ const TeamSettings = ({ team }: { team: Team }) => {
   );
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate>
+    <Form formik={formik}>
       <Card
         title={t('team-settings')}
         description={t('team-settings-config')}
@@ -83,7 +83,7 @@ const TeamSettings = ({ team }: { team: Team }) => {
           {field('domain', t('team-domain'))}
         </div>
       </Card>
-    </form>
+    </Form>
   );
 };
 

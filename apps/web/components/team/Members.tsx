@@ -9,9 +9,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { toast } from '@/components/ui/toast';
+import { canChange } from '@/lib/rbac';
 import { send } from '@/lib/send';
 import type { Team } from '@prisma/client';
 import useCanAccess from 'hooks/useCanAccess';
+import useOwnRole from 'hooks/useOwnRole';
 import useTeamMembers, { type TeamMemberWithUser } from 'hooks/useTeamMembers';
 import { useSession } from 'next-auth/react';
 import { useTranslation } from 'next-i18next';
@@ -22,6 +24,7 @@ const Members = ({ team }: { team: Team }) => {
   const { data: session } = useSession();
   const { t } = useTranslation('common');
   const { canAccess } = useCanAccess();
+  const own = useOwnRole(team.slug);
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<TeamMemberWithUser | null>(null);
 
@@ -40,8 +43,9 @@ const Members = ({ team }: { team: Team }) => {
     toast.success(t('member-deleted'));
   };
 
-  const isOther = (member: TeamMemberWithUser) =>
-    session?.user.id !== member.userId;
+  // A person changes the own membership on the page with all teams.
+  const isOpen = (member: TeamMemberWithUser) =>
+    session?.user.id !== member.userId && !!own && canChange(own, member.role);
   const canUpdate = canAccess('team_member', ['update']);
   const canRemove = canAccess('team_member', ['delete']);
 
@@ -63,16 +67,22 @@ const Members = ({ team }: { team: Team }) => {
         rowKey={({ id }) => id}
         columns={[
           {
+            wrap: true,
             key: 'name',
             header: t('name'),
             cell: ({ user }) => (
               <span className="flex items-center gap-2">
                 <LetterAvatar name={user.name} />
-                <span className="truncate">{user.name}</span>
+                <span>{user.name}</span>
               </span>
             ),
           },
-          { key: 'email', header: t('email'), cell: ({ user }) => user.email },
+          {
+            key: 'email',
+            header: t('email'),
+            cell: ({ user }) => user.email,
+            wrap: true,
+          },
           {
             key: 'role',
             header: t('role'),
@@ -80,7 +90,7 @@ const Members = ({ team }: { team: Team }) => {
               <UpdateMemberRole
                 team={team}
                 member={member}
-                editable={isOther(member) && canUpdate}
+                editable={isOpen(member) && canUpdate}
               />
             ),
           },
@@ -90,7 +100,7 @@ const Members = ({ team }: { team: Team }) => {
                   key: 'actions',
                   header: t('actions'),
                   cell: (member: TeamMemberWithUser) =>
-                    isOther(member) && (
+                    isOpen(member) && (
                       <Button onClick={() => setRemoving(member)}>
                         {t('remove')}
                         <span className="sr-only">: {member.user.name}</span>

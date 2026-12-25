@@ -1,4 +1,4 @@
-import { InputWithLabel } from '@/components/shared';
+import { Form, InputWithLabel } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { maxLengthPolicies } from '@/lib/common';
@@ -53,7 +53,7 @@ const InviteViaEmail = ({
   });
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate>
+    <Form formik={formik}>
       <h3 className="mb-3 font-semibold">{t('invite-via-email')}</h3>
       <div className="space-y-3">
         <InputWithLabel
@@ -80,7 +80,7 @@ const InviteViaEmail = ({
       >
         {t('send-invite')}
       </Button>
-    </form>
+    </Form>
   );
 };
 

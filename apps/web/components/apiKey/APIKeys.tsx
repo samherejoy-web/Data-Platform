@@ -51,7 +51,7 @@ const APIKeys = ({ team }: { team: Team }) => {
             />
           }
           columns={[
-            { key: 'name', header: t('name') },
+            { key: 'name', header: t('name'), wrap: true },
             {
               key: 'status',
               header: t('status'),

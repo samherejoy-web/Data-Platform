@@ -1,4 +1,4 @@
-import { InputWithLabel } from '@/components/shared';
+import { Form, InputWithLabel } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
@@ -49,7 +49,7 @@ const UpdateField = ({
   });
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate>
+    <Form formik={formik}>
       <Card
         title={title}
         description={description}
@@ -78,7 +78,7 @@ const UpdateField = ({
           />
         </div>
       </Card>
-    </form>
+    </Form>
   );
 };
 

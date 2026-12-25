@@ -1,6 +1,6 @@
 import SubmitButton from '@/components/auth/SubmitButton';
 import { AuthLayout } from '@/components/layouts';
-import { Alert, InputWithLabel } from '@/components/shared';
+import { Alert, Form, InputWithLabel } from '@/components/shared';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
 import { send } from '@/lib/send';
@@ -45,7 +45,7 @@ const ResendEmailToken: NextPageWithLayout<
         </Alert>
       )}
       <Card>
-        <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+        <Form formik={formik} className="space-y-4">
           <InputWithLabel
             type="email"
             label={t('email')}
@@ -59,7 +59,7 @@ const ResendEmailToken: NextPageWithLayout<
           <SubmitButton busy={formik.isSubmitting}>
             {t('resend-link')}
           </SubmitButton>
-        </form>
+        </Form>
       </Card>
     </>
   );

@@ -1,4 +1,4 @@
-import { InputWithLabel } from '@/components/shared';
+import { Form, InputWithLabel } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
@@ -54,7 +54,7 @@ const CreateTeam = ({
       title={t('create-team')}
       description={t('members-of-a-team')}
     >
-      <form onSubmit={formik.handleSubmit} noValidate>
+      <Form formik={formik}>
         <InputWithLabel
           label={t('name')}
           name="name"
@@ -74,7 +74,7 @@ const CreateTeam = ({
             {t('create-team')}
           </Button>
         </div>
-      </form>
+      </Form>
     </Dialog>
   );
 };

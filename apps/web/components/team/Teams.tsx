@@ -64,6 +64,7 @@ const Teams = () => {
           }
           columns={[
             {
+              wrap: true,
               key: 'name',
               header: t('name'),
               cell: ({ name, slug }) => (
@@ -72,7 +73,7 @@ const Teams = () => {
                   className="flex items-center gap-2 !-outline-offset-2"
                 >
                   <LetterAvatar name={name} />
-                  <span className="truncate underline underline-offset-[3px]">
+                  <span className="underline underline-offset-[3px]">
                     {name}
                   </span>
                 </Link>

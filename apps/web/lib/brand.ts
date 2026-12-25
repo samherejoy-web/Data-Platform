@@ -1,6 +1,9 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { type Brand, checkBrand } from '@/components/shell/BrandProvider';
 
 const TIMEOUT_MS = 2000;
+// A visitor waits only this long.
+const WAIT_MS = 500;
 const CACHE_MS = 5000;
 
 // What a visitor can see. See PublicBrand in the core service.
@@ -44,17 +47,55 @@ const load = async (): Promise<RawBrand> => {
   }
 };
 
-let cached: { until: number; brand: Promise<RawBrand> } | undefined;
+type State = {
+  /** The last good brand. A failure never replaces it. */
+  good: RawBrand;
+  /** The next question to the core service is after this time. */
+  until: number;
+  /** The question that has no answer yet, with a limit for the time that a visitor waits. */
+  running?: Promise<unknown>;
+};
+
+// One state for the server, also when Next.js loads this module more than one time.
+const shared = global as { brandState?: State };
+const state = () => (shared.brandState ??= { good: null, until: 0 });
+
+/** For tests. */
+export const forgetBrand = () => {
+  shared.brandState = undefined;
+};
+
+/** Starts a new question if the time of the last answer is over. Ends after a short time. */
+const refresh = async () => {
+  const current = state();
+  if (!current.running && current.until <= Date.now()) {
+    const work = load().then((brand) => {
+      current.good = brand ?? current.good;
+      current.until = Date.now() + CACHE_MS;
+      current.running = undefined;
+    });
+    current.running = Promise.race([
+      work,
+      sleep(WAIT_MS, null, { ref: false }),
+    ]);
+  }
+  await current.running;
+};
 
 /**
- * The published brand, for BrandProvider. It is null if the core service does not answer, and
- * then BrandProvider uses the ProofLead default.
+ * The published brand, for BrandProvider. If the server has a brand, this does not wait. It is null
+ * if there was never a good answer, and then BrandProvider uses the ProofLead default.
  */
-export const publicBrand = () => {
-  if (!cached || cached.until <= Date.now()) {
-    cached = { until: Date.now() + CACHE_MS, brand: load() };
-  }
-  return cached.brand;
+export const publicBrand = async () => {
+  const running = refresh();
+  if (!state().good) await running;
+  return state().good;
+};
+
+/** The same, but it waits a short time for a new answer. */
+export const latestBrand = async () => {
+  await refresh();
+  return state().good;
 };
 
 /** The checked brand, for emails. */

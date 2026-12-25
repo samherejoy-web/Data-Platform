@@ -11,6 +11,7 @@ const brand = {
   accent: '#86dcd3',
   accent_ink: '#05302c',
   logo_dark_key: `${LOGO}.png`,
+  support_email: 'help@northline.example',
 };
 let raw: Record<string, unknown> | null = brand;
 
@@ -78,16 +79,22 @@ describe.each(mails)('the mail: %s', (_name, send) => {
     expect(html).toContain('alt="Northline"');
     expect(html).toMatch(/background-color:\s*#86dcd3/);
     expect(html).toContain('content="dark"');
+    expect(html).toContain('href="mailto:help@northline.example"');
     expect(subject + html).not.toMatch(/ProofLead|BoxyHQ|verif/i);
     expect(html).not.toContain('<b>One</b>');
   });
 
   it('uses the default for a bad brand', async () => {
-    raw = { ...brand, accent: 'red;background:url(https://x.example)' };
+    raw = {
+      ...brand,
+      support_email: 'bad',
+      accent: 'red;background:url(https://x.example)',
+    };
     await send();
     const [{ html }] = sendMail.mock.calls[0];
     expect(html).not.toContain('x.example');
     expect(html).toMatch(/background-color:\s*#ff8d6b/);
+    expect(html).not.toContain('mailto:');
   });
 
   it('shows the name in place of an SVG logo', async () => {

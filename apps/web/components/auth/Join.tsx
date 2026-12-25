@@ -1,4 +1,4 @@
-import { InputWithLabel, PasswordField } from '@/components/shared';
+import { Form, InputWithLabel, PasswordField } from '@/components/shared';
 import GoogleReCAPTCHA from '@/components/shared/GoogleReCAPTCHA';
 import { toast } from '@/components/ui/toast';
 import { maxLengthPolicies, passwordPolicies } from '@/lib/common';
@@ -56,7 +56,7 @@ const Join = ({ recaptchaSiteKey }: { recaptchaSiteKey: string | null }) => {
   });
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+    <Form formik={formik} className="space-y-4">
       <InputWithLabel
         type="text"
         label={t('name')}
@@ -105,7 +105,7 @@ const Join = ({ recaptchaSiteKey }: { recaptchaSiteKey: string | null }) => {
         {t('create-account')}
       </SubmitButton>
       <AgreeMessage text={t('create-account')} />
-    </form>
+    </Form>
   );
 };
 

@@ -8,7 +8,7 @@ import useTeamMembers, { type TeamMemberWithUser } from 'hooks/useTeamMembers';
 import { useTranslation } from 'next-i18next';
 import { useState } from 'react';
 
-/** The role of a member. It is a list only if the user can give the role that the member has. */
+/** The role of a member. It is a list if the user can change it. */
 const UpdateMemberRole = ({
   team,
   member,
@@ -24,7 +24,7 @@ const UpdateMemberRole = ({
   // The new role, until the server has an answer. After a refusal, the list goes back.
   const [chosen, setChosen] = useState<Role | null>(null);
 
-  if (!editable || !roles.some(({ id }) => id === member.role)) {
+  if (!editable) {
     return <>{roleName(member.role)}</>;
   }
 
@@ -53,6 +53,12 @@ const UpdateMemberRole = ({
       onChange={(event) => chosen || update(event.target.value as Role)}
       className="min-w-28"
     >
+      {/* The user can take this role away, but cannot give it back. */}
+      {!roles.some(({ id }) => id === member.role) && (
+        <option value={member.role} disabled>
+          {roleName(member.role)}
+        </option>
+      )}
       {roles.map(({ id, name }) => (
         <option value={id} key={id}>
           {name}

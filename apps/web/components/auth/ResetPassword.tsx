@@ -1,4 +1,4 @@
-import { InputWithLabel, PasswordField } from '@/components/shared';
+import { Form, InputWithLabel, PasswordField } from '@/components/shared';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
 import { maxLengthPolicies, passwordPolicies } from '@/lib/common';
@@ -51,7 +51,7 @@ const ResetPassword = ({ name }: { name: string | null }) => {
 
   return (
     <Card>
-      <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+      <Form formik={formik} className="space-y-4">
         {name !== null && (
           <InputWithLabel
             type="text"
@@ -89,7 +89,7 @@ const ResetPassword = ({ name }: { name: string | null }) => {
         <SubmitButton busy={formik.isSubmitting}>
           {t('reset-password')}
         </SubmitButton>
-      </form>
+      </Form>
     </Card>
   );
 };

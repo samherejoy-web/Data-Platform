@@ -8,6 +8,7 @@ import {
   Hr,
   Html,
   Img,
+  Link,
   Preview,
   Section,
   Text,
@@ -107,6 +108,17 @@ const EmailLayout = ({
           <Hr style={{ borderColor: LINE, margin: '20px 0 12px' }} />
           <Text style={{ color: MUTED, fontSize: 13, margin: 0 }}>
             {brand.name}
+            {brand.supportEmail && (
+              <>
+                {' · '}
+                <Link
+                  href={`mailto:${brand.supportEmail}`}
+                  style={{ color: MUTED, textDecoration: 'underline' }}
+                >
+                  {brand.supportEmail}
+                </Link>
+              </>
+            )}
           </Text>
         </Container>
       </Body>

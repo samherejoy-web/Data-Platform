@@ -1,6 +1,11 @@
 import http from 'node:http';
 import { checkBrand } from '@/components/shell/BrandProvider';
-import { publicBrand } from '@/lib/brand';
+import {
+  currentBrand,
+  forgetBrand,
+  latestBrand,
+  publicBrand,
+} from '@/lib/brand';
 import { closeLimits } from '@/lib/limits';
 import { close, listen } from './core/support';
 import { call, route } from './support';
@@ -19,6 +24,7 @@ let answer: (url: string, res: http.ServerResponse) => void;
 let now: number;
 
 beforeEach(async () => {
+  forgetBrand();
   asked = [];
   answer = (_url, res) => res.end(JSON.stringify(northline));
   core = http.createServer((req, res) => {
@@ -26,13 +32,13 @@ beforeEach(async () => {
     answer(req.url as string, res);
   });
   process.env.PL_CORE_URL = `http://127.0.0.1:${await listen(core)}`;
-  // Each test starts after the end of the cache of the test before.
-  now = (now ?? Date.now()) + 60_000;
+  now = Date.now();
   jest.spyOn(Date, 'now').mockImplementation(() => now);
 });
 
 afterEach(async () => {
   jest.restoreAllMocks();
+  core.closeAllConnections();
   await close(core);
 });
 afterAll(closeLimits);
@@ -57,12 +63,12 @@ describe('the public brand', () => {
     expect(await publicBrand()).toEqual(northline);
   });
 
-  it('has a short cache', async () => {
+  it('asks one time for many visitors, and again after a short time', async () => {
     await Promise.all([publicBrand(), publicBrand()]);
     await publicBrand();
     expect(asked).toHaveLength(1);
     now += 5001;
-    await publicBrand();
+    await Promise.all([latestBrand(), latestBrand()]);
     expect(asked).toHaveLength(2);
   });
 
@@ -70,13 +76,62 @@ describe('the public brand', () => {
     ['an error', (res: http.ServerResponse) => res.writeHead(500).end('{}')],
     ['a wrong text', (res: http.ServerResponse) => res.end('<html>')],
     ['a wrong value', (res: http.ServerResponse) => res.end('null')],
-    ['no answer', (res: http.ServerResponse) => res.destroy()],
+    ['no connection', (res: http.ServerResponse) => res.destroy()],
   ])('is the default after %s', async (_name, reply) => {
     answer = (_url, res) => reply(res);
     expect(checkBrand(await publicBrand()).name).toBe('ProofLead');
     // A page must not wait again for a service that is down.
     await publicBrand();
     expect(asked).toHaveLength(1);
+  });
+
+  it('keeps the last good brand after a failure', async () => {
+    await publicBrand();
+    answer = (_url, res) => res.writeHead(500).end('{}');
+    for (let i = 0; i < 3; i++) {
+      now += 5001;
+      expect(await latestBrand()).toEqual(northline);
+    }
+    expect(asked).toHaveLength(4);
+  });
+
+  it('gives the old brand immediately, and the new one after that', async () => {
+    await publicBrand();
+    const next = { ...northline, product_name: 'Southline' };
+    answer = (_url, res) => res.end(JSON.stringify(next));
+    now += 5001;
+    expect(await publicBrand()).toEqual(northline);
+    expect(await latestBrand()).toEqual(next);
+    expect(await publicBrand()).toEqual(next);
+    expect(asked).toHaveLength(2);
+  });
+
+  describe('with a core service that never answers', () => {
+    // The clock of the brand does not move in these tests.
+    const timeOf = async (work: () => Promise<unknown>) => {
+      const start = performance.now();
+      await work();
+      return performance.now() - start;
+    };
+
+    it('waits a short time for the first brand, and only one time', async () => {
+      answer = () => {};
+      expect(await timeOf(publicBrand)).toBeLessThan(900);
+      expect(await timeOf(publicBrand)).toBeLessThan(100);
+      expect(checkBrand(await publicBrand()).name).toBe('ProofLead');
+      expect(asked).toHaveLength(1);
+    });
+
+    it('does not wait for pages and emails when it had a brand', async () => {
+      await publicBrand();
+      answer = () => {};
+      now += 5001;
+      expect(await timeOf(publicBrand)).toBeLessThan(100);
+      expect((await currentBrand()).name).toBe('Northline');
+      const reply = await call(route('brand/index'), {});
+      expect(reply.json.data).toEqual(northline);
+      expect(asked).toHaveLength(2);
+    });
   });
 });
 

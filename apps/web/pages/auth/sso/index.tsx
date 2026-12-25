@@ -1,7 +1,7 @@
 import Separator from '@/components/auth/Separator';
 import SubmitButton from '@/components/auth/SubmitButton';
 import { AuthLayout } from '@/components/layouts';
-import { InputWithLabel, Loading } from '@/components/shared';
+import { Form, InputWithLabel, Loading } from '@/components/shared';
 import { buttonClass } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
@@ -54,7 +54,7 @@ const SSO: NextPageWithLayout<
 
   return (
     <Card>
-      <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+      <Form formik={formik} className="space-y-4">
         <InputWithLabel
           type="email"
           label={t('email')}
@@ -68,7 +68,7 @@ const SSO: NextPageWithLayout<
         <SubmitButton busy={formik.isSubmitting}>
           {t('continue-with-saml-sso')}
         </SubmitButton>
-      </form>
+      </Form>
       <Separator />
       <div className="space-y-2.5">
         <Link href="/auth/login" className={buttonClass('secondary', 'w-full')}>

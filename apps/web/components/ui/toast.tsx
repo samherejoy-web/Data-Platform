@@ -43,9 +43,22 @@ const show = (message: string, error: boolean) =>
     { duration: error ? Infinity : 6000 }
   );
 
+// The errors that are open now.
+const errors = new Set<string>();
+
 export const toast = {
-  success: (message: string) => show(message, false),
-  error: (message: string) => show(message, true),
+  success: (message: string) => {
+    toast.clearErrors();
+    show(message, false);
+  },
+  error: (message: string) => {
+    errors.add(show(message, true));
+  },
+  /** The next try and the next page start without the old errors. */
+  clearErrors: () => {
+    errors.forEach((id) => hotToast.dismiss(id));
+    errors.clear();
+  },
 };
 
 /** Put it one time in the page, inside BrandProvider. */

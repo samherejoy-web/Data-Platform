@@ -2,6 +2,7 @@ export { default as Alert } from './Alert';
 export { default as ConfirmAction } from './ConfirmAction';
 export { default as CopyToClipboardButton } from './CopyToClipboardButton';
 export { default as Error } from './Error';
+export { default as Form } from './Form';
 export { default as InputWithCopyButton } from './InputWithCopyButton';
 export { default as InputWithLabel } from './InputWithLabel';
 export { default as LetterAvatar } from './LetterAvatar';

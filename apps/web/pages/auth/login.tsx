@@ -6,6 +6,7 @@ import SubmitButton from '@/components/auth/SubmitButton';
 import { AuthLayout } from '@/components/layouts';
 import {
   Alert,
+  Form,
   InputWithLabel,
   Loading,
   PageTitle,
@@ -109,7 +110,7 @@ const Login: NextPageWithLayout<
         )}
 
         {authProviders.credentials && (
-          <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+          <Form formik={formik} className="space-y-4">
             <InputWithLabel
               type="email"
               label={t('email')}
@@ -147,7 +148,7 @@ const Login: NextPageWithLayout<
               {t('sign-in')}
             </SubmitButton>
             <AgreeMessage text={t('sign-in')} />
-          </form>
+          </Form>
         )}
 
         {(authProviders.email || authProviders.saml) && (

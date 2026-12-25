@@ -11,11 +11,10 @@ import '../styles/tokens.css';
 import '../styles/sso-library.css';
 import { AccountLayout } from '@/components/layouts';
 import { BrandProvider, useBrand } from '@/components/shell/BrandProvider';
-import { Toaster } from '@/components/ui/toast';
+import { Toaster, toast } from '@/components/ui/toast';
 import type { RawBrand } from '@/lib/brand';
 import { letterIcon } from '@/lib/letter-icon';
 
-// `brand` is undefined if this render has no answer about it, and null if the brand is the default.
 type Props = AppPropsWithLayout & { brand?: RawBrand };
 
 const BrandHead = () => {
@@ -33,22 +32,27 @@ const BrandHead = () => {
   );
 };
 
-function MyApp({ Component, pageProps, brand: given }: Props) {
+function MyApp({ Component, pageProps, router, brand: first }: Props) {
   const { session, ...props } = pageProps;
-  const [brand, setBrand] = useState(given);
+  const [brand, setBrand] = useState(first);
 
   useEffect(() => {
-    if (given !== undefined) setBrand(given);
-  }, [given]);
-
-  useEffect(() => {
-    if (brand !== undefined) return;
-    // The server made this page during the build, for example the 404 page.
+    // The page can have an old brand, or no brand if the build made it.
     fetch('/api/brand')
       .then((response) => response.json())
-      .then(({ data }) => setBrand(data ?? null))
-      .catch(() => setBrand(null));
-  }, [brand]);
+      .then(({ data }) => {
+        if (data)
+          setBrand((old) =>
+            JSON.stringify(old) === JSON.stringify(data) ? old : data
+          );
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    router.events.on('routeChangeStart', toast.clearErrors);
+    return () => router.events.off('routeChangeStart', toast.clearErrors);
+  }, [router.events]);
 
   const getLayout =
     Component.getLayout || ((page) => <AccountLayout>{page}</AccountLayout>);

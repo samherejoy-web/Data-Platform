@@ -1,4 +1,4 @@
-import { InputWithCopyButton, InputWithLabel } from '@/components/shared';
+import { Form, InputWithCopyButton, InputWithLabel } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
@@ -89,7 +89,7 @@ const CreateForm = ({
   });
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate>
+    <Form formik={formik}>
       <InputWithLabel
         label={t('name')}
         name="name"
@@ -109,7 +109,7 @@ const CreateForm = ({
           {t('create-api-key')}
         </Button>
       </div>
-    </form>
+    </Form>
   );
 };
 

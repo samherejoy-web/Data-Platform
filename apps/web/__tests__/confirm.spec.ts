@@ -248,6 +248,19 @@ it('the sign-in with a link keeps the password of a confirmed account', async ()
   expect(await login(email, 'the-owner-password')).toBe(200);
 });
 
+it('two equal requests at the same time use a link one time', async () => {
+  for (let i = 0; i < 5; i++) {
+    const email = newEmail();
+    await join(email, 'the-owner-password');
+    const [token] = await tokens(email, 1);
+    const next = await Promise.all([open(token), open(token)]);
+    expect(next.sort()).toEqual([
+      '/auth/login?error=token-not-found',
+      '/auth/login?success=email-confirmed',
+    ]);
+  }
+});
+
 it('two links of one person can open at the same time', async () => {
   for (let i = 0; i < 10; i++) {
     const email = newEmail();

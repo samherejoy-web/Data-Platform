@@ -1,5 +1,6 @@
 import {
   ConfirmAction,
+  Form,
   InputWithCopyButton,
   InputWithLabel,
 } from '@/components/shared';
@@ -89,7 +90,7 @@ const InviteViaLink = ({ team }: { team: Team }) => {
           </Button>
         </>
       ) : (
-        <form onSubmit={formik.handleSubmit} noValidate>
+        <Form formik={formik}>
           <h3 className="mb-3 font-semibold">{t('invite-via-link')}</h3>
           <div className="space-y-3">
             <InputWithLabel
@@ -118,7 +119,7 @@ const InviteViaLink = ({ team }: { team: Team }) => {
           >
             {t('create-link')}
           </Button>
-        </form>
+        </Form>
       )}
       <ConfirmAction
         open={deleting}

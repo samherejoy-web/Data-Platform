@@ -1,5 +1,6 @@
 import {
   Error as ErrorMessage,
+  Form,
   InputWithLabel,
   Loading,
   PasswordField,
@@ -83,7 +84,7 @@ const JoinWithInvitation = ({
   if (!invitation) return <Loading />;
 
   return (
-    <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+    <Form formik={formik} className="space-y-4">
       <InputWithLabel
         type="text"
         label={t('name')}
@@ -131,7 +132,7 @@ const JoinWithInvitation = ({
         {t('create-account')}
       </SubmitButton>
       <AgreeMessage text={t('create-account')} />
-    </form>
+    </Form>
   );
 };
 

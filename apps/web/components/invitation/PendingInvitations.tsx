@@ -48,13 +48,14 @@ const PendingInvitations = ({ team }: { team: Team }) => {
         rowKey={({ id }) => id}
         columns={[
           {
+            wrap: true,
             key: 'email',
             header: t('email'),
             cell: ({ email }) =>
               email && (
                 <span className="flex items-center gap-2">
                   <LetterAvatar name={email} />
-                  <span className="truncate">{email}</span>
+                  <span>{email}</span>
                 </span>
               ),
           },

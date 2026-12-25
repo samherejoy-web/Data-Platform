@@ -1,7 +1,7 @@
 import OtherPage from '@/components/auth/OtherPage';
 import SubmitButton from '@/components/auth/SubmitButton';
 import { AuthLayout } from '@/components/layouts';
-import { InputWithLabel } from '@/components/shared';
+import { Form, InputWithLabel } from '@/components/shared';
 import GoogleReCAPTCHA from '@/components/shared/GoogleReCAPTCHA';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
@@ -51,7 +51,7 @@ const ForgotPassword: NextPageWithLayout<
   return (
     <>
       <Card>
-        <form onSubmit={formik.handleSubmit} noValidate className="space-y-4">
+        <Form formik={formik} className="space-y-4">
           <InputWithLabel
             type="email"
             label={t('email')}
@@ -70,7 +70,7 @@ const ForgotPassword: NextPageWithLayout<
           <SubmitButton busy={formik.isSubmitting}>
             {t('email-password-reset-link')}
           </SubmitButton>
-        </form>
+        </Form>
       </Card>
       <OtherPage
         question={t('already-have-an-account')}
