@@ -16,7 +16,7 @@ import { toast } from '@/components/ui/toast';
 import { reloadCore, useCore } from '@/lib/admin/data';
 import { type FieldRow, switches, typeLabel } from '@/lib/admin/fields';
 import { showTime } from '@/lib/admin/format';
-import { core, textOf } from '@/lib/admin/request';
+import { RequestError, core, isConflict, textOf } from '@/lib/admin/request';
 import { AdminPage, LoadError } from './AdminPage';
 import { FieldDialog } from './FieldForm';
 import { StaffConfirm } from './StaffConfirm';
@@ -193,9 +193,21 @@ const ActiveFields = ({
           const { id, version } = archiving as FieldRow;
           try {
             await core(`/fields/${id}/archive`, 'POST', { version, reason });
-          } finally {
+          } catch (problem) {
+            const now = (await core<FieldRow[]>(path)).find(
+              (field) => field.id === id
+            );
             await reload();
+            if (!isConflict(problem) || !now) throw problem;
+            // The reason stays. The next try uses the version that the person sees now.
+            setArchiving(now);
+            throw new RequestError(
+              409,
+              'version_conflict',
+              'Someone changed this field. The list shows the new version now. Archive it again if this is still correct.'
+            );
           }
+          await reload();
           toast.success('The field is in the archive.');
         }}
       />

@@ -105,8 +105,8 @@ const Details = ({
   </Dialog>
 );
 
-// At the last page the button keeps its focus, so it is not `disabled`.
-const PageButton = ({
+// A click can turn the button off. It keeps its focus then, so it is not `disabled`.
+const QuietButton = ({
   label,
   off,
   onClick,
@@ -147,7 +147,8 @@ const Log = ({
     pathOf(base, filter, cursors[cursors.length - 1])
   );
   const filtered = Object.values(filter).some(Boolean);
-  const next = data?.next_cursor ?? null;
+  // After an error, `data` is the page before.
+  const next = error || isValidating ? null : data?.next_cursor;
 
   const change =
     (name: keyof Filter) => (event: { target: { value: string } }) => {
@@ -191,6 +192,7 @@ const Log = ({
             <Input
               {...props}
               type="date"
+              max="9999-12-30"
               value={filter.first}
               onChange={change('first')}
             />
@@ -201,20 +203,20 @@ const Log = ({
             <Input
               {...props}
               type="date"
+              max="9999-12-30"
               value={filter.last}
               onChange={change('last')}
             />
           )}
         </Field>
-        <Button
-          disabled={!filtered}
+        <QuietButton
+          label="Clear the filter"
+          off={!filtered}
           onClick={() => {
             setFilter(noFilter);
             setCursors([]);
           }}
-        >
-          Clear the filter
-        </Button>
+        />
       </div>
       <DataTable
         label={label}
@@ -256,15 +258,15 @@ const Log = ({
       />
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p role="status">{`Page ${cursors.length + 1}`}</p>
-        <PageButton
+        <QuietButton
           label="Newer"
           off={!cursors.length}
           onClick={() => setCursors(cursors.slice(0, -1))}
         />
-        <PageButton
+        <QuietButton
           label="Older"
           // The next page starts after the rows on the screen, so wait for them.
-          off={!next || isValidating}
+          off={!next}
           onClick={() => next && setCursors([...cursors, next])}
         />
       </div>

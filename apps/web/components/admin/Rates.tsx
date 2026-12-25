@@ -16,15 +16,18 @@ import {
   type RateCard,
   type RateForm,
   type RateVersion,
+  activeOf,
   cardOf,
   changesOfCards,
   formOf,
+  planOf,
   rates,
   stateOfVersions,
 } from '@/lib/admin/rates';
 import { core, textOf } from '@/lib/admin/request';
 import { AdminPage, Conflict, LoadError } from './AdminPage';
 import { StaffConfirm } from './StaffConfirm';
+import { useUnsaved } from './useUnsaved';
 
 const nothing = { emails: 0, mobiles: 0, other_phones: 0, companies: 0 };
 const MOBILE = '1,000 records with a mobile phone';
@@ -53,11 +56,6 @@ const costsOf = (card: RateCard, plan: string) =>
   );
 
 const loadVersions = () => core<RateVersion[]>('/rates');
-
-const activeOf = (versions: RateVersion[]) => {
-  const states = stateOfVersions(versions);
-  return versions.find(({ id }) => states[id] === 'active');
-};
 
 /** True if the two lists have the same versions. A version never changes, so its ID is enough. */
 const sameVersions = (a: RateVersion[], b: RateVersion[]) =>
@@ -265,6 +263,8 @@ const Editor = ({
   // The versions that the person saw. A different list at the save is a conflict.
   const [base, setBase] = useState(first);
   const active = activeOf(base);
+  // A planned version can start while the page is open. That is a conflict too.
+  const [seenId, setSeenId] = useState(active!.id);
   const [form, setForm] = useState(() => formOf(active!.card));
   const [later, setLater] = useState(false);
   const [time, setTime] = useState('');
@@ -293,9 +293,19 @@ const Editor = ({
     [first]
   );
 
+  const isConflict = (versions: RateVersion[]) =>
+    !sameVersions(versions, base) || activeOf(versions)?.id !== seenId;
+
+  useUnsaved(
+    JSON.stringify(cardOf(form).card) !==
+      JSON.stringify(cardOf(formOf(active!.card)).card)
+  );
+
   const start = (versions: RateVersion[]) => {
+    const { id, card } = activeOf(versions)!;
     setBase(versions);
-    setForm(formOf(activeOf(versions)!.card));
+    setSeenId(id);
+    setForm(formOf(card));
     setLater(false);
     setTime('');
     setErrors({});
@@ -318,14 +328,14 @@ const Editor = ({
     setProblem('');
     setConflict(false);
     const { card, errors } = cardOf(form);
-    if (later && !time) errors.start = 'Give a day and a time.';
+    if (later && !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(time))
+      errors.start = 'Give a day and a time.';
     setErrors(errors);
     if (!card || errors.start) return;
-    const changes = changesOfCards(active!.card, card);
-    const waiting = Object.values(stateOfVersions(base)).includes('later');
-    // The same rates again make sense only if they replace a later version.
-    if (!changes.length && !waiting) {
-      setProblem('No rate is different.');
+    const startsAt = later ? `${time}:00Z` : null;
+    const { before, changes, next } = planOf(base, card, startsAt);
+    if (before && !changes.length) {
+      setProblem('No rate is different at the start time.');
       return;
     }
     setBusy(true);
@@ -334,18 +344,25 @@ const Editor = ({
         loadVersions(),
         costsOf(card, 'free'),
       ]);
-      if (!sameVersions(versions, base)) {
+      if (isConflict(versions)) {
         setConflict(true);
         return;
       }
       const cost = costs[examples.findIndex(({ name }) => name === MOBILE)];
-      const startsAt = later ? `${time}:00Z` : null;
       setReview({
         card,
         startsAt,
         lines: [
           startsAt ? `Starts on ${showTime(startsAt)}.` : 'Starts now.',
-          ...(changes.length ? changes : ['The same rates as now.']),
+          ...(before && before.id !== seenId
+            ? [`Compared with the rates from ${showTime(before.starts_at)}:`]
+            : []),
+          ...changes,
+          ...(next
+            ? [
+                `Other rates start on ${showTime(next.starts_at)}. They replace all of these rates.`,
+              ]
+            : []),
           `${MOBILE}: ${showNumber(cost.active_credits)} credits now, ` +
             `${showNumber(cost.new_credits)} credits with the new rates.`,
         ],
@@ -359,14 +376,20 @@ const Editor = ({
 
   const save = async (reason: string) => {
     const { card, startsAt } = review!;
-    // The dialog can be open for a long time.
-    if (!sameVersions(await loadVersions(), base)) {
+    // The dialog can be open for a long time. A colleague can still save between this check and the
+    // next request. The core service does not check that, but the history shows both versions.
+    if (isConflict(await loadVersions())) {
       setConflict(true);
       return;
     }
     await core('/rates', 'POST', { card, reason, starts_at: startsAt });
     toast.success('The rates are saved.');
-    start(await loadVersions());
+    try {
+      start(await loadVersions());
+    } catch {
+      // The save is good, so the dialog must not ask for one more try.
+      setProblem('The rates are saved, but the list is old. Reload the page.');
+    }
   };
 
   return (

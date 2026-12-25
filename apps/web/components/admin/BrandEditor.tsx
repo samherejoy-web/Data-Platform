@@ -31,6 +31,7 @@ import {
 } from '@/lib/admin/request';
 import { AdminPage, Conflict, LoadError } from './AdminPage';
 import { StaffConfirm } from './StaffConfirm';
+import { useUnsaved } from './useUnsaved';
 
 // Only staff can read the files of a draft.
 const DRAFT_ASSETS = '/api/core/v1/admin/brand/assets';
@@ -109,13 +110,18 @@ const Upload = ({
   onError: (text: string) => void;
 }) => {
   const [busy, setBusy] = useState(false);
+  // For a screen reader. The focus is not on the field when the upload ends.
+  const [status, setStatus] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const upload = async (file: File) => {
     setBusy(true);
+    setStatus('The upload runs.');
     try {
       onKey((await uploadAsset(file)).key);
+      setStatus('The file is uploaded.');
     } catch (problem) {
       onError(textOf(problem));
+      setStatus(`${label}: ${textOf(problem)}`);
     } finally {
       setBusy(false);
       // The same file can be sent again after a correction.
@@ -124,6 +130,9 @@ const Upload = ({
   };
   return (
     <div>
+      <p role="status" className="sr-only">
+        {status}
+      </p>
       <Field
         label={label}
         hint={
@@ -175,8 +184,10 @@ const Upload = ({
 
 /** Only samples. The controls do nothing, so the keyboard does not stop at them. */
 const Preview = ({ values }: { values: BrandValues }) => {
+  const shown = checkBrand(values);
   const pairIsUsed =
-    checkBrand(values).accent === values.accent.trim().toLowerCase();
+    shown.accent === values.accent.toLowerCase() &&
+    shown.accentInk === values.accent_ink.toLowerCase();
   return (
     <Card title="Preview">
       {!pairIsUsed && (
@@ -227,6 +238,7 @@ const Editor = ({
   const [failures, setFailures] = useState(0);
   const area = useRef<HTMLDivElement>(null);
   const changed = JSON.stringify(values) !== JSON.stringify(valuesOf(present));
+  useUnsaved(changed);
 
   useEffect(() => {
     if (failures)
@@ -259,6 +271,25 @@ const Editor = ({
     if (next) start(next);
   };
 
+  /** Publishes a brand, and then loads the new state. */
+  const change = async (path: string, done: string, body?: object) => {
+    try {
+      await core(path, 'POST', body);
+    } catch (error) {
+      if (!isConflict(error)) throw error;
+      // The page has the button for this, and the dialog closes.
+      setConflict(true);
+      return;
+    }
+    toast.success(done);
+    try {
+      await load();
+    } catch {
+      // The change is good, so the dialog must not ask for one more try.
+      setProblem(`${done} This page is old. Reload it.`);
+    }
+  };
+
   const reload = async () => {
     try {
       await load();
@@ -270,6 +301,7 @@ const Editor = ({
   };
 
   const save = async () => {
+    const sent = values;
     setBusy(true);
     setErrors({});
     setProblem('');
@@ -277,11 +309,13 @@ const Editor = ({
     toast.clearErrors();
     try {
       const draft = await core<BrandRow>('/brand/draft', 'PUT', {
-        ...values,
+        ...sent,
         version: base.draft?.version ?? null,
       });
       const next = { ...base, draft };
-      start(next);
+      setBase(next);
+      // A person can type, or an upload can end, while the save runs. Those changes stay.
+      setValues((now) => (now === sent ? valuesOf(draft) : now));
       await onOverview(next);
       toast.success('The draft is saved.');
     } catch (error) {
@@ -462,13 +496,11 @@ const Editor = ({
         title={`Publish ${present.product_name}`}
         description="All customers see this brand after some seconds. You can restore the old one."
         confirmLabel="Publish"
-        onConfirm={async () => {
-          await core('/brand/publish', 'POST', {
+        onConfirm={() =>
+          change('/brand/publish', 'The brand is published.', {
             version: base.draft?.version,
-          });
-          await load();
-          toast.success('The brand is published.');
-        }}
+          })
+        }
       />
       <StaffConfirm
         open={restoring !== null}
@@ -479,11 +511,12 @@ const Editor = ({
           (changed ? 'You lose the changes that are not saved.' : '')
         }
         confirmLabel="Restore"
-        onConfirm={async () => {
-          await core(`/brand/${restoring!.id}/restore`, 'POST');
-          await load();
-          toast.success('The old brand is published again.');
-        }}
+        onConfirm={() =>
+          change(
+            `/brand/${restoring!.id}/restore`,
+            'The old brand is published again.'
+          )
+        }
       />
     </div>
   );

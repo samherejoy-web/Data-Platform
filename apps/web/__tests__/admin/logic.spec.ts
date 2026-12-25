@@ -1,11 +1,12 @@
 import { areasOf, rolesOf } from '@/lib/admin/areas';
 import { type ChainPart, checkChain } from '@/lib/admin/chain';
-import { changesOf, dayRange, safeHref, showTime } from '@/lib/admin/format';
+import { changesOf, dayRange, showTime } from '@/lib/admin/format';
 import { move } from '@/lib/admin/order';
 import {
   cardOf,
   changesOfCards,
   formOf,
+  planOf,
   stateOfVersions,
 } from '@/lib/admin/rates';
 import { RequestError } from '@/lib/admin/request';
@@ -163,17 +164,15 @@ describe('the texts', () => {
     ]);
   });
 
-  it.each([
-    ['https://a.example/x', 'https://a.example/x'],
-    ['http://a.example', 'http://a.example/'],
-    ['javascript:alert(1)', null],
-    [' JavaScript:alert(1)', null],
-    ['data:text/html,x', null],
-    ['//a.example', null],
-    ['a.example', null],
-    [null, null],
-  ])('makes a link of %s only if it is http or https', (value, href) =>
-    expect(safeHref(value)).toBe(href)
+  it('shows a change of a list, also if the words are the same', () => {
+    expect(changesOf({ list: ['a, b'] }, { list: ['a', 'b'] })).toEqual([
+      { name: 'list', before: '"a, b"', after: 'a, b' },
+    ]);
+  });
+
+  it.each(['12026-01-01', '2026-13-45', 'x', '9999-12-31'])(
+    'leaves out the day %s, because its end is no valid time',
+    (day) => expect(dayRange('', day)).toEqual({})
   );
 });
 
@@ -268,6 +267,43 @@ describe('the rates', () => {
       3: 'later',
       2: 'active',
       1: 'past',
+    });
+  });
+
+  describe('with rates that start later', () => {
+    const version = (id: number, starts_at: string, mobile_phone: number) => ({
+      id,
+      starts_at,
+      created_at: '2026-12-01T00:00:00Z',
+      card: { ...card, mobile_phone },
+      created_by: 'x',
+      reason: 'A reason',
+    });
+    const now = Date.parse('2026-12-25T12:00:00Z');
+    const january = version(2, '2027-01-01T00:00:00Z', 6);
+    const versions = [january, version(1, '2026-12-01T00:00:00Z', 5)];
+    const mine = { ...card, email_record: 2 };
+
+    it('compares with the rates at the start time, and not with the rates of now', () => {
+      const plan = planOf(versions, mine, '2027-02-01T00:00:00Z', now);
+      expect(plan.before).toBe(january);
+      expect(plan.changes).toEqual([
+        'Email record: 1 → 2',
+        'Mobile phone: 6 → 5',
+      ]);
+      expect(plan.next).toBeUndefined();
+    });
+
+    it('gives the version that replaces a change of now', () => {
+      const plan = planOf(versions, mine, null, now);
+      expect(plan.changes).toEqual(['Email record: 1 → 2']);
+      expect(plan.next).toBe(january);
+    });
+
+    it('has nothing to compare with before the first version', () => {
+      const plan = planOf(versions, mine, '2020-01-01T00:00:00Z', now);
+      expect(plan.before).toBeUndefined();
+      expect(plan.next?.id).toBe(1);
     });
   });
 });

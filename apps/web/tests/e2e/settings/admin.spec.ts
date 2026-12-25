@@ -313,6 +313,26 @@ test.describe('fields', () => {
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(dialog).toBeHidden();
     expect((await orderOf(page))[0]).toBe(name);
+
+    // The same for the archive: the reason stays.
+    await action(page, name as string, 'Archive');
+    const question = page.getByRole('alertdialog');
+    await question.getByLabel('Reason').fill('Nobody uses it');
+    const [now] = await (
+      await page.request.get(`${core}/fields?entity=company`)
+    ).json();
+    const again = await page.request.patch(`${core}/fields/${field.id}`, {
+      headers: { origin },
+      data: { version: now.version, sortable: !now.sortable },
+    });
+    expect(again.status()).toBe(200);
+    await question.getByRole('button', { name: 'Archive' }).click();
+    await expect(question.getByRole('alert')).toContainText(
+      'Someone changed this field.'
+    );
+    await expect(question.getByLabel('Reason')).toHaveValue('Nobody uses it');
+    await question.getByRole('button', { name: 'Cancel' }).click();
+    await expect(question).toBeHidden();
   });
 
   test('the end of the second factor opens the security page', async ({
@@ -396,6 +416,24 @@ test('staff change the rates', async ({ page }) => {
   // The form shows the active rates again, and not the later ones.
   await expect(mobile).toHaveValue('6');
   await checkPage(page, 'rates-later');
+
+  // A version has all rates, so the later one also replaces a change of now.
+  const bounce = page.getByLabel('Time to report a bounce');
+  await bounce.fill('15');
+  await review.click();
+  await expect(question).toContainText(
+    'Other rates start on 2 Jan 2090, 03:04 UTC.'
+  );
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  // After the later version, the old amounts of this form are changes too.
+  await page.getByLabel('Start', { exact: true }).selectOption('later');
+  await time.fill('2091-01-01T00:00');
+  await review.click();
+  await expect(question).toContainText(
+    'Compared with the rates from 2 Jan 2090, 03:04 UTC'
+  );
+  await expect(question).toContainText('Mobile phone: 7 → 6');
+  await question.getByRole('button', { name: 'Cancel' }).click();
 
   await history.first().getByRole('button', { name: 'Delete' }).click();
   await question.getByRole('button', { name: 'Delete' }).click();
@@ -495,7 +533,47 @@ test('staff change the brand, and restore the old one', async ({
   await expect(name).toHaveValue('Northline Data');
   await page.getByRole('button', { name: 'Reload' }).click();
   await expect(name).toHaveValue('Northline');
-  await expect(page.getByLabel('Sender name')).toHaveValue('Colleague');
+  const sender = page.getByLabel('Sender name');
+  await expect(sender).toHaveValue('Colleague');
+
+  // A person types while the save runs.
+  await page.route('**/brand/draft', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue();
+  });
+  await sender.fill('Northline Team');
+  const answer = page.waitForResponse('**/brand/draft');
+  await page.getByRole('button', { name: 'Save the draft' }).click();
+  await name.fill('Northline Later');
+  await answer;
+  await expect(
+    page.getByText('You have changes that are not saved.')
+  ).toBeVisible();
+  await expect(name).toHaveValue('Northline Later');
+  await page.unroute('**/brand/draft');
+  await name.fill('Northline');
+  await expect(
+    page.getByText('Customers do not see this draft yet.')
+  ).toBeVisible();
+
+  // A colleague changes the draft before the publication.
+  const latest = (await (await page.request.get(`${core}/brand`)).json()).draft;
+  expect(latest.sender_name).toBe('Northline Team');
+  const third = await page.request.put(`${core}/brand/draft`, {
+    headers: { origin },
+    data: { ...values, version: latest.version, sender_name: 'Colleague two' },
+  });
+  expect(third.status()).toBe(200);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Publish' })
+    .click();
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'Someone changed this brand. Reload to see the new version.'
+  );
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await expect(sender).toHaveValue('Colleague two');
 
   await page.getByRole('button', { name: 'Publish' }).click();
   const question = page.getByRole('alertdialog');

@@ -178,6 +178,11 @@ export const useReorder = <T extends Item>({
       follow(id, y);
     }, 16);
     const onMove = (moved: globalThis.PointerEvent) => {
+      // The button came up outside the window, and no event told us.
+      if (!moved.buttons) {
+        onCancel();
+        return;
+      }
       y = moved.clientY;
       follow(id, y);
     };

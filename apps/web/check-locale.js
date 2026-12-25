@@ -31,6 +31,10 @@ files.forEach((file) => {
   if (file.parentPath.includes('node_modules')) {
     return;
   }
+  // Only staff see these pages, and their texts are in English.
+  if (file.parentPath.endsWith(path.join('components', 'admin'))) {
+    return;
+  }
 
   if (['.ts', '.tsx'].includes(path.extname(file.name).toLowerCase())) {
     const fileContent = fs.readFileSync(

@@ -133,13 +133,13 @@ export const changesOfCards = (old: RateCard | null, card: RateCard) => {
 
 export type VersionState = 'later' | 'active' | 'past';
 
+// The clock of the browser can be behind. No version is made after the time of the database.
+const presentTime = (versions: RateVersion[], now: number) =>
+  Math.max(now, ...versions.map(({ created_at }) => Date.parse(created_at)));
+
 /** `versions` has the last start time first, as the core service gives it. */
 export const stateOfVersions = (versions: RateVersion[], now = Date.now()) => {
-  // The clock of the browser can be behind. No version is made after the time of the database.
-  const time = Math.max(
-    now,
-    ...versions.map(({ created_at }) => Date.parse(created_at))
-  );
+  const time = presentTime(versions, now);
   const active = versions.findIndex(
     ({ starts_at }) => Date.parse(starts_at) <= time
   );
@@ -149,4 +149,31 @@ export const stateOfVersions = (versions: RateVersion[], now = Date.now()) => {
       i === active ? 'active' : active === -1 || i < active ? 'later' : 'past',
     ])
   ) as Record<number, VersionState>;
+};
+
+export const activeOf = (versions: RateVersion[]) => {
+  const states = stateOfVersions(versions);
+  return versions.find(({ id }) => states[id] === 'active');
+};
+
+/**
+ * What a new version does. A version has all rates, so it also sets back a change that starts
+ * before it. `before` is the version that it replaces, and `next` is the one that replaces it.
+ */
+export const planOf = (
+  versions: RateVersion[],
+  card: RateCard,
+  startsAt: string | null,
+  now = Date.now()
+) => {
+  const start = startsAt ? Date.parse(startsAt) : presentTime(versions, now);
+  const isBefore = ({ starts_at }: RateVersion) =>
+    Date.parse(starts_at) <= start;
+  const before = versions.find(isBefore);
+  const later = versions.filter((version) => !isBefore(version));
+  return {
+    before,
+    changes: changesOfCards(before?.card ?? null, card),
+    next: later[later.length - 1] as RateVersion | undefined,
+  };
 };

@@ -83,9 +83,10 @@ it('sends the mail to a person who has an account', async () => {
   const email = await known(null);
   await timed('auth/forgot-password', { email });
   await timed('auth/resend-email-token', { email });
-  expect(await mailsTo(email, 2)).toEqual([
-    expect.stringMatching(/^Reset your/),
+  // Each mail goes out after its answer, so the order is not fixed.
+  expect((await mailsTo(email, 2)).sort()).toEqual([
     expect.stringMatching(/^Confirm your/),
+    expect.stringMatching(/^Reset your/),
   ]);
 });
 

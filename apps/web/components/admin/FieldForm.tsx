@@ -1,5 +1,11 @@
 /* eslint-disable i18next/no-literal-string -- only staff see this, in English */
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type MutableRefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Alert } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -14,6 +20,7 @@ import {
 } from '@/lib/admin/fields';
 import { RequestError, core, isConflict, textOf } from '@/lib/admin/request';
 import { Conflict } from './AdminPage';
+import { useUnsaved } from './useUnsaved';
 
 type Entity = FieldRow['entity'];
 
@@ -41,11 +48,14 @@ const lines = (text: string) =>
 const Form = ({
   field: first,
   entity,
+  running,
   onSaved,
   onCancel,
 }: {
   field?: FieldRow;
   entity: Entity;
+  /** True while the save runs. */
+  running: MutableRefObject<boolean>;
   onSaved: (field: FieldRow) => Promise<unknown>;
   onCancel: () => void;
 }) => {
@@ -56,9 +66,12 @@ const Form = ({
   const [problem, setProblem] = useState('');
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
-  const running = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const label = useRef<HTMLInputElement>(null);
+
+  useUnsaved(
+    JSON.stringify(values) !== JSON.stringify(valuesOf(field, entity))
+  );
 
   // The first bad field gets the focus.
   useEffect(() => {
@@ -263,21 +276,27 @@ export const FieldDialog = ({
   field?: FieldRow;
   entity: Entity;
   onSaved: (field: FieldRow) => Promise<unknown>;
-}) => (
-  <Dialog
-    open={open}
-    onOpenChange={onOpenChange}
-    title={field ? `Edit ${field.label}` : 'Add a field'}
-  >
-    {/* The form starts new at each opening, because Radix removes it. */}
-    <Form
-      field={field}
-      entity={entity}
-      onCancel={() => onOpenChange(false)}
-      onSaved={async (saved) => {
-        await onSaved(saved);
-        onOpenChange(false);
-      }}
-    />
-  </Dialog>
-);
+}) => {
+  const running = useRef(false);
+  // The result is not known while the save runs, so the dialog stays open then.
+  const close = () => running.current || onOpenChange(false);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={close}
+      title={field ? `Edit ${field.label}` : 'Add a field'}
+    >
+      {/* The form starts new at each opening, because Radix removes it. */}
+      <Form
+        field={field}
+        entity={entity}
+        running={running}
+        onCancel={close}
+        onSaved={async (saved) => {
+          await onSaved(saved);
+          onOpenChange(false);
+        }}
+      />
+    </Dialog>
+  );
+};
