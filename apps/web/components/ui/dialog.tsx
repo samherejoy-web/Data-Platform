@@ -1,0 +1,74 @@
+import * as Radix from '@radix-ui/react-dialog';
+import { XMarkIcon } from '@heroicons/react/24/outline';
+import cn from 'classnames';
+import type { ReactNode } from 'react';
+import { useLayer } from '../shell/BrandProvider';
+
+export type DialogProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
+  /** The buttons at the end. */
+  footer?: ReactNode;
+  /** `alertdialog` is for a question. A click outside does not close it. */
+  role?: 'dialog' | 'alertdialog';
+  /** `side` is a panel at the left edge, for the navigation on a phone. */
+  placement?: 'center' | 'side';
+  closeLabel?: string;
+};
+
+export const Dialog = ({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+  role = 'dialog',
+  placement = 'center',
+  closeLabel = 'Close',
+}: DialogProps) => (
+  <Radix.Root open={open} onOpenChange={onOpenChange}>
+    <Radix.Portal container={useLayer()}>
+      <Radix.Overlay className="fixed inset-0 z-40 bg-black/65" />
+      <Radix.Content
+        role={role}
+        aria-modal="true"
+        // Without a description, Radix must not point to an element that does not exist.
+        {...(description ? {} : { 'aria-describedby': undefined })}
+        onInteractOutside={(event) => {
+          if (role === 'alertdialog') event.preventDefault();
+        }}
+        className={cn(
+          'fixed z-50 overflow-y-auto border-ln bg-p1 text-ink outline-none',
+          placement === 'center'
+            ? 'inset-x-0 top-1/2 mx-auto max-h-[92dvh] w-[min(440px,92vw)] -translate-y-1/2 rounded-[14px] border p-[22px]'
+            : 'inset-y-0 left-0 w-[min(300px,86vw)] border-r p-[18px]'
+        )}
+      >
+        <Radix.Title className="mb-3 pr-10 text-xl font-semibold leading-tight">
+          {title}
+        </Radix.Title>
+        {description && (
+          <Radix.Description className="mb-4 text-mut">
+            {description}
+          </Radix.Description>
+        )}
+        {children}
+        {footer && (
+          <div className="mt-5 flex flex-wrap justify-end gap-2">{footer}</div>
+        )}
+        {role === 'dialog' && (
+          <Radix.Close
+            aria-label={closeLabel}
+            className="absolute right-3.5 top-3.5 rounded-[7px] p-1.5 text-mut hover:bg-p2 hover:text-ink"
+          >
+            <XMarkIcon className="size-5" aria-hidden="true" />
+          </Radix.Close>
+        )}
+      </Radix.Content>
+    </Radix.Portal>
+  </Radix.Root>
+);
