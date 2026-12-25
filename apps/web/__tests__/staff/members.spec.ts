@@ -12,6 +12,7 @@ import {
   newCookie,
   post,
   sessionOf,
+  startSetup,
   staffCall,
   stateOf,
   wrongCode,
@@ -76,6 +77,21 @@ it('changes a role and records it', async () => {
   // The same role again changes nothing.
   expect((await change(id, { role: 'finance', reason })).status).toBe(200);
   expect(await eventsOf(id)).toHaveLength(1);
+});
+
+it('ends the second factor at a role change', async () => {
+  const { id } = await createStaffWithFactor('support');
+  const theirs = await activeCookie(id);
+  await change(id, { role: 'finance', reason });
+  expect(await stateOf(theirs)).toBe('needed');
+});
+
+it('ends the sessions when it enables a person without a second factor', async () => {
+  const { id } = await createStaff('support');
+  await change(id, { disabled: true, reason });
+  const old = await sessionCookie(id);
+  await change(id, { disabled: false, reason });
+  expect(await sessionOf(old)).toBeNull();
 });
 
 it('disables and enables a person', async () => {
@@ -205,7 +221,25 @@ describe('the reset of a second factor', () => {
     ]);
     const again = await sessionCookie(id);
     expect(await stateOf(again)).toBe('missing');
-    expect((await post('second-factor/start', again)).status).toBe(200);
+    const withoutPassword = await post('second-factor/start', again);
+    expect(withoutPassword.status).toBe(422);
+    expect((await startSetup(again)).status).toBe(200);
+  });
+
+  it('clears the lock and the wrong codes', async () => {
+    const { id } = await createStaffWithFactor('support');
+    await prisma.staffMember.update({
+      where: { userId: id },
+      data: {
+        failedAt: [new Date()],
+        lockedUntil: new Date(Date.now() + 60_000),
+      },
+    });
+    await reset(id, { reason });
+    expect(await memberOf(id)).toMatchObject({
+      failedAt: [],
+      lockedUntil: null,
+    });
   });
 
   it('of your own account needs a new code', async () => {
@@ -252,6 +286,10 @@ it('refuses each change of the history', async () => {
   await expect(prisma.$executeRaw`TRUNCATE "StaffEvent"`).rejects.toThrow(
     'cannot change'
   );
+  for (const table of ['"StaffMember"', '"User" CASCADE'])
+    await expect(prisma.$executeRawUnsafe(`TRUNCATE ${table}`)).rejects.toThrow(
+      'StaffMember cannot'
+    );
   expect(await eventsOf(id)).toHaveLength(1);
 });
 
@@ -277,11 +315,12 @@ it('a directory of a customer cannot delete the account of staff', async () => {
 });
 
 describe('npm run staff:grant', () => {
-  const grant = (...args: string[]) => {
+  const grant = (...args: string[]) => grantAs('Test Operator', ...args);
+  const grantAs = (operator: string, ...args: string[]) => {
     const run = spawnSync(
       'node',
       [path.join(__dirname, '../../scripts/staff-grant.mts'), ...args],
-      { encoding: 'utf8', env: { ...process.env, STAFF_NAME: 'Test Operator' } }
+      { encoding: 'utf8', env: { ...process.env, STAFF_NAME: operator } }
     );
     return { status: run.status, text: run.stdout + run.stderr };
   };
@@ -314,10 +353,46 @@ describe('npm run staff:grant', () => {
     ]);
   });
 
-  it('enables a disabled person, without the old second factor', async () => {
+  it('ends the sessions from before the grant', async () => {
+    const user = await confirmedUser();
+    const old = await sessionCookie(user.id);
+    expect(grant(user.email, 'support').status).toBe(0);
+    expect(await sessionOf(old)).toBeNull();
+    // Nobody with the old cookie can make the second factor.
+    expect((await startSetup(old)).status).toBe(404);
+    const before = await sessionCookie(user.id);
+    expect(grant(user.email, 'finance').status).toBe(0);
+    expect(await sessionOf(before)).toBeNull();
+  });
+
+  it('keeps the login of a person with a second factor', async () => {
+    const { id, email } = await createStaffWithFactor('support');
+    await prisma.user.update({
+      where: { id },
+      data: { emailVerified: new Date() },
+    });
+    const theirs = await activeCookie(id);
+    expect(grant(email, 'finance').status).toBe(0);
+    expect(await stateOf(theirs)).toBe('needed');
+  });
+
+  it('needs the name of the operator', async () => {
+    const user = await confirmedUser();
+    const { status, text } = grantAs(' ', user.email, 'support');
+    expect(status).toBe(1);
+    expect(text).toContain('STAFF_NAME');
+    expect(await eventsOf(user.id)).toEqual([]);
+  });
+
+  it('enables a disabled person, without the old second-factor session', async () => {
     const user = await confirmedUser();
     await prisma.staffMember.create({
-      data: { userId: user.id, role: 'support', disabledAt: new Date() },
+      data: {
+        userId: user.id,
+        role: 'support',
+        disabledAt: new Date(),
+        totpConfirmedAt: new Date(),
+      },
     });
     const theirs = await activeCookie(user.id);
     expect(grant(user.email, 'support').status).toBe(0);

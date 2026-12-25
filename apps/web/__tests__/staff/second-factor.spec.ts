@@ -1,3 +1,4 @@
+import { PrismaClient } from '@prisma/client';
 import signOut from 'pages/api/auth/custom-signout';
 import password from 'pages/api/password';
 import { hashPassword } from '@/lib/auth';
@@ -5,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { sessionCookie } from '../core/support';
 import { call } from '../support';
 import {
+  PASSWORD,
   activeCookie,
   codeNow,
   createStaff,
@@ -12,12 +14,12 @@ import {
   newCookie,
   post,
   sessionOf,
+  startSetup,
   stateOf,
   totp,
   wrongCode,
 } from './support';
 
-const START = 'second-factor/start';
 const CONFIRM = 'second-factor/confirm';
 const CHECK = 'second-factor/check';
 
@@ -44,7 +46,7 @@ describe('the setup', () => {
   it('starts, confirms, and gives the recovery codes one time', async () => {
     const user = await createStaff('support');
     const cookie = await sessionCookie(user.id);
-    const started = await post(START, cookie);
+    const started = await startSetup(cookie);
     expect(started.status).toBe(200);
     expect(started.headers['cache-control']).toBe('no-store');
     const { secret: text, qr } = started.json.data;
@@ -93,8 +95,8 @@ describe('the setup', () => {
     const { id } = await createStaff('support');
     const cookie = await sessionCookie(id);
     expect((await post(CONFIRM, cookie, { code: '123456' })).status).toBe(409);
-    const first = fromBase32((await post(START, cookie)).json.data.secret);
-    const second = fromBase32((await post(START, cookie)).json.data.secret);
+    const first = fromBase32((await startSetup(cookie)).json.data.secret);
+    const second = fromBase32((await startSetup(cookie)).json.data.secret);
     for (const code of [wrongCode(second), codeNow(first)]) {
       const reply = await post(CONFIRM, cookie, { code });
       expect(reply.status).toBe(422);
@@ -106,6 +108,48 @@ describe('the setup', () => {
     ).toBe(200);
   });
 
+  it('needs the password of the account', async () => {
+    const { id } = await createStaff('support');
+    const cookie = await sessionCookie(id);
+    const wrong = await startSetup(cookie, 'not-this-one');
+    expect(wrong.status).toBe(400);
+    expect(wrong.json.error.code).toBe('wrong_password');
+    const missing = await post('second-factor/start', cookie);
+    expect(missing.status).toBe(422);
+    expect(missing.json.error.fields.password).toBeTruthy();
+    expect((await memberOf(id)).totpSecretEnc).toBeNull();
+
+    await prisma.user.update({ where: { id }, data: { password: null } });
+    const none = await startSetup(cookie);
+    expect(none.status).toBe(409);
+    expect(none.json.error.message).toContain('Forgot your password?');
+    expect((await memberOf(id)).totpSecretEnc).toBeNull();
+  });
+
+  it('counts the wrong passwords', async () => {
+    const cookie = await sessionCookie((await createStaff('support')).id);
+    for (let i = 0; i < 10; i++)
+      expect((await startSetup(cookie, 'not-this-one')).status).toBe(400);
+    expect((await startSetup(cookie)).status).toBe(429);
+  });
+
+  it('refuses the old password after a change during the check', async () => {
+    const { id } = await createStaff('support');
+    const cookie = await sessionCookie(id);
+    const hash = await hashPassword('the-new-password');
+    let reply: ReturnType<typeof startSetup> | undefined;
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.user.update({ where: { id }, data: { password: hash } });
+        reply = startSetup(cookie);
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      },
+      { timeout: 10_000 }
+    );
+    expect((await reply!).status).toBe(400);
+    expect((await memberOf(id)).totpSecretEnc).toBeNull();
+  });
+
   it('cannot replace a second factor', async () => {
     const user = await createStaffWithFactor('support');
     const { totpSecretEnc } = await memberOf(user.id);
@@ -113,7 +157,7 @@ describe('the setup', () => {
       await sessionCookie(user.id),
       await activeCookie(user.id),
     ]) {
-      expect((await post(START, cookie)).status).toBe(409);
+      expect((await startSetup(cookie)).status).toBe(409);
       expect(
         (await post(CONFIRM, cookie, { code: codeNow(user.secret) })).status
       ).toBe(409);
@@ -124,7 +168,7 @@ describe('the setup', () => {
   it('confirms one time when two requests come together', async () => {
     const { id } = await createStaff('support');
     const cookies = [await sessionCookie(id), await sessionCookie(id)];
-    const secret = fromBase32((await post(START, cookies[0])).json.data.secret);
+    const secret = fromBase32((await startSetup(cookies[0])).json.data.secret);
     const replies = await Promise.all(
       cookies.map((cookie) => post(CONFIRM, cookie, { code: codeNow(secret) }))
     );
@@ -304,7 +348,7 @@ describe('the lock', () => {
     const { id } = await createStaff('support');
     const cookie = await sessionCookie(id);
     const start = async () =>
-      fromBase32((await post(START, cookie)).json.data.secret);
+      fromBase32((await startSetup(cookie)).json.data.secret);
     let secret = await start();
     for (let i = 0; i < 5; i++)
       await post(CONFIRM, cookie, { code: wrongCode(secret) });
@@ -380,17 +424,13 @@ describe('the end of the second factor', () => {
 
   it('comes with a password change, also for the session that stays', async () => {
     const { id } = await createStaffWithFactor('support');
-    await prisma.user.update({
-      where: { id },
-      data: { password: await hashPassword('the-old-password') },
-    });
     const cookie = await activeCookie(id);
     const other = await activeCookie(id);
     const reply = await call(password, {
       method: 'PUT',
       cookie,
       body: {
-        currentPassword: 'the-old-password',
+        currentPassword: PASSWORD,
         newPassword: 'the-new-password',
       },
     });
@@ -399,7 +439,7 @@ describe('the end of the second factor', () => {
     expect(await stateOf(other)).toBeUndefined();
   });
 
-  it('comes with disabledAt, and does not come back', async () => {
+  it('comes with disabledAt', async () => {
     const { id } = await createStaffWithFactor('support');
     const cookie = await activeCookie(id);
     await prisma.staffMember.update({
@@ -423,4 +463,77 @@ it('a session that ended during the check gets nothing', async () => {
   });
   expect((await reply!).status).toBe(401);
   expect((await memberOf(user.id)).lastStep).toBeNull();
+});
+
+describe('the clock of the database', () => {
+  // The clock of the web server is one day late.
+  const withLateServer = async <T>(work: () => Promise<T>) => {
+    jest.useFakeTimers({
+      now: Date.now() - 24 * HOURS,
+      // Only the date is not real.
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+    try {
+      return await work();
+    } finally {
+      jest.useRealTimers();
+    }
+  };
+
+  it('gives the time step and the 12 hours', async () => {
+    const user = await createStaffWithFactor('support');
+    const cookie = await sessionCookie(user.id);
+    const code = codeNow(user.secret);
+    const reply = await withLateServer(() => post(CHECK, cookie, { code }));
+    expect(reply.status).toBe(200);
+    const active = newCookie(reply);
+    const until = (await sessionOf(active))!.staffSession!.expiresAt;
+    expect(Math.abs(+until - Date.now() - 12 * HOURS)).toBeLessThan(10_000);
+    // An old row ends, although the server thinks that it is good.
+    const old = await activeCookie(user.id, new Date(Date.now() - 1000));
+    expect(await withLateServer(() => stateOf(old))).toBe('needed');
+  });
+
+  it('gives the lock', async () => {
+    const user = await createStaffWithFactor('support');
+    const cookie = await sessionCookie(user.id);
+    const code = wrongCode(user.secret);
+    await withLateServer(async () => {
+      for (let i = 0; i < 5; i++) await post(CHECK, cookie, { code });
+    });
+    const { lockedUntil } = await memberOf(user.id);
+    expect(Math.abs(+lockedUntil! - Date.now() - 0.25 * HOURS)).toBeLessThan(
+      10_000
+    );
+  });
+
+  it('gives the time of the history', async () => {
+    const { id } = await createStaff('support');
+    const client = new PrismaClient({
+      log: [{ emit: 'event', level: 'query' }],
+    });
+    const inserts: string[] = [];
+    client.$on('query', ({ query }) => {
+      if (query.startsWith('INSERT')) inserts.push(query);
+    });
+    const { at } = await client.staffEvent.create({
+      data: { actor: id, action: 'test', target: id },
+    });
+    await client.$disconnect();
+    expect(Math.abs(+at - Date.now())).toBeLessThan(10_000);
+    // Prisma must not send a time of its own.
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].split('RETURNING')[0]).not.toContain('"at"');
+  });
 });

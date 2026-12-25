@@ -1,5 +1,6 @@
 import { StaffRole } from '@prisma/client';
 import { z } from 'zod';
+import { maxLengthPolicies } from '../common';
 import { slugify } from '../server-common';
 import {
   teamName,
@@ -145,6 +146,13 @@ export const updateDirectorySchema = z.object({
 });
 
 export const idpLoginSchema = z.object({ code: z.string().min(1).max(200) });
+
+export const staffSetupSchema = z.object({
+  password: z
+    .string('Enter your password.')
+    .min(1, 'Enter your password.')
+    .max(maxLengthPolicies.password),
+});
 
 export const staffCodeSchema = z.object({
   code: z.string('Enter a code.').trim().min(1, 'Enter a code.').max(40),

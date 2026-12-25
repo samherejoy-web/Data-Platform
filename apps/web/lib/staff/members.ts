@@ -31,8 +31,12 @@ const asSuperadmin = async <T>(
   }
 };
 
-const endStaffSessions = (tx: Tx, userId: string) =>
-  tx.staffSession.deleteMany({ where: { session: { userId } } });
+// Ends the second factor of a person. Without a confirmed second factor, the login sessions end
+// too: a session from before could be stolen, and could make the second factor.
+const endAccess = (tx: Tx, userId: string, hasFactor: boolean) =>
+  hasFactor
+    ? tx.staffSession.deleteMany({ where: { session: { userId } } })
+    : tx.session.deleteMany({ where: { userId } });
 
 const getMember = async (tx: Tx, userId: string) => {
   const member = await tx.staffMember.findUnique({ where: { userId } });
@@ -62,7 +66,7 @@ export const changeMember = (
         ? { role: change.role }
         : { disabledAt: change.disabled ? await databaseTime(tx) : null },
     });
-    if (!isRole) await endStaffSessions(tx, userId);
+    await endAccess(tx, userId, Boolean(member.totpConfirmedAt));
     await tx.staffEvent.create({
       data: {
         actor: caller.userId,
@@ -97,6 +101,8 @@ export const resetSecondFactor = (
         totpConfirmedAt: null,
         lastStep: null,
         recoveryHashes: [],
+        failedAt: [],
+        lockedUntil: null,
       },
     });
     await tx.session.deleteMany({ where: { userId } });

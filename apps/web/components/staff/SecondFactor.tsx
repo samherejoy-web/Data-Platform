@@ -8,7 +8,7 @@ import type { StaffPageProps } from '@/lib/staff/guard';
 
 const FAILED = 'This did not work. Try again.';
 
-const post = async (name: string, body: object = {}) => {
+const post = async (name: string, body: object) => {
   const response = await fetch(`/api/staff/second-factor/${name}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -91,7 +91,12 @@ const CodeForm = ({
 const Setup = () => {
   const [setup, setSetup] = useState<{ secret: string; qr: string }>();
   const [codes, setCodes] = useState<string[]>();
+  const [password, setPassword] = useState('');
   const { busy, error, run } = useRequest();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (error) input.current?.focus();
+  }, [error]);
   const heading = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (codes) heading.current?.focus();
@@ -158,18 +163,34 @@ const Setup = () => {
       title="Set up the second factor"
       description={'You need it for all other staff pages.'}
     >
-      {error && (
-        <p role="alert" className="mb-3 text-no">
-          {error}
-        </p>
-      )}
-      <Button
-        variant="primary"
-        busy={busy}
-        onClick={() => run(async () => setSetup(await post('start')))}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            setSetup(await post('start', { password }));
+            setPassword('');
+          });
+        }}
+        className="grid max-w-sm gap-4"
       >
-        Start the setup
-      </Button>
+        <Field label="Your password" error={error}>
+          {(props) => (
+            <Input
+              {...props}
+              ref={input}
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+            />
+          )}
+        </Field>
+        <div>
+          <Button type="submit" variant="primary" busy={busy}>
+            Start the setup
+          </Button>
+        </div>
+      </form>
     </Card>
   );
 };

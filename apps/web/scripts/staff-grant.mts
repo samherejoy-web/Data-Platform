@@ -1,15 +1,18 @@
 // Gives a staff role to a person who has an account. This is the only way to make the first
 // superadmin. The person then sets up a second factor at /admin/security.
 //
-// Usage: npm run staff:grant -- <email> <role>
+// The person must sign in again after the first grant.
+//
+// Usage: STAFF_NAME=NAME npm run staff:grant -- <email> <role>
 // In the container: docker compose exec -e STAFF_NAME=NAME web node scripts/staff-grant.mts <email> <role>
 //
 // Node.js runs this file directly. It cannot load the files in lib/, because they have paths
 // without an extension.
-import { userInfo } from 'node:os';
 import { Prisma, PrismaClient, StaffRole } from '@prisma/client';
 
 const [email = '', role = ''] = process.argv.slice(2);
+// The history shows who ran the command.
+const operator = process.env.STAFF_NAME?.trim();
 const isRole = (value: string): value is StaffRole =>
   Object.keys(StaffRole).includes(value);
 
@@ -17,6 +20,7 @@ const grant = async (prisma: PrismaClient) => {
   if (!email || !isRole(role)) {
     return `Give an email and a role: ${Object.keys(StaffRole).join(', ')}`;
   }
+  if (!operator) return 'Set STAFF_NAME to your own name.';
   const user = await prisma.user.findUnique({
     where: { email: email.toLowerCase() },
   });
@@ -36,12 +40,15 @@ const grant = async (prisma: PrismaClient) => {
       create: { userId, role },
       update: { role, disabledAt: null },
     });
-    if (old?.disabledAt) {
+    // The same rule as endAccess in lib/staff/members.ts.
+    if (old?.totpConfirmedAt) {
       await tx.staffSession.deleteMany({ where: { session: { userId } } });
+    } else {
+      await tx.session.deleteMany({ where: { userId } });
     }
     await tx.staffEvent.create({
       data: {
-        actor: `command:${process.env.STAFF_NAME || userInfo().username}`,
+        actor: `command:${operator}`,
         action: 'granted',
         target: userId,
         before: old

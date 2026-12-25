@@ -58,13 +58,18 @@ test('staff set up the second factor', async ({ page }) => {
   const grant = spawnSync(
     'npm',
     ['run', '--silent', 'staff:grant', '--', staff.email, 'superadmin'],
-    { encoding: 'utf8' }
+    { encoding: 'utf8', env: { ...process.env, STAFF_NAME: 'Test' } }
   );
   expect(grant.stderr).toBe('');
   expect(grant.status).toBe(0);
 
   await signIn(page, staff);
   await page.goto('/admin/security');
+  const password = page.getByLabel('Your password');
+  await password.fill('not-this-one');
+  await page.getByRole('button', { name: 'Start the setup' }).click();
+  await expect(password).toHaveAttribute('aria-invalid', 'true');
+  await password.fill(staff.password);
   await page.getByRole('button', { name: 'Start the setup' }).click();
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible();
   // The policy of the page lets the picture load.
@@ -144,8 +149,36 @@ test('another person sees the page of an address that does not exist', async ({
   for (const path of ['/admin/security', '/admin/nothing'])
     expect(await read(path)).toEqual(missing);
 
-  const route = await read('/api/staff/nothing');
-  expect(route.status).toBe(404);
-  for (const path of ['/api/staff', '/api/staff/me', '/api/staff/members'])
-    expect(await read(path)).toEqual(route);
+  // The API has the same answer for a staff route and for an unknown address.
+  const request = async (path: string, method: string, data?: string) => {
+    const reply = await page.request.fetch(path, {
+      method,
+      data,
+      headers: { 'content-type': 'application/json' },
+    });
+    const headers = reply.headers();
+    delete headers.date;
+    return { status: reply.status(), headers, body: await reply.text() };
+  };
+  for (const [method, data] of [
+    ['GET'],
+    ['HEAD'],
+    ['OPTIONS'],
+    ['DELETE'],
+    ['POST', '{}'],
+    ['PATCH', '{}'],
+    ['POST', '{"bad'],
+  ]) {
+    const unknown = await request('/api/nothing/here', method, data);
+    expect(unknown.status).toBe(data === '{"bad' ? 400 : 404);
+    for (const path of [
+      '/api/staff',
+      '/api/staff/nothing',
+      '/api/staff/me',
+      '/api/staff/second-factor/start',
+      '/api/staff/members/x',
+      '/api/staff/members/x/reset',
+    ])
+      expect(await request(path, method, data)).toEqual(unknown);
+  }
 });

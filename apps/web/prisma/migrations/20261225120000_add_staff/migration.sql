@@ -12,7 +12,7 @@ CREATE TABLE "StaffMember" (
     "failedAt" TIMESTAMPTZ(3)[] DEFAULT ARRAY[]::TIMESTAMPTZ(3)[],
     "lockedUntil" TIMESTAMPTZ(3),
     "disabledAt" TIMESTAMPTZ(3),
-    "createdAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMPTZ(3) NOT NULL DEFAULT clock_timestamp(),
 
     CONSTRAINT "StaffMember_pkey" PRIMARY KEY ("userId")
 );
@@ -28,7 +28,7 @@ CREATE TABLE "StaffSession" (
 -- CreateTable
 CREATE TABLE "StaffEvent" (
     "id" SERIAL NOT NULL,
-    "at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "at" TIMESTAMPTZ(3) NOT NULL DEFAULT clock_timestamp(),
     "actor" TEXT NOT NULL,
     "action" TEXT NOT NULL,
     "target" TEXT NOT NULL,
@@ -45,7 +45,7 @@ ALTER TABLE "StaffMember" ADD CONSTRAINT "StaffMember_userId_fkey" FOREIGN KEY (
 -- AddForeignKey
 ALTER TABLE "StaffSession" ADD CONSTRAINT "StaffSession_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "Session"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- Rows of StaffEvent stay as they are.
+-- Rows of StaffEvent stay as they are. The owner of the table can still remove this trigger.
 CREATE FUNCTION "refuse_staff_event_change"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'Rows of StaffEvent cannot change';
@@ -75,3 +75,14 @@ CREATE TRIGGER "StaffMember_keep_one_superadmin"
 AFTER UPDATE OF "role", "disabledAt" OR DELETE ON "StaffMember"
 FOR EACH ROW WHEN (OLD."role" = 'superadmin' AND OLD."disabledAt" IS NULL)
 EXECUTE FUNCTION "keep_one_superadmin"();
+
+-- TRUNCATE starts no trigger for a row, so it gets its own rule.
+CREATE FUNCTION "refuse_staff_truncate"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'StaffMember cannot be empty';
+END
+$$;
+
+CREATE TRIGGER "StaffMember_no_truncate"
+BEFORE TRUNCATE ON "StaffMember"
+FOR EACH STATEMENT EXECUTE FUNCTION "refuse_staff_truncate"();

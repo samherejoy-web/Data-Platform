@@ -93,7 +93,7 @@ model StaffMember {
   failedAt        DateTime[] @default([]) @db.Timestamptz(3)
   lockedUntil     DateTime?  @db.Timestamptz(3)
   disabledAt      DateTime?  @db.Timestamptz(3)
-  createdAt       DateTime   @default(now()) @db.Timestamptz(3)
+  createdAt       DateTime   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
 
   // Restrict: staff access must end on purpose, and not together with an account.
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -107,10 +107,11 @@ model StaffSession {
   session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
-// The history of staff access. A trigger refuses each change of a row.
+// The history of staff access. A trigger refuses each change of a row. The database gives the time,
+// because now() here would use the clock of the web server.
 model StaffEvent {
   id     Int      @id @default(autoincrement())
-  at     DateTime @default(now()) @db.Timestamptz(3)
+  at     DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
   // A user ID, or "command:NAME" for scripts/staff-grant.mts.
   actor  String
   action String

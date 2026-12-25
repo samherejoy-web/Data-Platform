@@ -3,7 +3,9 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { renderSVG } from 'uqr';
 import { lockUser } from '../account';
 import app from '../app';
+import { verifyPassword } from '../auth';
 import { ApiError } from '../errors';
+import { limit, passwordWork } from '../limits';
 import { prisma } from '../prisma';
 import { rotateSession } from '../session';
 import { type Staff, databaseTime } from './guard';
@@ -28,12 +30,12 @@ const ACTIVE = 12 * 60 * MINUTE;
 // Locks the member, so that the requests of one person run one after the other. The account comes
 // first, because a password change locks it too. The time is from the database, after the wait.
 const lockMember = async (tx: Tx, userId: string) => {
-  await lockUser(tx, { id: userId });
+  const account = await lockUser(tx, { id: userId });
   await tx.$queryRaw`
     SELECT 1 FROM "StaffMember" WHERE "userId" = ${userId} FOR UPDATE`;
   const member = await tx.staffMember.findUnique({ where: { userId } });
   if (!member || member.disabledAt) throw new ApiError(404, 'Not found.');
-  return { member, now: await databaseTime(tx) };
+  return { member, password: account?.password, now: await databaseTime(tx) };
 };
 
 type Attempt = {
@@ -137,10 +139,39 @@ const activate = async (tx: Tx, req: NextApiRequest, now: Date) => {
   return send;
 };
 
-// Makes a new secret. It has no use until a code confirms it.
-export const startSetup = ({ userId }: Staff) =>
-  prisma.$transaction(async (tx) => {
-    const { member } = await lockMember(tx, userId);
+const wrongPassword = () => {
+  const message = 'This password is not correct.';
+  return new ApiError(400, message, 'wrong_password', { password: message });
+};
+
+// Makes a new secret. It has no use until a code confirms it. This needs the password, so a stolen
+// login session cannot make the second factor.
+export const startSetup = async (
+  req: NextApiRequest,
+  res: NextApiResponse,
+  { userId }: Staff,
+  password: string
+) => {
+  await limit(req, res, 'password', userId);
+  const { password: hash } = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { password: true },
+  });
+  if (!hash) {
+    throw new ApiError(
+      409,
+      'You have no password. Sign out and use "Forgot your password?" to make one.',
+      'no_password'
+    );
+  }
+  const correct = await passwordWork(req, 'password', userId, (address) =>
+    verifyPassword(password, hash, address)
+  );
+  if (!correct) throw wrongPassword();
+  return prisma.$transaction(async (tx) => {
+    const { member, password: current } = await lockMember(tx, userId);
+    // A different request changed the password during the check.
+    if (current !== hash) throw wrongPassword();
     if (member.totpConfirmedAt) {
       throw new ApiError(409, 'You have a second factor already.');
     }
@@ -155,6 +186,7 @@ export const startSetup = ({ userId }: Staff) =>
       qr: renderSVG(setupAddress(secret, app.name, user.email)),
     };
   });
+};
 
 export const confirmSetup = async (
   req: NextApiRequest,

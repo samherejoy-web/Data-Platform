@@ -1,4 +1,5 @@
 import type { StaffRole } from '@prisma/client';
+import { hashPassword } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { hashToken } from '@/lib/session-adapter';
 import { createUser, sessionCookie } from '../core/support';
@@ -12,8 +13,15 @@ export const guard = (): typeof import('@/lib/staff/guard') =>
   require('@/lib/staff/guard');
 /* eslint-enable */
 
+export const PASSWORD = 'the-old-password';
+let passwordHash: Promise<string> | undefined;
+
 export const createStaff = async (role: StaffRole) => {
   const user = await createUser();
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { password: await (passwordHash ??= hashPassword(PASSWORD)) },
+  });
   await prisma.staffMember.create({ data: { userId: user.id, role } });
   return user;
 };
@@ -68,6 +76,9 @@ export const staffCall = (
 
 export const post = (name: string, cookie: string, body: unknown = {}) =>
   staffCall(name, cookie, { method: 'POST', body });
+
+export const startSetup = (cookie: string, password: unknown = PASSWORD) =>
+  post('second-factor/start', cookie, { password });
 
 export const stateOf = async (cookie: string) =>
   (await staffCall('me', cookie)).json.data?.secondFactor;

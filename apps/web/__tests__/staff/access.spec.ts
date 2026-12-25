@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { prisma } from '@/lib/prisma';
 import { createUser, sessionCookie } from '../core/support';
-import { call, route } from '../support';
+import { type CallOptions, call, route } from '../support';
 import {
   activeCookie,
   createStaff,
@@ -56,29 +56,41 @@ it('gives 404 to each other person, for each staff page', async () => {
 });
 
 it('gives the same 404 to each other person, for each staff route', async () => {
-  const bodies = new Set<string>();
+  const replies = new Set<string>();
+  const add = async (name: string, options: CallOptions) => {
+    const { status, headers, body } = await call(route(name), options);
+    expect([name, options.method, status]).toEqual([name, options.method, 404]);
+    delete headers.date;
+    if (options.method !== 'HEAD')
+      replies.add(JSON.stringify({ headers, body }));
+  };
   for (const cookie of await strangers())
-    for (const name of [...filesOf('api/staff'), '[[...path]]'])
-      for (const method of ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS']) {
-        const reply = await call(route(`staff/${name}`), {
+    for (const name of [
+      ...filesOf('api/staff').map((file) => `staff/${file}`),
+      // The route of all addresses that do not exist.
+      '[...missing]',
+    ])
+      for (const method of [
+        'GET',
+        'HEAD',
+        'POST',
+        'PATCH',
+        'DELETE',
+        'OPTIONS',
+      ])
+        await add(name, {
           method,
           cookie,
           query: { id: 'x' },
           headers: method === 'DELETE' ? { origin: 'http://evil.example' } : {},
         });
-        expect([name, method, reply.status]).toEqual([name, method, 404]);
-        expect(reply.headers.allow).toBeUndefined();
-        expect(reply.headers['set-cookie']).toBeUndefined();
-        bodies.add(reply.body);
-      }
-  expect(Array.from(bodies)).toEqual([
-    '{"error":{"code":"not_found","message":"Not found.","fields":{}}}',
-  ]);
-});
-
-it('gives 404 to staff for a route that does not exist', async () => {
-  const cookie = await activeCookie((await createStaff('support')).id);
-  expect((await staffCall('[[...path]]', cookie)).status).toBe(404);
+  expect(replies.size).toBe(1);
+  const [reply] = Array.from(replies, (text) => JSON.parse(text));
+  expect(reply.headers.allow).toBeUndefined();
+  expect(reply.headers['set-cookie']).toBeUndefined();
+  expect(reply.body).toBe(
+    '{"error":{"code":"not_found","message":"Not found.","fields":{}}}'
+  );
 });
 
 describe('staff without a second factor', () => {
