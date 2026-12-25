@@ -45,6 +45,9 @@ const config: PlaywrightTestConfig = {
       PL_REDIS_URL: process.env.PL_REDIS_URL ?? 'redis://127.0.0.1:6379/0',
       AUTH_PROVIDERS: 'credentials,saml,idp-initiated',
       FEATURE_TEAM_DSYNC: 'true',
+      // These two put the billing page on. No test calls Stripe.
+      STRIPE_SECRET_KEY: 'unused',
+      STRIPE_WEBHOOK_SECRET: 'unused',
       CONFIRM_EMAIL: 'true',
       SECURITY_HEADERS_ENABLED: 'true',
     },

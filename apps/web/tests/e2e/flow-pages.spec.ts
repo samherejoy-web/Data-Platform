@@ -249,17 +249,38 @@ test.describe('the role lists', () => {
     await page.goto(`/teams/${slug}/members`);
     const list = rowOf(page, people.member).getByRole('combobox');
     await expect(list.getByRole('option')).toHaveText(['Member', 'Admin']);
-    // An admin cannot take these roles away, so they are only text.
-    for (const [person, role] of [
-      [people.owner, 'Owner'],
-      [people.billing, 'Billing'],
-    ] as const) {
-      const row = rowOf(page, person);
-      await expect(row.getByRole('combobox')).toHaveCount(0);
-      await expect(
-        row.getByRole('cell', { name: role, exact: true })
-      ).toBeVisible();
-    }
+    // An admin cannot change an owner.
+    const owner = rowOf(page, people.owner);
+    await expect(
+      owner.getByRole('cell', { name: 'Owner', exact: true })
+    ).toBeVisible();
+    await expect(owner.getByRole('combobox')).toHaveCount(0);
+    await expect(owner.getByRole('button', { name: 'Remove' })).toHaveCount(0);
+    // An admin can take the billing role away, but cannot give it back.
+    const billing = rowOf(page, people.billing);
+    await expect(billing.getByRole('button', { name: 'Remove' })).toBeVisible();
+    const billingList = billing.getByRole('combobox');
+    await expect(billingList).toHaveValue('BILLING');
+    await expect(billingList.getByRole('option')).toHaveText([
+      'Billing',
+      'Member',
+      'Admin',
+    ]);
+    await expect(
+      billingList.getByRole('option', { name: 'Billing' })
+    ).toBeDisabled();
+    await billingList.selectOption('MEMBER');
+    await expect(
+      page.getByText('Member role updated successfully.')
+    ).toBeVisible();
+    await expect(billingList.getByRole('option')).toHaveText([
+      'Member',
+      'Admin',
+    ]);
+    await prisma.teamMember.updateMany({
+      where: { user: { email: people.billing.email } },
+      data: { role: Role.BILLING },
+    });
     await page.getByRole('button', { name: 'Invite Member' }).click();
     for (const field of await page.locator('select[name="role"]').all())
       await expect(field.getByRole('option')).toHaveText(['Member', 'Admin']);
@@ -296,6 +317,174 @@ test.describe('the role lists', () => {
   });
 });
 
+test('the pages of an invitation are good', async ({ page }) => {
+  test.setTimeout(180_000);
+  const blocked = watchPolicy(page);
+  const team = await prisma.team.findUniqueOrThrow({ where: { slug } });
+  const owner = await prisma.user.findUniqueOrThrow({
+    where: { email: people.owner.email },
+  });
+  const invite = async (name: string, data: object) => {
+    const token = `${name}-${stamp}`;
+    await prisma.invitation.create({
+      data: {
+        token,
+        teamId: team.id,
+        invitedBy: owner.id,
+        expires: new Date(Date.now() + 3_600_000),
+        ...data,
+      },
+    });
+    return token;
+  };
+  const byMail = await invite('by-mail', { email: mail('guest') });
+  const byLink = await invite('by-link', { sentViaEmail: false });
+  const domains = await invite('domains', {
+    sentViaEmail: false,
+    allowedDomains: ['one.example', 'two.example'],
+  });
+  const open = async (path: string, text: string | RegExp, name: string) => {
+    await page.goto(path);
+    await expect(page.getByText(text).first()).toBeVisible();
+    await checkPage(page, name);
+  };
+
+  const accept = 'You can accept the invitation';
+  await open(`/invitations/${byMail}`, 'To continue, you must', 'invitation');
+  await open('/invitations/unknown', /not found|expired/i, 'invitation-bad');
+  await open(`/auth/join?token=${byMail}`, 'Create Account', 'join-by-mail');
+  await expect(page.getByLabel('Email')).toHaveValue(mail('guest'));
+  await open(`/auth/join?token=${byLink}`, 'Create Account', 'join-by-link');
+  await expect(page.getByLabel('Email')).toBeEnabled();
+
+  await signIn(page, people.member);
+  const other = 'does not match the email address';
+  await open(`/invitations/${byMail}`, other, 'invitation-other-email');
+  await open(`/invitations/${domains}`, 'one.example', 'invitation-domain');
+  await open(`/invitations/${byLink}`, accept, 'invitation-accept');
+  expect(blocked).toEqual([]);
+});
+
+test('the page for a new password asks for the name after two sign-ups', async ({
+  page,
+}) => {
+  const blocked = watchPolicy(page);
+  const email = mail('twice');
+  const token = `reset-${stamp}`;
+  await prisma.user.create({
+    data: { name: 'First Name', email, password: null },
+  });
+  await prisma.passwordReset.create({
+    data: { email, token, expiresAt: new Date(Date.now() + 3_600_000) },
+  });
+  await page.goto(`/auth/reset-password/${token}`);
+  await expect(page.getByLabel('Name')).toHaveValue('First Name');
+  await checkPage(page, 'reset-password-name');
+  expect(blocked).toEqual([]);
+});
+
+test('the billing page is good', async ({ page }) => {
+  const blocked = watchPolicy(page);
+  const id = `billing-${stamp}`;
+  // With an id of a customer, the page does not call Stripe.
+  await prisma.team.update({ where: { slug }, data: { billingId: id } });
+  const price = {
+    billingScheme: 'per_unit',
+    currency: 'USD',
+    type: 'recurring',
+    created: new Date(),
+  };
+  await prisma.service.create({
+    data: {
+      id,
+      name: 'Growth',
+      description: 'For a growing team',
+      features: ['More searches'],
+      image: '',
+      created: new Date(),
+      Price: {
+        create: [
+          { ...price, id, amount: 49, metadata: { interval: 'month' } },
+          { ...price, amount: 490, metadata: { interval: 'year' } },
+        ],
+      },
+    },
+  });
+  await prisma.subscription.create({
+    data: {
+      id,
+      customerId: id,
+      priceId: id,
+      active: true,
+      startDate: new Date(),
+      endDate: new Date(Date.now() + 86_400_000),
+    },
+  });
+  await page.route('**/api/brand', (route) =>
+    route.fulfill({
+      json: { data: { support_email: 'help@prooflead.example' } },
+    })
+  );
+  await signIn(page, people.owner);
+  await page.goto(`/teams/${slug}/billing`);
+  await expect(page.getByRole('cell', { name: 'Growth' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '$490 / year' })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Contact Support' })
+  ).toHaveAttribute('href', 'mailto:help@prooflead.example');
+  await checkPage(page, 'billing');
+  expect(blocked).toEqual([]);
+  await prisma.subscription.delete({ where: { id } });
+  await prisma.service.delete({ where: { id } });
+});
+
+test('the dialog for a new API key is good', async ({ page }) => {
+  test.setTimeout(90_000);
+  const blocked = watchPolicy(page);
+  await signIn(page, people.owner);
+  await page.goto(`/teams/${slug}/api-keys`);
+  await page.getByRole('button', { name: 'Create API Key' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await checkPageDialog(page, 'api-key-name');
+  await dialog.getByLabel('Name').fill('A key');
+  await dialog.getByRole('button', { name: 'Create API Key' }).click();
+  await expect(dialog.getByText('Save this API key')).toBeVisible();
+  await checkPageDialog(page, 'api-key-new');
+  expect(blocked).toEqual([]);
+});
+
+test('a bad form moves the focus, and an old error ends', async ({ page }) => {
+  await page.goto('/auth/join');
+  await page.getByPlaceholder('Your Name').fill('Nora');
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await expect(page.getByPlaceholder('Team Name')).toBeFocused();
+  // A correction of the value does not move the focus.
+  await page.keyboard.type('N');
+  await expect(page.getByPlaceholder('Team Name')).toBeFocused();
+
+  await page.goto('/auth/login');
+  const button = page.getByRole('button', { name: 'Sign in' });
+  const error = page.getByRole('button', { name: 'Close message' });
+  const fail = async () => {
+    await page.getByPlaceholder('Email').fill(mail('nobody'));
+    await page.getByPlaceholder('Password').fill('a-wrong-password');
+    await button.click();
+    await expect(error).toHaveCount(1);
+  };
+  await fail();
+  // The next submit.
+  await page.getByPlaceholder('Password').fill('');
+  await button.click();
+  await expect(error).toHaveCount(0);
+  await expect(page.getByPlaceholder('Password')).toBeFocused();
+  // The next page.
+  await fail();
+  await page.getByRole('link', { name: 'Create a free account' }).click();
+  await page.waitForURL('/auth/join');
+  await expect(error).toHaveCount(0);
+});
+
 test('the mails have the dark design and no forbidden word', async ({
   page,
 }) => {
@@ -321,6 +510,20 @@ test('the mails have the dark design and no forbidden word', async ({
   await expect(page.getByText('Invitation sent!')).toBeVisible();
   // The last column is outside of the first view on a phone. The table scrolls, not the page.
   await checkPage(page, 'members-invited');
+  // A person can read all of a long email on a phone.
+  await page.setViewportSize({ width: 390, height: 780 });
+  const invited = page.getByText(mail('invited'), { exact: true });
+  await invited.scrollIntoViewIfNeeded();
+  const isCut = await invited.evaluate((node) => {
+    const cell = node.closest('td')!;
+    const text = node.getBoundingClientRect();
+    return (
+      cell.scrollWidth > cell.clientWidth ||
+      text.right > cell.getBoundingClientRect().right
+    );
+  });
+  expect(isCut).toBe(false);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   const mails = [
     ...(await mailsTo(newcomer, 1)),

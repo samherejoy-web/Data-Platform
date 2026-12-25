@@ -45,9 +45,11 @@ const files: Record<string, Buffer> = {
 
 let core: http.Server;
 let brand: Record<string, unknown> = {};
+let silent = false;
 
 test.beforeAll(async () => {
   core = http.createServer((req, res) => {
+    if (silent) return;
     if (req.url === '/v1/brand/public')
       return res
         .setHeader('content-type', 'application/json')
@@ -61,10 +63,13 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  // The server keeps the last brand when the core service is down, and the next test needs the
+  // default brand.
+  brand = {};
+  await endOfCache();
+  await fetch(`${process.env.APP_URL}/api/brand`);
   core.closeAllConnections();
   await new Promise((resolve) => core.close(resolve));
-  // The next test needs the default brand.
-  await endOfCache();
 });
 
 // The server keeps the brand for 5 seconds.
@@ -127,5 +132,14 @@ test('a new brand shows after one reload', async ({ page }) => {
   await page.goto('/auth/no-such-page');
   await expect(page).toHaveTitle('Page not found | Northline');
   await expect(image).toBeVisible();
+
+  // The core service accepts the connection, but does not answer.
+  silent = true;
+  await endOfCache();
+  const start = Date.now();
+  const html = await (await page.request.get('/auth/login')).text();
+  expect(Date.now() - start).toBeLessThan(400);
+  expect(html).toContain('Northline');
+  silent = false;
   expect(blocked).toEqual([]);
 });
