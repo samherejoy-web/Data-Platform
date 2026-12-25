@@ -19,7 +19,6 @@ const product = env.jackson.productId;
 
 afterAll(async () => {
   await prisma.$disconnect();
-  await ((await jackson()) as any).close?.();
 });
 
 const newDomain = () => `${randomUUID()}.example`;
@@ -191,7 +190,7 @@ describe('the sign-in from an identity provider', () => {
   });
 
   it('does not link accounts by email', () => {
-    for (const provider of authOptions {
+    for (const provider of authOptions.providers) {
       const { options } = provider as any;
       expect(options.allowDangerousEmailAccountLinking).toBeFalsy();
     }
@@ -352,21 +351,29 @@ describe('the SSO connections of a team', () => {
     });
 
     it('refuses a host name that points to a private address', async () => {
+      const real = dns.lookup;
       const lookup = jest.spyOn(dns, 'lookup').mockImplementation(((
-        _name: string,
-        _options: unknown,
+        name: string,
+        options: any,
         callback: (error: null, addresses: object[]) => void
       ) =>
-        callback(null, [
-          { address: '93.184.215.14', family: 4 },
-          { address: '192.168.1.1', family: 4 },
-        ])) as any);
+        name === 'idp.example'
+          ? callback(null, [
+              { address: '93.184.215.14', family: 4 },
+              { address: '192.168.1.1', family: 4 },
+            ])
+          : real(name, options, callback as any)) as any);
       const reply = await request(
         'POST',
         {},
         { metadataUrl: 'https://idp.example/metadata' }
       );
-      expect(lookup).toHaveBeenCalled();
+      expect(lookup).toHaveBeenCalledWith(
+        'idp.example',
+        expect.anything(),
+        expect.anything()
+      );
+      lookup.mockRestore();
       expect(reply.status).toBe(422);
       expect(reply.json.error.code).toBe('bad_url');
     });

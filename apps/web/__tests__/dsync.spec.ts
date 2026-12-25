@@ -77,7 +77,6 @@ beforeEach(async () => {
 
 afterAll(async () => {
   await prisma.$disconnect();
-  await ((await jackson()) as any).close?.();
 });
 
 it('adds, removes and adds again a user of the domain', async () => {

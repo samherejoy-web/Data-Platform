@@ -3,7 +3,7 @@ import http from 'node:http';
 import { Role } from '@prisma/client';
 import { hashPassword } from '@/lib/auth';
 import env from '@/lib/env';
-import { LIMITS, closeLimits } from '@/lib/limits';
+import { LIMITS } from '@/lib/limits';
 import { prisma } from '@/lib/prisma';
 import {
   addMember,
@@ -18,6 +18,11 @@ import {
 import { call, route } from './support';
 
 jest.mock('@/lib/email/sendEmail', () => ({ sendEmail: jest.fn() }));
+// Jest cannot run the import() in this function. The browser tests read the real mails.
+jest.mock('@react-email/render', () => ({
+  ...jest.requireActual('@react-email/render'),
+  render: async () => 'html',
+}));
 
 const defaults = structuredClone(LIMITS);
 
@@ -28,7 +33,6 @@ beforeEach(() => {
 });
 
 afterAll(async () => {
-  await closeLimits();
   await prisma.$disconnect();
 });
 

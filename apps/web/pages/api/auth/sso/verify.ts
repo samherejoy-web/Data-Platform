@@ -18,7 +18,8 @@ export default api(
       const row = await prisma.teamDomain.findUnique({
         where: { domain: domainOf(email) ?? '' },
       });
-      if (!row || !(await listConnections(row.teamId)).length) {
+      const connections = row ? await listConnections(row.teamId) : [];
+      if (!row || connections.every(({ deactivated }) => deactivated)) {
         throw new ApiError(
           404,
           'Single sign-on is not available for this email.',

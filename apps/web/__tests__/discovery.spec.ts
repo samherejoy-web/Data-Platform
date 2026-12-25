@@ -1,14 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { hashPassword } from '@/lib/auth';
+import env from '@/lib/env';
 import { prisma } from '@/lib/prisma';
 import { sendEmail } from '@/lib/email/sendEmail';
 import { createTeam } from './core/support';
 import { call, confirmDomain, route } from './support';
 
 jest.mock('@/lib/email/sendEmail', () => ({ sendEmail: jest.fn() }));
+// Jest cannot run the import() in this function. The browser tests read the real mails.
+jest.mock('@react-email/render', () => ({
+  ...jest.requireActual('@react-email/render'),
+  render: async () => 'html',
+}));
 const mails = sendEmail as jest.Mock;
 
-process.env.CONFIRM_EMAIL = 'true';
+env.confirmEmail = true;
 
 afterAll(() => prisma.$disconnect());
 

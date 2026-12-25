@@ -158,4 +158,27 @@ test.describe('the core proxy in Next.js', () => {
     expect(reply.status).toBe(502);
     expect(reply.body.error.code).toBe('core_unavailable');
   });
+
+  test('keeps a query value with the name "path"', async ({ page }) => {
+    const core = http.createServer((req, res) =>
+      res
+        .setHeader('content-type', 'application/json')
+        .end(JSON.stringify(req.url))
+    );
+    await new Promise<void>((resolve) =>
+      core.listen(Number(process.env.E2E_CORE_PORT), '127.0.0.1', resolve)
+    );
+    try {
+      await page.goto('/auth/login');
+      await signIn(page, owner);
+      await page.waitForURL(/\/teams\/.*\/settings/);
+      const url = await page.evaluate(async () =>
+        (await fetch('/api/core/v1/views?path=x&a=%2F')).json()
+      );
+      expect(url).toBe('/v1/views?path=x&a=%2F');
+    } finally {
+      core.closeAllConnections();
+      core.close();
+    }
+  });
 });

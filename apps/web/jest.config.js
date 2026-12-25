@@ -9,14 +9,17 @@ const customJestConfig = {
     '^@/components/(.*)$': '<rootDir>/components/$1',
   },
   testEnvironment: 'node',
+  // The password hash is slow by design.
+  testTimeout: 30_000,
   testMatch: ['<rootDir>/__tests__/**/*.spec.ts'],
   setupFiles: ['<rootDir>/__tests__/env.ts'],
+  setupFilesAfterEnv: ['<rootDir>/__tests__/after.ts'],
 };
 
 module.exports = async () => ({
   ...(await createJestConfig(customJestConfig)()),
   // These packages have only ES modules, so Jest must convert them.
   transformIgnorePatterns: [
-    '/node_modules/(?!(jose|htmlparser2|domutils|domhandler|domelementtype|dom-serializer|entities)/)',
+    '/node_modules/(?!(jose|openid-client|oauth4webapi|htmlparser2|domutils|domhandler|domelementtype|dom-serializer|entities)/)',
   ],
 });
