@@ -6,6 +6,9 @@ import { Card } from '@/components/shared';
 
 const Help = () => {
   const { t } = useTranslation('common');
+  const url = process.env.NEXT_PUBLIC_SUPPORT_URL;
+
+  if (!url) return null;
 
   return (
     <Card>
@@ -16,7 +19,7 @@ const Help = () => {
         </Card.Header>
         <div>
           <Link
-            href={process.env.NEXT_PUBLIC_SUPPORT_URL || ''}
+            href={url}
             className="btn btn-primary btn-outline btn-sm"
             target="_blank"
             rel="noopener noreferrer"

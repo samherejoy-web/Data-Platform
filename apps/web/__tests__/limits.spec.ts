@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { Role } from '@prisma/client';
-import { hashPassword } from '@/lib/auth';
+import { PLACES_PER_ADDRESS, hashPassword } from '@/lib/auth';
+import { clientAddress } from '@/lib/client-address';
 import env from '@/lib/env';
 import { LIMITS } from '@/lib/limits';
 import { prisma } from '@/lib/prisma';
@@ -110,11 +111,14 @@ describe('many requests at one time', () => {
     const { email } = await makeUser();
     const attacker = newAddress();
     const log = jest.spyOn(console, 'error').mockImplementation();
+    // Other people sign in at the same time.
+    const others = Array.from({ length: 6 }, () => hashPassword('a-text'));
     const replies = await Promise.all(
       Array.from({ length: 20 }, () =>
         post('auth/login', { email, password: 'wrong-password' }, attacker)
       )
     );
+    await Promise.all(others);
     const faults = JSON.stringify(log.mock.calls);
     log.mockRestore();
     const count = (status: number) =>
@@ -133,6 +137,42 @@ describe('many requests at one time', () => {
     await Promise.all(Array.from({ length: 6 }, () => hashPassword('a-text')));
     clearInterval(timer);
     expect(longest).toBeLessThan(250);
+  });
+});
+
+describe('the places for password checks', () => {
+  const login = (email: string, password: string, address?: string) =>
+    post('auth/login', { email, password }, address);
+
+  it('one address cannot fill all places', async () => {
+    const { email } = await makeUser();
+    const attacker = newAddress();
+    const attack = Array.from({ length: 70 }, () =>
+      login(`${randomUUID()}@a.example`, 'wrong-password', attacker)
+    );
+    // The attack is in the queue when the first answers come.
+    await Promise.race(attack);
+    expect((await login(email, 'the-password')).status).toBe(200);
+    const replies = (await Promise.all(attack)).map((reply) => reply.status);
+    expect(new Set(replies)).toEqual(new Set([401, 503]));
+    expect(replies.filter((status) => status === 401).length).toBeLessThan(35);
+  });
+
+  it('a refusal without a check does not use an attempt', async () => {
+    const { email } = await makeUser();
+    const address = newAddress();
+    LIMITS.login.pair!.max = 2;
+    const key = clientAddress({
+      socket: { remoteAddress: address },
+      headers: {},
+    } as http.IncomingMessage);
+    const full = Array.from({ length: PLACES_PER_ADDRESS }, () =>
+      hashPassword('a-text', key)
+    );
+    for (let i = 0; i < 4; i++)
+      expect((await login(email, 'the-password', address)).status).toBe(503);
+    await Promise.all(full);
+    expect((await login(email, 'the-password', address)).status).toBe(200);
   });
 });
 

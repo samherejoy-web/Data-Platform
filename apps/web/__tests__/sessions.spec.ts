@@ -96,6 +96,50 @@ it('makes no session when the password changes during the check', async () => {
   expect(await prisma.session.count({ where: { userId: user.id } })).toBe(0);
 });
 
+it('makes no session while a password reset is open', async () => {
+  let reply: ReturnType<typeof login> | undefined;
+  const hash = await hashPassword('the-new-password');
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { password: hash },
+      });
+      await tx.session.deleteMany({ where: { userId: user.id } });
+      // The login reads the old hash, and then it must wait for this transaction.
+      reply = login();
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    },
+    { timeout: 10_000 }
+  );
+  expect((await reply!).status).toBe(401);
+  expect(await prisma.session.count({ where: { userId: user.id } })).toBe(0);
+});
+
+it('a password change cannot replace a reset that ended first', async () => {
+  const cookie = await sessionCookie(user.id);
+  const hash = await hashPassword('the-owner-password');
+  const { password: old } = await prisma.user.findUniqueOrThrow({
+    where: { id: user.id },
+  });
+  const slow = jest
+    .spyOn(prisma.user, 'findUniqueOrThrow')
+    .mockResolvedValueOnce({ ...user, password: old } as never);
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { password: hash },
+  });
+  const reply = await call(password, {
+    method: 'PUT',
+    cookie,
+    body: { currentPassword: PASSWORD, newPassword: 'the-thief-password' },
+  });
+  slow.mockRestore();
+  expect(reply.status).toBe(400);
+  const now = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+  expect(now.password).toBe(hash);
+});
+
 it('uses a secure cookie on an https site', async () => {
   const saved = [process.env.APP_URL, process.env.NEXTAUTH_URL];
   process.env.APP_URL = process.env.NEXTAUTH_URL = 'https://web.example';

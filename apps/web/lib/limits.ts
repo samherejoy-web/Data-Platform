@@ -203,6 +203,37 @@ export const limit = async (
   if (account) await limitAccount(req, res, name, account);
 };
 
+// Runs a password check. If there is no place for it, the attempt of the person does not count.
+// The counter of the address stays, because each request has a cost.
+export const passwordWork = async <T>(
+  req: IncomingMessage,
+  name: LimitName,
+  account: string | undefined,
+  work: (address: string) => Promise<T>
+) => {
+  try {
+    return await work(clientAddress(req));
+  } catch (error) {
+    if (account && error instanceof ApiError && error.status === 503) {
+      await uncount(keyOf(name, 'pair', pairOf(req, account)));
+      await uncount(keyOf(name, 'account', account));
+    }
+    throw error;
+  }
+};
+
+const uncount = async (key: string) => {
+  const entry = local.get(key);
+  if (entry?.count) entry.count--;
+  // A plain DECR would make a key without an end time.
+  await withValkey((valkey) =>
+    valkey.eval(
+      "if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end return 0",
+      { keys: [key] }
+    )
+  );
+};
+
 // Call this after a correct password.
 export const clearLoginLimit = (req: IncomingMessage, email: string) => {
   const key = keyOf('login', 'pair', pairOf(req, email));

@@ -198,7 +198,7 @@
   "log-in-to-account": "Log in to your account",
   "desc-sso-login": "Select an Identity Provider to continue with SSO",
   "desc-signin-with-saml-sso": "Your ID is the slug after the hostname.",
-  "token-not-found": "This link is not valid. It is possible that you used it before.",
+  "token-not-found": "This link is not valid. It is possible that you used it before. If you cannot sign in, use \"Forgot your password?\".",
   "page-not-found": "Page not found",
   "sorry-not-found": "Sorry, the page you are looking for could not be found.",
   "error-404": "404",

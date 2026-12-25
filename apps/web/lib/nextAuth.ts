@@ -5,11 +5,13 @@ import EmailProvider from 'next-auth/providers/email';
 import GitHubProvider from 'next-auth/providers/github';
 import GoogleProvider from 'next-auth/providers/google';
 import { createUser, getUser } from 'models/user';
+import { giveToOwner } from '@/lib/account';
 import { isAuthProviderEnabled } from '@/lib/auth';
 import { maxLengthPolicies } from '@/lib/common';
 import { sendMagicLink } from '@/lib/email/sendMagicLink';
 import { isEmailAllowed } from '@/lib/email/utils';
 import env from '@/lib/env';
+import { prisma } from '@/lib/prisma';
 import { adapter } from '@/lib/session-adapter';
 import {
   SSO_PROVIDER,
@@ -130,7 +132,11 @@ export const authOptions: NextAuthOptions = {
       const existingUser = await getUser({ email: address });
 
       if (account.provider === 'email') {
-        return Boolean(email?.verificationRequest || existingUser);
+        if (email?.verificationRequest) return true;
+        // The person opened the link.
+        if (existingUser && !existingUser.emailVerified)
+          await prisma.$transaction((tx) => giveToOwner(tx, address));
+        return Boolean(existingUser);
       }
 
       // For an existing user without a link to this provider, NextAuth refuses the sign-in.

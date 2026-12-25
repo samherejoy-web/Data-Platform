@@ -1,5 +1,6 @@
 import { Role, type User } from '@prisma/client';
 import type { Profile } from 'next-auth';
+import { giveToOwner } from '@/lib/account';
 import { maxLengthPolicies } from '@/lib/common';
 import { domainOf } from '@/lib/email/utils';
 import env from '@/lib/env';
@@ -81,12 +82,8 @@ export const acceptTeamSignIn = (profile: TeamProfile): Promise<User | null> =>
       });
     } else if (!user.emailVerified) {
       // Somebody made this account, but did not show that the address is theirs.
-      await tx.session.deleteMany({ where: { userId: user.id } });
-      await tx.account.deleteMany({ where: { userId: user.id } });
-      user = await tx.user.update({
-        where: { id: user.id },
-        data: { password: null, emailVerified: new Date() },
-      });
+      await giveToOwner(tx, email);
+      user = await tx.user.findUniqueOrThrow({ where: { email } });
     }
     await tx.account.create({
       data: {

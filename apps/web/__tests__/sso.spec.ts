@@ -142,6 +142,17 @@ describe('the sign-in from an identity provider', () => {
     expect(await prisma.teamMember.count({ where: { userId } })).toBe(2);
   });
 
+  it('keeps both roles of a person who is in both teams', async () => {
+    const team = await teamWithDomain();
+    const other = await teamWithDomain();
+    const user = await createMember(team.id, Role.MEMBER, `m@${team.domain}`);
+    await addMember(other.id, user.id, Role.OWNER);
+    const { userId } = await signIn(team.id, user.email, { groups: ['admin'] });
+    expect(userId).toBe(user.id);
+    expect(await roleOf(team.id, user.id)).toBe('MEMBER');
+    expect(await roleOf(other.id, user.id)).toBe('OWNER');
+  });
+
   it('never gives the role OWNER', async () => {
     const team = await teamWithDomain();
     const { userId } = await signIn(team.id, `boss@${team.domain}`, {

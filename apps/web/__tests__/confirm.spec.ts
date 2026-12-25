@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Role } from '@prisma/client';
 import { getServerSideProps } from 'pages/auth/confirm-email-token';
 import env from '@/lib/env';
+import { authOptions } from '@/lib/nextAuth';
 import { prisma } from '@/lib/prisma';
 import { createTeam, createUser, sessionCookie } from './core/support';
 import { call, route } from './support';
@@ -136,4 +137,64 @@ it('an invitation by email gives the account to the person who joins', async () 
   expect(await login(email, 'the-attacker-password')).toBe(401);
   expect(await login(email, 'the-owner-password')).toBe(200);
   expect(await open(old)).toContain('token-not-found');
+});
+
+it('the sign-in with a link removes the password of a stranger', async () => {
+  const email = newEmail();
+  await join(email, 'the-attacker-password');
+  await tokens(email, 1);
+  const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+  await sessionCookie(user.id);
+  const signIn = (request: boolean) =>
+    authOptions.callbacks!.signIn!({
+      user,
+      account: { provider: 'email', type: 'email', providerAccountId: email },
+      ...(request && { email: { verificationRequest: true } }),
+    });
+  const now = () =>
+    prisma.user.findUniqueOrThrow({
+      where: { email },
+      include: { sessions: true },
+    });
+
+  // A request for a link proves nothing, so it changes nothing.
+  expect(await signIn(true)).toBe(true);
+  expect((await now()).password).toBe(user.password);
+  expect((await now()).emailVerified).toBeNull();
+
+  // The person opened the link.
+  expect(await signIn(false)).toBe(true);
+  expect(await now()).toMatchObject({ password: null, sessions: [] });
+  expect((await now()).emailVerified).not.toBeNull();
+  expect(await login(email, 'the-attacker-password')).toBe(401);
+});
+
+it('the sign-in with a link keeps the password of a confirmed account', async () => {
+  const email = newEmail();
+  await join(email, 'the-owner-password');
+  await open((await tokens(email, 1))[0]);
+  const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+  await authOptions.callbacks!.signIn!({
+    user,
+    account: { provider: 'email', type: 'email', providerAccountId: email },
+  });
+  expect(await login(email, 'the-owner-password')).toBe(200);
+});
+
+it('two links of one person can open at the same time', async () => {
+  for (let i = 0; i < 10; i++) {
+    const email = newEmail();
+    await prisma.user.create({ data: { name: 'Owner', email, password: 'x' } });
+    const links = [randomUUID(), randomUUID()];
+    for (const token of links)
+      await prisma.verificationToken.create({
+        data: {
+          identifier: email,
+          token,
+          expires: new Date(Date.now() + 60_000),
+        },
+      });
+    const next = await Promise.all(links.map(open));
+    expect(next).toContain('/auth/login?success=email-confirmed');
+  }
 });

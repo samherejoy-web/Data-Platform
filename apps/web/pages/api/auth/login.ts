@@ -2,7 +2,7 @@ import { api } from '@/lib/api';
 import { isAuthProviderEnabled, verifyPassword } from '@/lib/auth';
 import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
-import { clearLoginLimit, limit } from '@/lib/limits';
+import { clearLoginLimit, limit, passwordWork } from '@/lib/limits';
 import { validateRecaptcha } from '@/lib/recaptcha';
 import { startSession } from '@/lib/session';
 import { loginSchema, validateWithSchema } from '@/lib/zod';
@@ -26,7 +26,9 @@ export default api(
       await validateRecaptcha(recaptchaToken);
 
       const user = await getUser({ email });
-      const correct = await verifyPassword(password, user?.password);
+      const correct = await passwordWork(req, 'login', email, (address) =>
+        verifyPassword(password, user?.password, address)
+      );
       if (!user?.password || !correct) {
         throw wrongPassword();
       }

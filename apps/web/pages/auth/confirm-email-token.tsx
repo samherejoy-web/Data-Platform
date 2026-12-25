@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
+import { endOldAccess, lockUser } from '@/lib/account';
 import { prisma } from '@/lib/prisma';
-import { endOldAccess } from '@/lib/session';
 import { createPasswordReset } from 'models/passwordReset';
 import type { GetServerSidePropsContext } from 'next';
 import type { ReactElement } from 'react';
@@ -20,6 +20,7 @@ const redirect = (destination: string) => ({
 // The link shows that the person owns the email. Returns the next page.
 const confirm = async (tx: Prisma.TransactionClient, token: string) => {
   const link = await tx.verificationToken.findUnique({ where: { token } });
+  if (link) await lockUser(tx, { email: link.identifier });
   // Two requests can have the same link. Only one of them deletes the row.
   const used = await tx.verificationToken.deleteMany({ where: { token } });
   if (!link || !used.count) {

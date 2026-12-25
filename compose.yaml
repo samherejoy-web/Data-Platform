@@ -151,7 +151,7 @@ services:
       # Single sign-on is off. A team needs a domain that staff confirmed: npm run team:domain
       AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials}
       FEATURE_TEAM_DSYNC: ${FEATURE_TEAM_DSYNC:-false}
-      # Counts the attempts. Without it, the app works but has no limits.
+      # Counts the attempts. If it does not answer, each server counts in its own memory.
       PL_REDIS_URL: redis://valkey:6379/0
       # Only a proxy in this list can name the address of the visitor.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}

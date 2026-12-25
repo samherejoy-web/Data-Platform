@@ -1,9 +1,9 @@
+import { lockUser, savePassword } from '@/lib/account';
 import { api } from '@/lib/api';
 import { hashPassword } from '@/lib/auth';
 import { ApiError } from '@/lib/errors';
-import { limit } from '@/lib/limits';
+import { limit, passwordWork } from '@/lib/limits';
 import { prisma } from '@/lib/prisma';
-import { savePassword } from '@/lib/session';
 import { resetPasswordSchema, validateWithSchema } from '@/lib/zod';
 
 const badToken = () =>
@@ -26,8 +26,11 @@ export default api({
       throw badToken();
     }
 
-    const hash = await hashPassword(password);
+    const hash = await passwordWork(req, 'reset', undefined, (address) =>
+      hashPassword(password, address)
+    );
     await prisma.$transaction(async (tx) => {
+      await lockUser(tx, { email: reset.email });
       // Two requests with one token can come at the same time. Only one of them deletes the row.
       const used = await tx.passwordReset.deleteMany({ where: { token } });
       if (!used.count) throw badToken();

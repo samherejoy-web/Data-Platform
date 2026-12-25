@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { endOldAccess } from '@/lib/account';
 import { afterReply, api } from '@/lib/api';
 import { hashPassword } from '@/lib/auth';
 import { sendAccountExistsEmail } from '@/lib/email/sendAccountExistsEmail';
@@ -6,10 +7,9 @@ import { sendConfirmation } from '@/lib/email/sendVerificationEmail';
 import { isEmailAllowed } from '@/lib/email/utils';
 import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
-import { limit } from '@/lib/limits';
+import { limit, passwordWork } from '@/lib/limits';
 import { prisma } from '@/lib/prisma';
 import { validateRecaptcha } from '@/lib/recaptcha';
-import { endOldAccess } from '@/lib/session';
 import { joinSchema, validateWithSchema } from '@/lib/zod';
 import { getOpenInvitation } from 'models/invitation';
 import { createFirstTeam } from 'models/team';
@@ -73,7 +73,7 @@ export default api({
       : null;
     // Only an invitation by email shows that the person owns the address.
     const isConfirmed = Boolean(invitation?.sentViaEmail);
-    const email = isConfirmed ? invitation?.email : input.email;
+    const email = isConfirmed ? invitation?.email?.toLowerCase() : input.email;
 
     if (!email) {
       throw fieldError('email', 'Email is required');
@@ -85,7 +85,9 @@ export default api({
       throw fieldError('email', 'Use your work email.');
     }
 
-    const hash = await hashPassword(password);
+    const hash = await passwordWork(req, 'join', input.email, (address) =>
+      hashPassword(password, address)
+    );
     const user = await createNewUser({
       name,
       email,

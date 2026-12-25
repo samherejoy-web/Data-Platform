@@ -172,8 +172,12 @@ test('Should be able to create invite using domain', async ({
     team.name
   );
 
-  await loginPage1.credentialLogin(domainUser.email, domainUser.password);
-
+  // After the confirmation, the person opens the invitation again.
+  await loginPage1.gotoInviteLink(domainInviteLink, team.name);
+  await loginPage1.acceptInvitationWithExistingAccount(
+    domainUser.email,
+    domainUser.password
+  );
   await loginPage1.invitationAcceptPromptVisible(team.name);
   await loginPage1.acceptInvitation();
   await page1.close();
@@ -189,7 +193,8 @@ test('Should not allow to invite a member with invalid domain', async ({
     invalidDomainUser.password,
     team.name
   );
-  await loginPage.credentialLogin(
+  await loginPage.gotoInviteLink(domainInviteLink, team.name);
+  await loginPage.acceptInvitationWithExistingAccount(
     invalidDomainUser.email,
     invalidDomainUser.password
   );
