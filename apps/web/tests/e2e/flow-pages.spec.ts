@@ -474,11 +474,11 @@ test('a bad form moves the focus, and an old error ends', async ({ page }) => {
     await expect(error).toHaveCount(1);
   };
   await fail();
-  // The next submit.
-  await page.getByPlaceholder('Password').fill('');
+  // The next submit, with an empty field.
   await button.click();
   await expect(error).toHaveCount(0);
-  await expect(page.getByPlaceholder('Password')).toBeFocused();
+  // The refusal made both fields empty.
+  await expect(page.getByPlaceholder('Email')).toBeFocused();
 
   // Other forms show it in a message above the page.
   const toast = page.getByRole('button', { name: 'Close message' });

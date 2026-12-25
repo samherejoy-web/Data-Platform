@@ -64,7 +64,7 @@ it.each([
   '<b>Verified:</b>',
   "<b title='verified' />",
   '<b>{`${x} verified.`}</b>',
-  "t('We verified it')",
+  "say('We verified it')",
 ])('finds the word in %s', (content) => {
   expect(badTextsOf(path.join(root, 'x.tsx'), content)).toHaveLength(1);
 });
