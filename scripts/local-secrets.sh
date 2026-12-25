@@ -4,6 +4,8 @@
 set -eu
 umask 077
 file=$1
+# Only the owner can read the secrets.
+chmod 600 "$file"
 
 value() { sed -n "s/^$1=//p" "$file" | tail -n 1; }
 

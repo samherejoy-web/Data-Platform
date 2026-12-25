@@ -1,8 +1,10 @@
 // Makes a new database and a new role, runs a command with them, then drops both.
 // Usage: node scripts/with-test-db.mjs COMMAND [ARGUMENTS]
 // The three PL_TEST_* URLs are the same as in the tests of the core service.
+// PL_TEST_POSTGRES_CONTAINER is the container of that PostgreSQL. It has psql for db/role.sh.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import pg from 'pg';
 
 const url = (name, database) => {
@@ -27,9 +29,32 @@ const [command, ...args] = process.argv.slice(2);
 const name = `prooflead_web_test_${randomBytes(6).toString('hex')}`;
 const password = randomBytes(16).toString('hex');
 const admin = url('PL_TEST_SUPERUSER_DATABASE_URL');
+const container = process.env.PL_TEST_POSTGRES_CONTAINER;
+if (!container) throw new Error('Set PL_TEST_POSTGRES_CONTAINER');
 const web = url('PL_TEST_SUPERUSER_DATABASE_URL', name);
 web.username = name;
 web.password = password;
+
+// Runs the file that makes the real role, with a different name.
+const makeRole = () => {
+  const values = {
+    POSTGRES_USER: decodeURIComponent(admin.username),
+    POSTGRES_DB: name,
+    PL_WEB_ROLE: name,
+    PL_WEB_PASSWORD: password,
+  };
+  const names = Object.keys(values).flatMap((key) => ['-e', key]);
+  const made = spawnSync(
+    'docker',
+    ['exec', '-i', ...names, container, 'sh', '-s'],
+    {
+      env: { ...process.env, ...values },
+      input: readFileSync(new URL('../db/role.sh', import.meta.url)),
+      stdio: ['pipe', 'ignore', 'inherit'],
+    }
+  );
+  if (made.status !== 0) throw new Error('db/role.sh failed');
+};
 
 let child;
 // Without this, Ctrl-C stops this process before it drops the database.
@@ -42,14 +67,9 @@ try {
   await run(
     admin,
     `CREATE DATABASE ${name}`,
-    `CREATE ROLE ${name} LOGIN PASSWORD '${password}'`,
     `GRANT CREATE ON DATABASE ${name} TO pl_owner`
   );
-  // The same rights as in db/role.sh.
-  await run(
-    url('PL_TEST_SUPERUSER_DATABASE_URL', name),
-    `GRANT USAGE, CREATE ON SCHEMA public TO ${name}`
-  );
+  makeRole();
   const env = {
     ...process.env,
     DATABASE_URL: web.href,

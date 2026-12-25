@@ -80,7 +80,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
-      - run: cd apps/web && npm ci --ignore-scripts && npx playwright install-deps chromium
+      - run: make web-packages
+      - run: cd apps/web && npx playwright install-deps chromium
       # The Compose file starts PostgreSQL and the mail catcher, with new local secrets.
       - run: make test-web
 

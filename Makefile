@@ -1,4 +1,4 @@
-.PHONY: up down secrets web-role test-core lint-core test-web lint-web
+.PHONY: up down secrets web-role test-core lint-core web-packages test-web lint-web
 
 CORE = services/core
 WEB = apps/web
@@ -13,13 +13,17 @@ env = $$(grep '^$(1)=' .env | cut -d= -f2-)
 secrets: .env
 	sh scripts/local-secrets.sh .env
 
-up: secrets
+# web-role runs first, because an old PostgreSQL volume does not have the role of the web app.
+up: web-role
 	docker compose up -d --build --wait
 
-down: secrets
-	docker compose --profile search down
+# Compose reads the whole file, also for "down". So each required value gets a text here,
+# and this works without .env.
+REQUIRED = $$(sed -n 's/.*$${\([A-Z0-9_]*\):?.*/\1=unused/p' compose.yaml)
+down:
+	env $(REQUIRED) docker compose --profile search down
 
-# Makes the database role of the web app when the PostgreSQL volume is older than the role.
+# Makes the database role of the web app, or corrects its rights. You can run it again.
 web-role: secrets
 	docker compose up -d --wait postgres
 	docker compose exec postgres sh /docker-entrypoint-initdb.d/web-role.sh
@@ -43,22 +47,26 @@ lint-core:
 
 # Installs the packages again when the lock file changes. No package runs its install script.
 $(WEB_MODULES): $(WEB)/package-lock.json
-	cd $(WEB) && npm ci --ignore-scripts && npm run generate
+	cd $(WEB) && npm ci --ignore-scripts
 	touch $@
+
+# Makes the Prisma client each time, because a direct "npm ci" removes it.
+web-packages: $(WEB_MODULES)
+	cd $(WEB) && npm run generate
 
 # Two groups: Jest (it also starts the real core service), then the browser tests.
 # Each group makes its own database and drops it.
-test-web: secrets $(WEB_MODULES)
+test-web: secrets web-packages
 	docker compose up -d --wait postgres mail
 	app="$(call env,PL_DATABASE_URL)"; owner="$(call env,PL_MIGRATION_DATABASE_URL)"; \
-	password="$(call env,POSTGRES_PASSWORD)"; \
-	cd $(WEB) && export PL_TEST_DATABASE_URL="$$app" PL_TEST_MIGRATION_DATABASE_URL="$$owner" \
+	password="$(call env,POSTGRES_PASSWORD)"; container="$$(docker compose ps -q postgres)"; \
+	cd $(WEB) && export PL_TEST_POSTGRES_CONTAINER="$$container" PL_TEST_DATABASE_URL="$$app" PL_TEST_MIGRATION_DATABASE_URL="$$owner" \
 		PL_TEST_SUPERUSER_DATABASE_URL="postgresql+asyncpg://prooflead:$$password@127.0.0.1:5432/prooflead" \
 		&& node scripts/with-test-db.mjs npm test \
 		&& npm run build \
 		&& npx playwright install chromium \
 		&& node scripts/with-test-db.mjs npm run test:e2e
 
-lint-web: $(WEB_MODULES)
+lint-web: web-packages
 	cd $(WEB) && npm run check-types && npm run check-lint && npm run check-format \
 		&& npm run check-locale
