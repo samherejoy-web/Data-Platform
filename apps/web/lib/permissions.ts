@@ -113,3 +113,6 @@ export const permissions: RolePermissions = {
     },
   ],
 };
+
+export const roleName = (role: RoleType) =>
+  availableRoles.find(({ id }) => id === role)!.name;

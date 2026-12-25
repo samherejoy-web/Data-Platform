@@ -12,6 +12,8 @@ export type Column<Row> = {
   sortable?: boolean;
   /** Use `end` for numbers. */
   align?: 'start' | 'end';
+  /** For a name or an email. A long value uses more lines, so a person can read all of it. */
+  wrap?: boolean;
 };
 
 export type DataTableProps<Row> = {
@@ -32,6 +34,9 @@ export type DataTableProps<Row> = {
   sort?: Sort | null;
   onSort?: (sort: Sort) => void;
 };
+
+const contentOf = <Row,>({ key, cell }: Column<Row>, row: Row) =>
+  cell ? cell(row) : (row as Record<string, ReactNode>)[key];
 
 const stateOf = (kind: 'empty' | 'error', content: ReactNode) =>
   typeof content === 'string' ? (
@@ -103,7 +108,8 @@ export const DataTable = <Row,>({
           role="region"
           aria-label={scrollLabel}
           tabIndex={0}
-          className="overflow-x-auto !-outline-offset-2"
+          // `relative` keeps a hidden text for a screen reader inside this area.
+          className="relative overflow-x-auto !-outline-offset-2"
         >
           <table
             aria-label={label}
@@ -140,14 +146,20 @@ export const DataTable = <Row,>({
                     <td
                       key={column.key}
                       className={cn(
-                        'h-11 max-w-[290px] truncate border-t border-ln px-3.5 group-hover:bg-p1',
+                        'h-11 border-t border-ln px-3.5 group-hover:bg-p1',
+                        !column.wrap && 'max-w-[290px] truncate',
                         column.align === 'end' && 'text-right tabular-nums',
                         index === 0 && [edge, 'bg-bg']
                       )}
                     >
-                      {column.cell
-                        ? column.cell(row)
-                        : (row as Record<string, ReactNode>)[column.key]}
+                      {column.wrap ? (
+                        // The column gets the width of its longest value, up to this limit.
+                        <div className="w-max max-w-[290px] py-1.5 [overflow-wrap:anywhere] max-sm:max-w-[36vw]">
+                          {contentOf(column, row)}
+                        </div>
+                      ) : (
+                        contentOf(column, row)
+                      )}
                     </td>
                   ))}
                 </tr>

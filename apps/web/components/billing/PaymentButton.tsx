@@ -1,19 +1,14 @@
-import { Button } from 'react-daisyui';
+import { Button } from '@/components/ui/button';
 import getSymbolFromCurrency from 'currency-symbol-map';
 
-import { Price, Prisma, Service } from '@prisma/client';
+import type { Price, Prisma } from '@prisma/client';
 
 interface PaymentButtonProps {
-  plan: Service;
   price: Price;
   initiateCheckout: (priceId: string, quantity?: number) => void;
 }
 
-const PaymentButton = ({
-  plan,
-  price,
-  initiateCheckout,
-}: PaymentButtonProps) => {
+const PaymentButton = ({ price, initiateCheckout }: PaymentButtonProps) => {
   const metadata = price.metadata as Prisma.JsonObject;
   const currencySymbol = getSymbolFromCurrency(price.currency || 'USD');
   let buttonText = 'Get Started';
@@ -30,11 +25,7 @@ const PaymentButton = ({
 
   return (
     <Button
-      key={`${plan.id}-${price.id}`}
-      color="primary"
-      variant="outline"
-      size="md"
-      fullWidth
+      className="w-full"
       onClick={() => {
         initiateCheckout(
           price.id,
@@ -45,7 +36,6 @@ const PaymentButton = ({
             : undefined
         );
       }}
-      className="rounded-full"
     >
       {buttonText}
     </Button>

@@ -35,7 +35,7 @@ const CONTROL_EDGE = '#8c7b71';
 // --p2 is the lightest surface, so the contrast there is the lowest.
 const LIGHTEST_SURFACE = '#2b2320';
 const COLOR = /^#[0-9a-f]{6}$/;
-const ASSET_KEY = /^[0-9a-f]{64}\.(png|jpg|webp|svg)$/;
+export const ASSET_KEY = /^[0-9a-f]{64}\.(png|jpg|webp|svg)$/;
 const EMAIL =
   /^[A-Za-z0-9._%+-]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 // Visible ASCII without quotes, backslash, angle brackets and similar characters.

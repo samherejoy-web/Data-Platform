@@ -1,33 +1,10 @@
-import type { User, VerificationToken } from '@prisma/client';
-import { createVerificationToken } from 'models/verificationToken';
-import { sendEmail } from './sendEmail';
+import { ConfirmEmail } from '@/components/emailTemplates';
+import type { User } from '@prisma/client';
 import { render } from '@react-email/components';
-import { VerificationEmail } from '@/components/emailTemplates';
-import app from '../app';
+import { createVerificationToken } from 'models/verificationToken';
+import { currentBrand } from '../brand';
 import env from '../env';
-
-const sendVerificationEmail = async ({
-  user,
-  verificationToken,
-}: {
-  user: User;
-  verificationToken: VerificationToken;
-}) => {
-  const subject = `Confirm your ${app.name} account`;
-  const verificationLink = `${
-    env.appUrl
-  }/auth/confirm-email-token?token=${encodeURIComponent(
-    verificationToken.token
-  )}`;
-
-  const html = await render(VerificationEmail({ subject, verificationLink }));
-
-  await sendEmail({
-    to: user.email,
-    subject,
-    html,
-  });
-};
+import { sendEmail } from './sendEmail';
 
 // Makes a new token and sends the mail that asks the person to confirm the email.
 export const sendConfirmation = async (user: User) => {
@@ -35,5 +12,11 @@ export const sendConfirmation = async (user: User) => {
     identifier: user.email,
     expires: new Date(Date.now() + 24 * 60 * 60 * 1000),
   });
-  await sendVerificationEmail({ user, verificationToken });
+  const brand = await currentBrand();
+  const subject = `Confirm your ${brand.name} account`;
+  const token = encodeURIComponent(verificationToken.token);
+  const url = `${env.appUrl}/auth/confirm-email-token?token=${token}`;
+  const html = await render(ConfirmEmail({ brand, subject, url }));
+
+  await sendEmail({ to: user.email, subject, html });
 };

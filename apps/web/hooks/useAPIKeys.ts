@@ -10,9 +10,8 @@ const useAPIKeys = (slug: string | undefined) => {
     return slug ? url : null;
   }, fetcher);
 
-  const mutateAPIKeys = async () => {
-    mutate(url);
-  };
+  // Ends when the new list is here.
+  const mutateAPIKeys = () => mutate(url);
 
   return {
     data,

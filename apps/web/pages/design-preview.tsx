@@ -23,7 +23,7 @@ import { Field } from '@/components/ui/field';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { PageState } from '@/components/ui/page-state';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Toaster, toast } from '@/components/ui/toast';
+import { toast } from '@/components/ui/toast';
 import { Tooltip } from '@/components/ui/tooltip';
 
 const brands: Record<string, unknown> = {
@@ -432,7 +432,6 @@ const DesignPreview = () => (
         </Card>
       </div>
     </Section>
-    <Toaster />
   </>
 );
 

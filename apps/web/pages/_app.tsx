@@ -1,61 +1,85 @@
-import app from '@/lib/app';
 import { SessionProvider } from 'next-auth/react';
 import { appWithTranslation } from 'next-i18next';
+import App, { type AppContext } from 'next/app';
 import Head from 'next/head';
-import { Toaster } from 'react-hot-toast';
-import colors from 'tailwindcss/colors';
+import { useEffect, useState } from 'react';
 import type { AppPropsWithLayout } from 'types';
 
 import '@boxyhq/react-ui/dist/react-ui.css';
 import '../styles/globals.css';
 import '../styles/tokens.css';
-import { useEffect } from 'react';
-import env from '@/lib/env';
-import { Theme, applyTheme } from '@/lib/theme';
-import { Themer } from '@boxyhq/react-ui/shared';
+import '../styles/sso-library.css';
 import { AccountLayout } from '@/components/layouts';
+import { BrandProvider, useBrand } from '@/components/shell/BrandProvider';
+import { Toaster, toast } from '@/components/ui/toast';
+import type { RawBrand } from '@/lib/brand';
+import { letterIcon } from '@/lib/letter-icon';
 
-function MyApp({ Component, pageProps }: AppPropsWithLayout) {
+type Props = AppPropsWithLayout & { brand?: RawBrand };
+
+const BrandHead = () => {
+  const brand = useBrand();
+  return (
+    <Head>
+      <title key="title">{brand.name}</title>
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <link
+        key="icon"
+        rel="icon"
+        href={brand.faviconUrl ?? letterIcon(brand)}
+      />
+    </Head>
+  );
+};
+
+function MyApp({ Component, pageProps, router, brand: first }: Props) {
   const { session, ...props } = pageProps;
+  const [brand, setBrand] = useState(first);
 
   useEffect(() => {
-    if (env.darkModeEnabled) {
-      applyTheme(localStorage.getItem('theme') as Theme);
-    }
+    // The page can have an old brand, or no brand if the build made it.
+    fetch('/api/brand')
+      .then((response) => response.json())
+      .then(({ data }) => {
+        if (data)
+          setBrand((old) =>
+            JSON.stringify(old) === JSON.stringify(data) ? old : data
+          );
+      })
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    router.events.on('routeChangeStart', toast.clearErrors);
+    return () => router.events.off('routeChangeStart', toast.clearErrors);
+  }, [router.events]);
 
   const getLayout =
     Component.getLayout || ((page) => <AccountLayout>{page}</AccountLayout>);
 
   return (
-    <>
-      <Head>
-        <title>{app.name}</title>
-        <link rel="icon" href="/logo.png" />
-      </Head>
-      <SessionProvider session={session}>
-        <Toaster toastOptions={{ duration: 4000 }} />
-        <Themer
-          overrideTheme={{
-            '--primary-color': colors.blue['500'],
-            '--primary-hover': colors.blue['600'],
-            '--primary-color-50': colors.blue['50'],
-            '--primary-color-100': colors.blue['100'],
-            '--primary-color-200': colors.blue['200'],
-            '--primary-color-300': colors.blue['300'],
-            '--primary-color-500': colors.blue['500'],
-            '--primary-color-600': colors.blue['600'],
-            '--primary-color-700': colors.blue['700'],
-            '--primary-color-800': colors.blue['800'],
-            '--primary-color-900': colors.blue['900'],
-            '--primary-color-950': colors.blue['950'],
-          }}
-        >
-          {getLayout(<Component {...props} />)}
-        </Themer>
-      </SessionProvider>
-    </>
+    <SessionProvider session={session}>
+      <BrandProvider brand={brand}>
+        <BrandHead />
+        {getLayout(<Component {...props} />)}
+        <Toaster />
+      </BrandProvider>
+    </SessionProvider>
   );
 }
+
+MyApp.getInitialProps = async (context: AppContext) => {
+  const props = await App.getInitialProps(context);
+  // Not in the browser, and not for a page that the build makes. Such a page has no visitor yet.
+  // The import is inside this condition, so the build leaves it out of the browser files.
+  if (
+    typeof window === 'undefined' &&
+    process.env.NEXT_PHASE !== 'phase-production-build'
+  ) {
+    const { publicBrand } = await import('@/lib/brand');
+    return { ...props, brand: await publicBrand() };
+  }
+  return props;
+};
 
 export default appWithTranslation<never>(MyApp);

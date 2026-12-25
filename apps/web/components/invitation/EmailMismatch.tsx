@@ -1,33 +1,13 @@
-import { Button } from 'react-daisyui';
 import { useTranslation } from 'next-i18next';
-import { useCustomSignOut } from 'hooks/useCustomSignout';
+import SignOutHint from './SignOutHint';
 
-interface EmailMismatchProps {
-  email: string;
-}
-
-const EmailMismatch = ({ email }: EmailMismatchProps) => {
+const EmailMismatch = ({ email }: { email: string }) => {
   const { t } = useTranslation('common');
-  const signOut = useCustomSignOut();
-
   return (
-    <>
-      <p className="text-sm text-center">
-        {t('email-mismatch-error', { email })}
-      </p>
-      <p className="text-sm text-center">
-        {t('accept-invitation-email-instruction')}
-      </p>
-      <Button
-        fullWidth
-        color="error"
-        size="md"
-        variant="outline"
-        onClick={signOut}
-      >
-        {t('logout')}
-      </Button>
-    </>
+    <SignOutHint
+      reason={t('email-mismatch-error', { email })}
+      next={t('accept-invitation-email-instruction')}
+    />
   );
 };
 

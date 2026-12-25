@@ -1,21 +1,17 @@
-import { sendEmail } from './sendEmail';
-import { render } from '@react-email/render';
 import { ResetPasswordEmail } from '@/components/emailTemplates';
-import app from '../app';
+import type { User } from '@prisma/client';
+import { render } from '@react-email/components';
+import { currentBrand } from '../brand';
 import env from '../env';
-import { User } from '@prisma/client';
+import { sendEmail } from './sendEmail';
 
 export const sendPasswordResetEmail = async (user: User, token: string) => {
-  const subject = `Reset your ${app.name} password`;
+  const brand = await currentBrand();
+  const subject = `Reset your ${brand.name} password`;
   const url = `${env.appUrl}/auth/reset-password/${token}`;
-
   const html = await render(
-    ResetPasswordEmail({ url, subject, email: user.email })
+    ResetPasswordEmail({ brand, subject, url, email: user.email })
   );
 
-  await sendEmail({
-    to: user.email,
-    subject,
-    html,
-  });
+  await sendEmail({ to: user.email, subject, html });
 };

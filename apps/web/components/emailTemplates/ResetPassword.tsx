@@ -1,53 +1,34 @@
-import app from '@/lib/app';
-import {
-  Button,
-  Container,
-  Head,
-  Html,
-  Preview,
-  Text,
-} from '@react-email/components';
-import EmailLayout from './EmailLayout';
-
-interface ResetPasswordEmailProps {
-  url: string;
-  subject: string;
-  email: string;
-}
+import type { Brand } from '@/components/shell/BrandProvider';
+import EmailLayout, { Action, Paragraph } from './EmailLayout';
 
 const ResetPasswordEmail = ({
-  url,
+  brand,
   subject,
+  url,
   email,
-}: ResetPasswordEmailProps) => {
-  return (
-    <Html>
-      <Head />
-      <Preview>{subject}</Preview>
-      <EmailLayout>
-        <Text>
-          We received a request to reset the password for the {app.name} account
-          associated with {email}.
-        </Text>
-        <Container className="text-center">
-          <Button
-            href={url}
-            className="bg-brand text-white font-medium py-2 px-4 rounded"
-          >
-            Reset your password
-          </Button>
-        </Container>
-        <Text>
-          Please ignore this email if you did not request a password reset. No
-          changes have been made to your account.
-        </Text>
-        <Text>
-          This link will expire in 60 minutes. After that, you will need to
-          request another password reset.
-        </Text>
-      </EmailLayout>
-    </Html>
-  );
-};
+}: {
+  brand: Brand;
+  subject: string;
+  url: string;
+  email: string;
+}) => (
+  <EmailLayout brand={brand} subject={subject}>
+    <Paragraph>
+      We received a request to reset the password for the {brand.name} account
+      associated with {email}.
+    </Paragraph>
+    <Action brand={brand} href={url}>
+      Reset your password
+    </Action>
+    <Paragraph>
+      Please ignore this email if you did not request a password reset. No
+      changes have been made to your account.
+    </Paragraph>
+    <Paragraph>
+      This link will expire in 60 minutes. After that, you will need to request
+      another password reset.
+    </Paragraph>
+  </EmailLayout>
+);
 
 export default ResetPasswordEmail;

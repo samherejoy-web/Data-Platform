@@ -278,19 +278,18 @@ describe('other routes', () => {
       ).toBe(422);
   });
 
-  it('reset has a limit for the address', async () => {
-    LIMITS.reset.address!.max = 2;
+  it.each([
+    ['reset', 'auth/reset-password', 422],
+    ['confirm', 'auth/confirm-email', 200],
+  ] as const)('%s has a limit for the address', async (name, path, normal) => {
+    LIMITS[name].address!.max = 2;
     const address = newAddress();
-    const attempt = async () =>
-      (
-        await post(
-          'auth/reset-password',
-          { token: randomUUID(), password: 'a-long-password' },
-          address
-        )
-      ).status;
+    const body = { token: randomUUID(), password: 'a-long-password' };
+    const attempt = async () => (await post(path, body, address)).status;
     expect([await attempt(), await attempt(), await attempt()]).toEqual([
-      422, 422, 429,
+      normal,
+      normal,
+      429,
     ]);
   });
 

@@ -1,43 +1,37 @@
-import toast from 'react-hot-toast';
-import { Button } from 'react-daisyui';
-import { useRouter } from 'next/router';
+import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
+import type { Invitation, Team } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
+import { useRouter } from 'next/router';
+import { useState } from 'react';
 
-import type { ApiResponse } from 'types';
-import { defaultHeaders } from '@/lib/common';
-import { Invitation, Team } from '@prisma/client';
-
-interface AcceptInvitationProps {
+const AcceptInvitation = ({
+  invitation,
+}: {
   invitation: Invitation & { team: Team };
-}
-
-const AcceptInvitation = ({ invitation }: AcceptInvitationProps) => {
+}) => {
   const router = useRouter();
   const { t } = useTranslation('common');
+  const [busy, setBusy] = useState(false);
 
-  const acceptInvitation = async () => {
-    const response = await fetch(
-      `/api/teams/${invitation.team.slug}/invitations`,
-      {
-        method: 'PUT',
-        headers: defaultHeaders,
-        body: JSON.stringify({ inviteToken: invitation.token }),
-      }
-    );
-
-    if (!response.ok) {
-      const result = (await response.json()) as ApiResponse;
-      toast.error(result.error.message);
-      return;
+  const accept = async () => {
+    setBusy(true);
+    try {
+      await send('PUT', `/api/teams/${invitation.team.slug}/invitations`, {
+        inviteToken: invitation.token,
+      });
+      await router.push('/dashboard');
+    } catch (error) {
+      toast.error((error as Error).message);
+      setBusy(false);
     }
-
-    router.push('/dashboard');
   };
 
   return (
     <>
-      <h3 className="text-center">{t('accept-invite')}</h3>
-      <Button onClick={acceptInvitation} fullWidth color="primary" size="md">
+      <p>{t('accept-invite')}</p>
+      <Button variant="primary" className="w-full" busy={busy} onClick={accept}>
         {t('accept-invitation')}
       </Button>
     </>

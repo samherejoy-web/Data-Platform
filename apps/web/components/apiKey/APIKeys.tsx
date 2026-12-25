@@ -1,133 +1,94 @@
-import { EmptyState, WithLoadingAndError } from '@/components/shared';
-import ConfirmationDialog from '@/components/shared/ConfirmationDialog';
+import {
+  ConfirmAction,
+  SectionHeader,
+  WithLoadingAndError,
+} from '@/components/shared';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { PageState } from '@/components/ui/page-state';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
 import type { ApiKey, Team } from '@prisma/client';
+import useAPIKeys from 'hooks/useAPIKeys';
 import { useTranslation } from 'next-i18next';
 import { useState } from 'react';
-import { Button } from 'react-daisyui';
-import { toast } from 'react-hot-toast';
-import type { ApiResponse } from 'types';
 import NewAPIKey from './NewAPIKey';
-import useAPIKeys from 'hooks/useAPIKeys';
-import { Table } from '@/components/shared/table/Table';
 
-interface APIKeysProps {
-  team: Team;
-}
-
-const APIKeys = ({ team }: APIKeysProps) => {
+const APIKeys = ({ team }: { team: Team }) => {
   const { t } = useTranslation('common');
   const { data, isLoading, error, mutate } = useAPIKeys(team.slug);
-  const [selectedApiKey, setSelectedApiKey] = useState<ApiKey | null>(null);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [confirmationDialogVisible, setConfirmationDialogVisible] =
-    useState(false);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const [creating, setCreating] = useState(false);
 
-  // Delete API Key
-  const deleteApiKey = async (apiKey: ApiKey | null) => {
-    if (!apiKey) {
-      return;
-    }
-
-    const response = await fetch(
-      `/api/teams/${team.slug}/api-keys/${apiKey.id}`,
-      {
-        method: 'DELETE',
-      }
-    );
-
-    setSelectedApiKey(null);
-    setConfirmationDialogVisible(false);
-
-    if (!response.ok) {
-      const { error } = (await response.json()) as ApiResponse;
-      toast.error(error.message);
-      return;
-    }
-
-    mutate();
+  const revoke = async () => {
+    await send('DELETE', `/api/teams/${team.slug}/api-keys/${revoking!.id}`);
+    await mutate();
     toast.success(t('api-key-deleted'));
   };
 
-  const apiKeys = data?.data ?? [];
-
   return (
     <WithLoadingAndError isLoading={isLoading} error={error}>
-      <div className="space-y-3">
-        <div className="flex justify-between items-center">
-          <div className="space-y-3">
-            <h2 className="text-xl font-medium leading-none tracking-tight">
-              {t('api-keys')}
-            </h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {t('api-keys-description')}
-            </p>
-          </div>
-          <Button
-            color="primary"
-            size="md"
-            onClick={() => setCreateModalVisible(true)}
-          >
-            {t('create-api-key')}
-          </Button>
-        </div>
-        {apiKeys.length === 0 ? (
-          <EmptyState
-            title={t('no-api-key-title')}
-            description={t('api-key-description')}
-          />
-        ) : (
-          <>
-            <Table
-              cols={[t('name'), t('status'), t('created'), t('actions')]}
-              body={apiKeys.map((apiKey) => {
-                return {
-                  id: apiKey.id,
-                  cells: [
-                    { wrap: true, text: apiKey.name },
-                    {
-                      badge: {
-                        color: 'success',
-                        text: t('active'),
-                      },
-                    },
-                    {
-                      wrap: true,
-                      text: new Date(apiKey.createdAt).toLocaleDateString(),
-                    },
-                    {
-                      buttons: [
-                        {
-                          color: 'error',
-                          text: t('revoke'),
-                          onClick: () => {
-                            setSelectedApiKey(apiKey);
-                            setConfirmationDialogVisible(true);
-                          },
-                        },
-                      ],
-                    },
-                  ],
-                };
-              })}
-            ></Table>
-            <ConfirmationDialog
-              title={t('revoke-api-key')}
-              visible={confirmationDialogVisible}
-              onConfirm={() => deleteApiKey(selectedApiKey)}
-              onCancel={() => setConfirmationDialogVisible(false)}
-              cancelText={t('cancel')}
-              confirmText={t('revoke-api-key')}
-            >
-              {t('revoke-api-key-confirm')}
-            </ConfirmationDialog>
-          </>
-        )}
+      <section className="space-y-4">
+        <SectionHeader
+          title={t('api-keys')}
+          description={t('api-keys-description')}
+          action={
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              {t('create-api-key')}
+            </Button>
+          }
+        />
+        <DataTable
+          label={t('api-keys')}
+          rows={data?.data ?? []}
+          rowKey={({ id }) => id}
+          empty={
+            <PageState
+              kind="empty"
+              title={t('no-api-key-title')}
+              description={t('api-key-description')}
+            />
+          }
+          columns={[
+            { key: 'name', header: t('name'), wrap: true },
+            {
+              key: 'status',
+              header: t('status'),
+              cell: () => <Badge tone="success">{t('active')}</Badge>,
+            },
+            {
+              key: 'createdAt',
+              header: t('created'),
+              cell: ({ createdAt }) => new Date(createdAt).toLocaleDateString(),
+            },
+            {
+              key: 'actions',
+              header: t('actions'),
+              cell: (apiKey) => (
+                <Button onClick={() => setRevoking(apiKey)}>
+                  {t('revoke')}
+                  <span className="sr-only">: {apiKey.name}</span>
+                </Button>
+              ),
+            },
+          ]}
+        />
+        <ConfirmAction
+          open={revoking !== null}
+          onOpenChange={() => setRevoking(null)}
+          onConfirm={revoke}
+          title={t('revoke-api-key')}
+          description={t('revoke-api-key-confirm')}
+          confirmLabel={t('revoke-api-key')}
+        />
         <NewAPIKey
           team={team}
-          createModalVisible={createModalVisible}
-          setCreateModalVisible={setCreateModalVisible}
+          visible={creating}
+          setVisible={setCreating}
+          onCreated={mutate}
         />
-      </div>
+      </section>
     </WithLoadingAndError>
   );
 };

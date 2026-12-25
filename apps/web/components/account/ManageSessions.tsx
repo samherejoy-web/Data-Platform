@@ -1,146 +1,107 @@
-import useSWR from 'swr';
-import { useState } from 'react';
-import { useTranslation } from 'next-i18next';
-import { ComputerDesktopIcon } from '@heroicons/react/24/outline';
-import { Button } from 'react-daisyui';
-import toast from 'react-hot-toast';
-
+import {
+  ConfirmAction,
+  SectionHeader,
+  WithLoadingAndError,
+} from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { toast } from '@/components/ui/toast';
 import fetcher from '@/lib/fetcher';
-import { WithLoadingAndError } from '@/components/shared';
-import ConfirmationDialog from '@/components/shared/ConfirmationDialog';
-import { Table } from '@/components/shared/table/Table';
+import { send } from '@/lib/send';
+import { ComputerDesktopIcon } from '@heroicons/react/24/outline';
+import { useTranslation } from 'next-i18next';
+import { useState } from 'react';
+import useSWR from 'swr';
 
 type NextAuthSession = { id: string; expires: string; isCurrent: boolean };
 
 const ManageSessions = () => {
   const { t } = useTranslation('common');
-  const [askAll, setAskAll] = useState(false);
-  const [askConfirmation, setAskConfirmation] = useState(false);
-  const [sessionToDelete, setSessionToDelete] =
-    useState<NextAuthSession | null>(null);
-
+  const [removingAll, setRemovingAll] = useState(false);
+  const [removing, setRemoving] = useState<NextAuthSession | null>(null);
   const { data, isLoading, error, mutate } = useSWR<{
     data: NextAuthSession[];
-  }>(`/api/sessions`, fetcher);
+  }>('/api/sessions', fetcher);
 
-  const sessions = data?.data ?? [];
-
-  const deleteSession = async (id: string) => {
-    try {
-      if (!sessionToDelete) {
-        throw new Error(t('select-a-session-to-delete'));
-      }
-
-      const response = await fetch(`/api/sessions/${id}`, {
-        method: 'DELETE',
-      });
-
-      if (!response.ok) {
-        const json = await response.json();
-        throw new Error(json.error.message);
-      }
-
-      toast.success(t('session-removed'));
-
-      if (sessionToDelete.isCurrent) {
-        window.location.reload();
-      }
-    } catch (error: any) {
-      toast.error(error.message);
-    } finally {
-      mutate();
-      setSessionToDelete(null);
-      setAskConfirmation(false);
+  const remove = async () => {
+    await send('DELETE', `/api/sessions/${removing!.id}`);
+    toast.success(t('session-removed'));
+    if (removing!.isCurrent) {
+      window.location.reload();
+    } else {
+      await mutate();
     }
   };
 
-  const deleteAllSessions = async () => {
-    const response = await fetch('/api/sessions', { method: 'DELETE' });
-
-    if (!response.ok) {
-      const json = await response.json();
-      toast.error(json.error.message);
-      return;
-    }
-
+  const removeAll = async () => {
+    await send('DELETE', '/api/sessions');
     window.location.assign('/auth/login');
   };
 
   return (
     <WithLoadingAndError isLoading={isLoading} error={error}>
-      <div className="space-y-3">
-        <div className="space-y-2">
-          <h2 className="text-xl font-medium leading-none tracking-tight">
-            {t('browser-sessions')}
-          </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {t('manage-sessions')}
-          </p>
-        </div>
+      <section className="space-y-4">
+        <SectionHeader
+          title={t('browser-sessions')}
+          description={t('manage-sessions')}
+          action={
+            <Button variant="danger" onClick={() => setRemovingAll(true)}>
+              {t('remove-all-sessions')}
+            </Button>
+          }
+        />
 
-        <Table
-          cols={[t('device'), t('actions')]}
-          body={sessions.map((session) => {
-            return {
-              id: session.id,
-              cells: [
-                {
-                  wrap: true,
-                  element: (
-                    <span className="items-center flex">
-                      <ComputerDesktopIcon className="w-6 h-6 inline-block mr-1 text-primary" />
-                      {session.isCurrent ? t('this-browser') : t('other')}
-                    </span>
-                  ),
-                },
-                {
-                  buttons: [
-                    {
-                      color: 'error',
-                      text: t('remove'),
-                      onClick: () => {
-                        setSessionToDelete(session);
-                        setAskConfirmation(true);
-                      },
-                    },
-                  ],
-                },
-              ],
-            };
-          })}
-        ></Table>
+        <DataTable
+          label={t('browser-sessions')}
+          rows={data?.data ?? []}
+          rowKey={({ id }) => id}
+          columns={[
+            {
+              key: 'device',
+              header: t('device'),
+              cell: ({ isCurrent }) => (
+                <span className="flex items-center gap-2">
+                  <ComputerDesktopIcon
+                    className="size-5 shrink-0 text-mut"
+                    aria-hidden="true"
+                  />
+                  {isCurrent ? t('this-browser') : t('other')}
+                </span>
+              ),
+            },
+            {
+              key: 'actions',
+              header: t('actions'),
+              cell: (session) => (
+                <Button onClick={() => setRemoving(session)}>
+                  {t('remove')}
+                </Button>
+              ),
+            },
+          ]}
+        />
 
-        <Button color="error" size="sm" onClick={() => setAskAll(true)}>
-          {t('remove-all-sessions')}
-        </Button>
-
-        <ConfirmationDialog
-          visible={askAll}
+        <ConfirmAction
+          open={removingAll}
+          onOpenChange={setRemovingAll}
+          onConfirm={removeAll}
           title={t('remove-all-sessions')}
-          onCancel={() => setAskAll(false)}
-          onConfirm={deleteAllSessions}
-          confirmText={t('remove')}
-        >
-          {t('remove-all-sessions-warning')}
-        </ConfirmationDialog>
-
-        {sessionToDelete && (
-          <ConfirmationDialog
-            visible={askConfirmation}
-            title={t('remove-browser-session')}
-            onCancel={() => {
-              setAskConfirmation(false);
-              setSessionToDelete(null);
-            }}
-            onConfirm={() => deleteSession(sessionToDelete.id)}
-            confirmText={t('remove')}
-          >
-            {sessionToDelete?.isCurrent
+          description={t('remove-all-sessions-warning')}
+          confirmLabel={t('remove')}
+        />
+        <ConfirmAction
+          open={removing !== null}
+          onOpenChange={() => setRemoving(null)}
+          onConfirm={remove}
+          title={t('remove-browser-session')}
+          description={
+            removing?.isCurrent
               ? t('remove-current-browser-session-warning')
-              : t('remove-other-browser-session-warning')}
-          </ConfirmationDialog>
-        )}
-      </div>
+              : t('remove-other-browser-session-warning')
+          }
+          confirmLabel={t('remove')}
+        />
+      </section>
     </WithLoadingAndError>
   );
 };

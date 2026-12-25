@@ -10,9 +10,8 @@ const useTeams = () => {
     fetcher
   );
 
-  const mutateTeams = async () => {
-    mutate(url);
-  };
+  // Ends when the new list is here.
+  const mutateTeams = () => mutate(url);
 
   return {
     isLoading,

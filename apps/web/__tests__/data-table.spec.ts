@@ -33,6 +33,13 @@ it.each([
   }
 );
 
+it('shows all of a long value in a column with `wrap`', () => {
+  const columns = [{ key: 'name', header: 'Name', wrap: true }];
+  expect(render({})).toContain(' truncate');
+  expect(render({ columns })).not.toContain(' truncate');
+  expect(render({ columns })).toContain('[overflow-wrap:anywhere]');
+});
+
 it('gives the scroll area and the table different names', () => {
   const html = render({});
   expect(html).toContain('aria-label="People, scroll area"');

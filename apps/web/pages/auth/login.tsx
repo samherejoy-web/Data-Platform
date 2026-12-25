@@ -1,47 +1,48 @@
+import AgreeMessage from '@/components/auth/AgreeMessage';
+import OtherPage from '@/components/auth/OtherPage';
+import ProviderButtons from '@/components/auth/ProviderButtons';
+import Separator from '@/components/auth/Separator';
+import SubmitButton from '@/components/auth/SubmitButton';
+import { AuthLayout } from '@/components/layouts';
+import {
+  Alert,
+  Form,
+  InputWithLabel,
+  Loading,
+  PageTitle,
+  PasswordField,
+} from '@/components/shared';
+import GoogleReCAPTCHA from '@/components/shared/GoogleReCAPTCHA';
+import { buttonClass } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { authProviderEnabled } from '@/lib/auth';
+import { maxLengthPolicies } from '@/lib/common';
+import env from '@/lib/env';
+import { send } from '@/lib/send';
+import { useFormik } from 'formik';
+import useSignedInRedirect from 'hooks/useSignedInRedirect';
 import type {
   GetServerSidePropsContext,
   InferGetServerSidePropsType,
 } from 'next';
-
-import * as Yup from 'yup';
-import Link from 'next/link';
-import { useFormik } from 'formik';
-import { Button } from 'react-daisyui';
-import { useRouter } from 'next/router';
 import { useTranslation } from 'next-i18next';
-import React, { type ReactElement, useEffect, useState, useRef } from 'react';
-import type { ComponentStatus } from 'react-daisyui/dist/types';
-import { useSession } from 'next-auth/react';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
-
-import env from '@/lib/env';
+import Link from 'next/link';
+import { useRouter } from 'next/router';
+import { type ReactElement, useEffect, useRef, useState } from 'react';
+import type ReCAPTCHA from 'react-google-recaptcha';
 import type { NextPageWithLayout } from 'types';
-import { AuthLayout } from '@/components/layouts';
-import GithubButton from '@/components/auth/GithubButton';
-import GoogleButton from '@/components/auth/GoogleButton';
-import { Alert, InputWithLabel, Loading } from '@/components/shared';
-import { authProviderEnabled } from '@/lib/auth';
-import Head from 'next/head';
-import TogglePasswordVisibility from '@/components/shared/TogglePasswordVisibility';
-import AgreeMessage from '@/components/auth/AgreeMessage';
-import GoogleReCAPTCHA from '@/components/shared/GoogleReCAPTCHA';
-import ReCAPTCHA from 'react-google-recaptcha';
-import { defaultHeaders, maxLengthPolicies } from '@/lib/common';
+import * as Yup from 'yup';
 
-interface Message {
-  text: string | null;
-  status: ComponentStatus | null;
-}
+type Message = { text: string; status: 'error' | 'success' };
 
 const Login: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
-> = ({ authProviders, recaptchaSiteKey, legal }) => {
+> = ({ authProviders, recaptchaSiteKey }) => {
   const router = useRouter();
-  const { status } = useSession();
   const { t } = useTranslation('common');
-  const [recaptchaToken, setRecaptchaToken] = useState<string>('');
-  const [message, setMessage] = useState<Message>({ text: null, status: null });
-  const [isPasswordVisible, setIsPasswordVisible] = useState<boolean>(false);
+  const [recaptchaToken, setRecaptchaToken] = useState('');
+  const [message, setMessage] = useState<Message | null>(null);
   const recaptchaRef = useRef<ReCAPTCHA>(null);
 
   const { error, success, token } = router.query as {
@@ -50,179 +51,138 @@ const Login: NextPageWithLayout<
     token: string;
   };
 
-  const handlePasswordVisibility = () => {
-    setIsPasswordVisible((prev) => !prev);
-  };
-
   useEffect(() => {
-    if (error) {
-      setMessage({ text: error, status: 'error' });
-    }
-
-    if (success) {
-      setMessage({ text: success, status: 'success' });
-    }
+    if (error) setMessage({ text: error, status: 'error' });
+    if (success) setMessage({ text: success, status: 'success' });
   }, [error, success]);
 
   const redirectUrl = token
     ? `/invitations/${token}`
     : env.redirectIfAuthenticated;
+  const loading = useSignedInRedirect(redirectUrl);
 
   const formik = useFormik({
-    initialValues: {
-      email: '',
-      password: '',
-    },
+    initialValues: { email: '', password: '' },
     validationSchema: Yup.object().shape({
       email: Yup.string().required().email().max(maxLengthPolicies.email),
       password: Yup.string().required().max(maxLengthPolicies.password),
     }),
-    onSubmit: async (values) => {
-      const { email, password } = values;
-
-      setMessage({ text: null, status: null });
-
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: defaultHeaders,
-        body: JSON.stringify({ email, password, recaptchaToken }),
-      });
-
-      if (response.ok) {
+    onSubmit: async ({ email, password }) => {
+      try {
+        await send('POST', '/api/auth/login', {
+          email,
+          password,
+          recaptchaToken,
+        });
         // A full page load reads the new session.
         window.location.assign(redirectUrl);
-        return;
+      } catch (error) {
+        formik.resetForm();
+        recaptchaRef.current?.reset();
+        setMessage({ text: (error as Error).message, status: 'error' });
       }
-
-      const { error } = await response.json();
-      formik.resetForm();
-      recaptchaRef.current?.reset();
-      setMessage({ text: error.message, status: 'error' });
     },
   });
 
-  if (status === 'loading') {
-    return <Loading />;
-  }
-
-  if (status === 'authenticated') {
-    router.push(redirectUrl);
-  }
+  if (loading) return <Loading />;
 
   const params = token ? `?token=${token}` : '';
+  const hasProvider = authProviders.github || authProviders.google;
 
   return (
     <>
-      <Head>
-        <title>{t('login-title')}</title>
-      </Head>
-      {message.text && message.status && (
+      <PageTitle title={t('login-title')} />
+      {message && (
         <Alert status={message.status} className="mb-5">
           {t(message.text)}
         </Alert>
       )}
-      <div className="rounded p-6 border">
-        <div className="flex gap-2 flex-wrap">
-          {authProviders.github && <GithubButton />}
-          {authProviders.google && <GoogleButton />}
-        </div>
-
-        {(authProviders.github || authProviders.google) &&
-          authProviders.credentials && <div className="divider">{t('or')}</div>}
+      <Card>
+        {hasProvider && (
+          <ProviderButtons
+            github={authProviders.github}
+            google={authProviders.google}
+          />
+        )}
+        {hasProvider && authProviders.credentials && (
+          <Separator text={t('or')} />
+        )}
 
         {authProviders.credentials && (
-          <form onSubmit={formik.handleSubmit}>
-            <div className="space-y-3">
-              <InputWithLabel
-                type="email"
-                label="Email"
-                name="email"
-                placeholder={t('email')}
-                value={formik.values.email}
-                error={formik.touched.email ? formik.errors.email : undefined}
+          <Form
+            formik={formik}
+            onTry={() => setMessage(null)}
+            className="space-y-4"
+          >
+            <InputWithLabel
+              type="email"
+              label={t('email')}
+              name="email"
+              autoComplete="email"
+              placeholder={t('email')}
+              value={formik.values.email}
+              error={formik.touched.email ? formik.errors.email : undefined}
+              onChange={formik.handleChange}
+            />
+            <div>
+              <PasswordField
+                label={t('password')}
+                name="password"
+                autoComplete="current-password"
+                placeholder={t('password')}
+                value={formik.values.password}
+                error={
+                  formik.touched.password ? formik.errors.password : undefined
+                }
                 onChange={formik.handleChange}
               />
-              <div className="relative flex">
-                <InputWithLabel
-                  type={isPasswordVisible ? 'text' : 'password'}
-                  name="password"
-                  placeholder={t('password')}
-                  value={formik.values.password}
-                  label={
-                    <label className="label">
-                      <span className="label-text">{t('password')}</span>
-                      <span className="label-text-alt">
-                        <Link
-                          href="/auth/forgot-password"
-                          className="text-sm text-primary hover:text-[color-mix(in_oklab,oklch(var(--p)),black_7%)]"
-                        >
-                          {t('forgot-password')}
-                        </Link>
-                      </span>
-                    </label>
-                  }
-                  error={
-                    formik.touched.password ? formik.errors.password : undefined
-                  }
-                  onChange={formik.handleChange}
-                />
-                <TogglePasswordVisibility
-                  isPasswordVisible={isPasswordVisible}
-                  handlePasswordVisibility={handlePasswordVisibility}
-                />
-              </div>
-              <GoogleReCAPTCHA
-                recaptchaRef={recaptchaRef}
-                onChange={setRecaptchaToken}
-                siteKey={recaptchaSiteKey}
-              />
+              <p className="mt-2 text-sm">
+                <Link href="/auth/forgot-password" className="ui-link">
+                  {t('forgot-password')}
+                </Link>
+              </p>
             </div>
-            <div className="mt-3 space-y-3">
-              <Button
-                type="submit"
-                color="primary"
-                loading={formik.isSubmitting}
-                active={formik.dirty}
-                fullWidth
-                size="md"
-              >
-                {t('sign-in')}
-              </Button>
-              <AgreeMessage text={t('sign-in')} legal={legal} />
-            </div>
-          </form>
+            <GoogleReCAPTCHA
+              recaptchaRef={recaptchaRef}
+              onChange={setRecaptchaToken}
+              siteKey={recaptchaSiteKey}
+            />
+            <SubmitButton busy={formik.isSubmitting}>
+              {t('sign-in')}
+            </SubmitButton>
+            <AgreeMessage text={t('sign-in')} />
+          </Form>
         )}
 
         {(authProviders.email || authProviders.saml) && (
-          <div className="divider"></div>
+          <>
+            <Separator />
+            <div className="space-y-2.5">
+              {authProviders.email && (
+                <Link
+                  href={`/auth/magic-link${params}`}
+                  className={buttonClass('secondary', 'w-full')}
+                >
+                  {t('sign-in-with-email')}
+                </Link>
+              )}
+              {authProviders.saml && (
+                <Link
+                  href="/auth/sso"
+                  className={buttonClass('secondary', 'w-full')}
+                >
+                  {t('continue-with-saml-sso')}
+                </Link>
+              )}
+            </div>
+          </>
         )}
-
-        <div className="space-y-3">
-          {authProviders.email && (
-            <Link
-              href={`/auth/magic-link${params}`}
-              className="btn btn-outline w-full"
-            >
-              &nbsp;{t('sign-in-with-email')}
-            </Link>
-          )}
-
-          {authProviders.saml && (
-            <Link href="/auth/sso" className="btn btn-outline w-full">
-              &nbsp;{t('continue-with-saml-sso')}
-            </Link>
-          )}
-        </div>
-      </div>
-      <p className="text-center text-sm text-gray-600 mt-3">
-        {t('dont-have-an-account')}
-        <Link
-          href={`/auth/join${params}`}
-          className="font-medium text-primary hover:text-[color-mix(in_oklab,oklch(var(--p)),black_7%)]"
-        >
-          &nbsp;{t('create-a-free-account')}
-        </Link>
-      </p>
+      </Card>
+      <OtherPage
+        question={t('dont-have-an-account')}
+        link={t('create-a-free-account')}
+        href={`/auth/join${params}`}
+      />
     </>
   );
 };
@@ -245,7 +205,6 @@ export const getServerSideProps = async (
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
       authProviders: authProviderEnabled(),
       recaptchaSiteKey: env.recaptcha.siteKey,
-      legal: env.legal,
     },
   };
 };

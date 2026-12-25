@@ -16,15 +16,15 @@ export class ApiKeysPage {
     public readonly teamSlug: string
   ) {
     this.modalCreateApiKeyButton = this.page
-      .getByLabel('Modal')
+      .getByRole('dialog')
       .getByRole('button', { name: 'Create API Key' });
     this.createApiKeyButton = this.page.getByRole('button', {
       name: 'Create API Key',
     });
     this.apiKeyNameInput = this.page.getByPlaceholder('My API Key');
-    this.noApiKeysExistsHeader = this.page.getByRole('heading', {
-      name: "You haven't created any API",
-    });
+    this.noApiKeysExistsHeader = this.page.getByText(
+      "You haven't created any API"
+    );
     this.revokeApiKeyButton = this.page.getByRole('button', {
       name: 'Revoke',
     });
@@ -70,9 +70,7 @@ export class ApiKeysPage {
     ).toBeVisible();
     await this.revokeApiKeyConfirmationButton.click();
     await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.apiKeyDeleteSuccessMessage))
+      this.page.getByText(this.apiKeyDeleteSuccessMessage)
     ).toBeVisible();
   }
 

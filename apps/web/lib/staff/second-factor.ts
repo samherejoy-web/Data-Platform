@@ -2,8 +2,8 @@ import type { Prisma } from '@prisma/client';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { renderSVG } from 'uqr';
 import { lockUser } from '../account';
-import app from '../app';
 import { verifyPassword } from '../auth';
+import { currentBrand } from '../brand';
 import { ApiError } from '../errors';
 import { limit, passwordWork } from '../limits';
 import { prisma } from '../prisma';
@@ -168,6 +168,8 @@ export const startSetup = async (
     verifyPassword(password, hash, address)
   );
   if (!correct) throw wrongPassword();
+  // The app on the phone shows this name. Read it before the transaction, because it can wait.
+  const brand = await currentBrand();
   return prisma.$transaction(async (tx) => {
     const { member, password: current } = await lockMember(tx, userId);
     // A different request changed the password during the check.
@@ -183,7 +185,7 @@ export const startSetup = async (
     });
     return {
       secret: toBase32(secret),
-      qr: renderSVG(setupAddress(secret, app.name, user.email)),
+      qr: renderSVG(setupAddress(secret, brand.name, user.email)),
     };
   });
 };

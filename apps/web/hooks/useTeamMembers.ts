@@ -13,9 +13,8 @@ const useTeamMembers = (slug: string) => {
     fetcher
   );
 
-  const mutateTeamMembers = async () => {
-    mutate(url);
-  };
+  // Ends when the new list is here.
+  const mutateTeamMembers = () => mutate(url);
 
   return {
     isLoading,

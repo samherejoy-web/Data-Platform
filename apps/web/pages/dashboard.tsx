@@ -18,14 +18,16 @@ const Dashboard: NextPageWithLayout = () => {
     if (teams.length > 0) {
       router.push(`/teams/${teams[0].slug}/settings`);
     } else {
-      router.push('teams?newTeam=true');
+      router.push('/teams?newTeam=true');
     }
   }, [isLoading, router, teams]);
 
   return <Loading />;
 };
 
-export async function getStaticProps({ locale }: GetServerSidePropsContext) {
+export async function getServerSideProps({
+  locale,
+}: GetServerSidePropsContext) {
   return {
     props: {
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),

@@ -62,8 +62,6 @@ const env = {
   // The addresses or networks of our own proxies. Only these can name the address of the visitor.
   trustedProxies: list(process.env.TRUSTED_PROXIES),
 
-  darkModeEnabled: process.env.NEXT_PUBLIC_DARK_MODE !== 'false',
-
   teamFeatures: {
     sso: authProviders.includes('saml'),
     dsync: process.env.FEATURE_TEAM_DSYNC === 'true',
@@ -75,12 +73,6 @@ const env = {
             process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET
           ),
     deleteTeam: process.env.FEATURE_TEAM_DELETION !== 'false',
-  },
-
-  // A link is hidden when its value is empty.
-  legal: {
-    terms: process.env.TERMS_URL || null,
-    privacy: process.env.PRIVACY_URL || null,
   },
 
   recaptcha: {
