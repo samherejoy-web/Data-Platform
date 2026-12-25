@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { type PlaywrightTestConfig, devices } from '@playwright/test';
 
 // The tests of the design preview page. They need a build, but no database.
@@ -17,6 +17,11 @@ const server = (offset: number, preview: string) => ({
     APP_URL: url(offset),
     NEXTAUTH_URL: url(offset),
     NEXTAUTH_SECRET: randomBytes(32).toString('hex'),
+    // The server does not start without a key.
+    PL_TOKEN_PRIVATE_KEY: generateKeyPairSync('ed25519').privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+    }) as string,
     // Nothing listens on this port.
     DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none',
     SECURITY_HEADERS_ENABLED: 'true',
