@@ -18,6 +18,12 @@ jest.mock('nodemailer', () => {
   const sendMail = jest.fn();
   return { createTransport: () => ({ sendMail }) };
 });
+// Jest cannot run the import() in this function.
+jest.mock('@react-email/render', () => ({
+  ...jest.requireActual('@react-email/render'),
+  render: async (mail: React.ReactElement) =>
+    jest.requireActual('react-dom/server').renderToStaticMarkup(mail),
+}));
 jest.mock('@/lib/env', () => ({
   __esModule: true,
   default: {

@@ -24,7 +24,7 @@ const signIn = async (page: Page, user: typeof owner) => {
 
 const signOut = async (page: Page, user: typeof owner) => {
   await page.locator('button').filter({ hasText: user.name }).click();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(page.getByText('Welcome back', { exact: true })).toBeVisible();
 };
 
@@ -53,6 +53,9 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
   await page.goto(
     await linkFromMail(owner.email, /^Confirm your/, 'confirm-email-token')
   );
+  // Only the button confirms the email.
+  await page.reload();
+  await page.getByRole('button', { name: 'Confirm my email' }).click();
   await expect(page.getByText('Your email is confirmed.')).toBeVisible();
   await signIn(page, owner);
   await page.waitForURL('/teams/first-team/settings');
@@ -76,7 +79,7 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
   await guestPage.goto(
     await linkFromMail(guest.email, /Other Team/, '/invitations/')
   );
-  await guestPage.getByRole('button', { name: 'Create a new account' }).click();
+  await guestPage.getByRole('link', { name: 'Create a new account' }).click();
   await guestPage.getByPlaceholder('Your Name').fill(guest.name);
   await guestPage.getByPlaceholder('Password').fill(guest.password);
   await guestPage.getByRole('button', { name: 'Create Account' }).click();

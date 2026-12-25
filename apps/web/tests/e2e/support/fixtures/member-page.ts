@@ -38,7 +38,7 @@ export class MemberPage {
       'Share your team invite link'
     );
     this.removeMemberButton = this.page
-      .getByRole('cell', { name: 'Remove' })
+      .getByRole('button', { name: 'Remove' })
       .first();
     this.deleteButtonForMember = this.page.getByRole('button', {
       name: 'Delete',
@@ -58,7 +58,7 @@ export class MemberPage {
   async teamMemberExists(
     name: string,
     email: string,
-    role: 'OWNER' | 'MEMBER'
+    role: 'Owner' | 'Member'
   ) {
     await expect(this.memberEntryRowName(name)).toBeVisible();
     await expect(this.memberEntryRowEmail(email)).toBeVisible();
@@ -74,9 +74,7 @@ export class MemberPage {
   }
 
   private memberEntryRowName(name: string) {
-    return this.page
-      .getByRole('cell', { name: `${name.charAt(0).toUpperCase()} ${name}` })
-      .locator('span');
+    return this.page.getByRole('cell', { name, exact: true });
   }
 
   async openInviteModal() {

@@ -115,7 +115,7 @@ describe('a file of the brand', () => {
     answer = (_url, res) => res.writeHead(404).end('{}');
     const reply = await asset(KEY);
     expect(reply.status).toBe(404);
-    expect(reply.headers['cache-control']).not.toContain('immutable');
+    expect(reply.headers['cache-control'] ?? '').not.toContain('immutable');
   });
 
   it('gives 502 when the core service is down', async () => {

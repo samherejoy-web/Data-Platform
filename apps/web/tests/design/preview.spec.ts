@@ -223,20 +223,17 @@ for (const brand of ['northline', 'dark', 'red']) {
   });
 }
 
-test('the old pages keep the colours of daisyui', async ({ page }) => {
-  const token = () =>
-    page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue('--ac')
-    );
-  await page.goto('/auth/login');
-  expect(await token()).not.toContain('#');
-  await page.goto('/design-preview');
-  expect(await token()).not.toContain('#');
-  expect(
-    await page.evaluate(
-      () => getComputedStyle(document.documentElement).backgroundColor
-    )
-  ).toBe('rgb(24, 19, 17)');
+test('the tokens stay below the provider, and the page behind it is dark', async ({
+  page,
+}) => {
+  for (const path of ['/auth/login', '/design-preview']) {
+    await page.goto(path);
+    const root = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return [style.getPropertyValue('--ac'), style.backgroundColor];
+    });
+    expect(root).toEqual(['', 'rgb(24, 19, 17)']);
+  }
 });
 
 test('the keyboard operates a menu', async ({ page }) => {

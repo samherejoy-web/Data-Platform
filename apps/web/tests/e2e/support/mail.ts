@@ -25,3 +25,21 @@ export const linkFromMail = async (
   expect(link).toBeTruthy();
   return (link as string).replace(/&amp;/g, '&');
 };
+
+/** The subject and the HTML of each mail to this address, when `count` mails are there. */
+export const mailsTo = async (email: string, count: number) => {
+  let messages: { ID: string; Subject: string }[] = [];
+  await expect
+    .poll(async () => {
+      const query = encodeURIComponent(`to:"${email}"`);
+      ({ messages } = await api(`search?query=${query}`));
+      return messages.length;
+    })
+    .toBe(count);
+  return Promise.all(
+    messages.map(async ({ ID, Subject }) => {
+      const mail = await api(`message/${ID}`);
+      return { subject: Subject, html: mail.HTML as string, from: mail.From };
+    })
+  );
+};

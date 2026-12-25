@@ -4,6 +4,7 @@ import { createPasswordReset } from 'models/passwordReset';
 import { getServerSideProps } from 'pages/auth/confirm-email-token';
 import { getServerSideProps as resetPage } from 'pages/auth/reset-password/[token]';
 import env from '@/lib/env';
+import { LIMITS } from '@/lib/limits';
 import { authOptions } from '@/lib/nextAuth';
 import { prisma } from '@/lib/prisma';
 import { createTeam, createUser, sessionCookie } from './core/support';
@@ -18,6 +19,8 @@ jest.mock('@react-email/render', () => ({
 
 beforeEach(() => {
   env.confirmEmail = true;
+  // All tests of this file come from one address.
+  LIMITS.confirm.address!.max = 1000;
 });
 
 afterAll(() => prisma.$disconnect());
