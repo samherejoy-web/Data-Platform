@@ -68,22 +68,25 @@ type LimitName =
 const TIMEOUT_MS = 500;
 const PAUSE_MS = 5000;
 
-let client: RedisClientType | undefined;
-let connected: Promise<unknown> | undefined;
+// One connection for the server, also when Next.js loads this module more than once.
+const shared = global as {
+  valkey?: { client: RedisClientType; connected: Promise<unknown> };
+};
 let pausedUntil = 0;
 
 const connect = () => {
-  if (!client) {
-    client = createClient({
+  if (!shared.valkey) {
+    const client: RedisClientType = createClient({
       url: process.env.PL_REDIS_URL,
       disableOfflineQueue: true,
       socket: { connectTimeout: 2000 },
     });
     // `withValkey` writes the fault to the log.
     client.on('error', () => undefined);
-    connected = client.connect().catch(() => undefined);
+    const connected = client.connect().catch(() => undefined);
+    shared.valkey = { client, connected };
   }
-  return client;
+  return shared.valkey;
 };
 
 // If Valkey does not answer, the web app works without limits. The log shows this.
@@ -96,9 +99,9 @@ const withValkey = async <T>(
     timer = setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS);
   });
   try {
-    const valkey = connect();
-    if (!valkey.isReady) await Promise.race([connected, timeout]);
-    return await Promise.race([work(valkey), timeout]);
+    const { client, connected } = connect();
+    if (!client.isReady) await Promise.race([connected, timeout]);
+    return await Promise.race([work(client), timeout]);
   } catch (error) {
     pausedUntil = Date.now() + PAUSE_MS;
     console.error('rate limit is off, no Valkey', (error as Error)?.name);
@@ -109,8 +112,8 @@ const withValkey = async <T>(
 };
 
 export const closeLimits = async () => {
-  await client?.disconnect().catch(() => undefined);
-  client = undefined;
+  await shared.valkey?.client.disconnect().catch(() => undefined);
+  shared.valkey = undefined;
 };
 
 // The key has a hash, so Valkey does not hold emails or addresses.
