@@ -24,6 +24,8 @@ from prooflead.db import Base, StaffRole
 from prooflead.errors import ApiError
 
 PAGE_SIZE = 50
+# 100,000 rows need about 12 seconds, and the web app waits 8 seconds for an answer.
+CHAIN_PART = 10_000
 _MAX_ID = 2**63 - 1
 # A check reads all rows, so only one runs at a time. The lock ends with the transaction.
 _TRY_CHECK_LOCK = text("SELECT pg_try_advisory_xact_lock(7266003)")
@@ -144,8 +146,16 @@ async def list_actions(session: StaffSession) -> list[str]:
 
 
 @router.get("/chain")
-async def check_chain(session: StaffSession) -> ChainResult:
-    """Reads all rows, so it is not part of the list."""
+async def check_chain(
+    session: StaffSession, after: Annotated[int, Query(ge=0, le=_MAX_ID)] = 0
+) -> ChainResult:
+    """Checks one part of the log. The next request sends `next_after` as `after`."""
     if not await session.scalar(_TRY_CHECK_LOCK):
         raise ApiError(409, "check_running", "A check of the log is running. Try again later.")
-    return await verify_chain(session)
+    try:
+        return await verify_chain(session, after, CHAIN_PART)
+    except LookupError:
+        message = "The log has no such row."
+        raise ApiError(
+            422, "invalid_request", "The request is not valid.", {"after": message}
+        ) from None
