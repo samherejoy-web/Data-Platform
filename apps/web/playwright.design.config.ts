@@ -17,7 +17,8 @@ const server = (offset: number, preview: string) => ({
     APP_URL: url(offset),
     NEXTAUTH_URL: url(offset),
     NEXTAUTH_SECRET: randomBytes(32).toString('hex'),
-    // The server does not start without a key.
+    // The server does not start without these two keys.
+    PL_TOTP_KEY: randomBytes(32).toString('hex'),
     PL_TOKEN_PRIVATE_KEY: generateKeyPairSync('ed25519').privateKey.export({
       type: 'pkcs8',
       format: 'pem',

@@ -39,6 +39,7 @@ const config: PlaywrightTestConfig = {
         type: 'pkcs8',
         format: 'pem',
       }) as string,
+      PL_TOTP_KEY: randomBytes(32).toString('hex'),
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: process.env.E2E_SMTP_PORT ?? '1025',
       SMTP_FROM: 'ProofLead <no-reply@prooflead.example>',

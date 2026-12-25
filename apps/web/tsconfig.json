@@ -21,6 +21,12 @@
       "@/components/*": ["components/*"],
     },
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "next-auth.d.ts"],
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.mts",
+    "**/*.tsx",
+    "next-auth.d.ts",
+  ],
   "exclude": ["node_modules"],
 }

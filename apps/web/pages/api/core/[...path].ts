@@ -58,7 +58,7 @@ const forward = async (req: NextApiRequest, res: NextApiResponse) => {
   // This is before the body, so a stranger cannot make the server hold large bodies.
   await limitAddress(req, res, 'core');
   const accountId = req.headers['x-account-id'] as string | undefined;
-  const caller = await authorizeCore(req, accountId ?? null);
+  const caller = await authorizeCore(req, accountId ?? null, path);
   await limitAccount(req, res, 'core', caller.userId);
 
   const headers = new Headers();

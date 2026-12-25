@@ -17,6 +17,7 @@ import {
   send,
   sessionCookie,
 } from './support';
+import { activeCookie, createStaffWithFactor } from '../staff/support';
 
 const directory = path.resolve(__dirname, '../../../../services/core');
 const asyncpg = (name: string) =>
@@ -149,6 +150,39 @@ it('makes a view through the proxy, and hides it from another team', async () =>
       );
     expect(await list(first.id)).toHaveLength(1);
     expect(await list(second.id)).toEqual([]);
+  } finally {
+    await close(proxy);
+  }
+});
+
+it('opens the staff routes only with a second factor and the right role', async () => {
+  const operations = await createStaffWithFactor('operations');
+  const support = await createStaffWithFactor('support');
+  const proxy = createProxy();
+  const port = await listen(proxy);
+  const open = async (cookie: string) => {
+    const reply = await send(port, '/api/core/v1/admin/fields', {
+      headers: { cookie },
+    });
+    return [reply.status, JSON.parse(reply.body).error?.code];
+  };
+  try {
+    expect(await open(await activeCookie(operations.id))).toEqual([
+      200,
+      undefined,
+    ]);
+    expect(await open(await sessionCookie(operations.id))).toEqual([
+      403,
+      'mfa_required',
+    ]);
+    expect(await open(await activeCookie(support.id))).toEqual([
+      403,
+      'forbidden',
+    ]);
+    expect(await open(await sessionCookie((await createUser()).id))).toEqual([
+      403,
+      'forbidden',
+    ]);
   } finally {
     await close(proxy);
   }

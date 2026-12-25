@@ -40,6 +40,7 @@ export const giveToOwner = async (
 };
 
 // Saves a new password. The open reset links and all sessions except `keep` end at the same time.
+// The session `keep` loses its second factor.
 export const savePassword = async (
   tx: Prisma.TransactionClient,
   email: string,
@@ -50,5 +51,8 @@ export const savePassword = async (
   await tx.passwordReset.deleteMany({ where: { email } });
   await tx.session.deleteMany({
     where: { userId: user.id, NOT: { id: keep ?? '' } },
+  });
+  await tx.staffSession.deleteMany({
+    where: { session: { userId: user.id } },
   });
 };
