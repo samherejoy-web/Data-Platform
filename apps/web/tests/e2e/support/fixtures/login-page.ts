@@ -25,7 +25,7 @@ export class LoginPage {
     this.welcomeBackHeading = this.page.getByText('Welcome back', {
       exact: true,
     });
-    this.createNewAccountButton = this.page.getByRole('button', {
+    this.createNewAccountButton = this.page.getByRole('link', {
       name: 'Create a new account',
     });
     this.yourNameInput = this.page.getByPlaceholder('Your Name');
@@ -37,7 +37,7 @@ export class LoginPage {
     this.successfullyCreatedText = this.page.getByText(
       'You have successfully created'
     );
-    this.logInUsingExistingButton = this.page.getByRole('button', {
+    this.logInUsingExistingButton = this.page.getByRole('link', {
       name: 'Log in using an existing',
     });
     this.joinTeamButton = this.page.getByRole('button', {
@@ -67,7 +67,7 @@ export class LoginPage {
 
   async logout(name: string) {
     await this.page.locator('button').filter({ hasText: name }).click();
-    await this.page.getByRole('button', { name: 'Sign out' }).click();
+    await this.page.getByRole('menuitem', { name: 'Sign out' }).click();
     await expect(this.welcomeBackHeading).toBeVisible();
   }
 

@@ -7,7 +7,7 @@ import {
 } from 'react';
 
 const field =
-  'ui-field w-full border border-lc bg-bg px-3 text-ink placeholder:text-mut ' +
+  'w-full rounded-[7px] border border-lc bg-bg px-3 text-ink placeholder:text-mut ' +
   'aria-[invalid=true]:border-no disabled:cursor-default disabled:opacity-40';
 
 export const Input = forwardRef<

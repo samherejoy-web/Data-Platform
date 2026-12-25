@@ -1,164 +1,116 @@
-import { InputWithCopyButton, InputWithLabel } from '@/components/shared';
+import { Form, InputWithCopyButton, InputWithLabel } from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
+import { createApiKeySchema } from '@/lib/zod';
 import type { Team } from '@prisma/client';
+import { useFormik } from 'formik';
 import { useTranslation } from 'next-i18next';
 import { useState } from 'react';
-import { Button } from 'react-daisyui';
-import { toast } from 'react-hot-toast';
-import { useSWRConfig } from 'swr';
-import type { ApiResponse } from 'types';
-import Modal from '../shared/Modal';
-import { defaultHeaders } from '@/lib/common';
-import { useFormik } from 'formik';
 import { z } from 'zod';
-import { createApiKeySchema } from '@/lib/zod';
 
+/** Asks for a name, and then shows the new key one time. */
 const NewAPIKey = ({
   team,
-  createModalVisible,
-  setCreateModalVisible,
-}: NewAPIKeyProps) => {
-  const { mutate } = useSWRConfig();
+  visible,
+  setVisible,
+  onCreated,
+}: {
+  team: Team;
+  visible: boolean;
+  setVisible: (visible: boolean) => void;
+  onCreated: () => void;
+}) => {
+  const { t } = useTranslation('common');
   const [apiKey, setApiKey] = useState('');
 
-  const onNewAPIKey = (apiKey: string) => {
-    setApiKey(apiKey);
-    mutate(`/api/teams/${team.slug}/api-keys`);
-  };
-
-  const toggleVisible = () => {
-    setCreateModalVisible(!createModalVisible);
+  const close = () => {
+    setVisible(false);
     setApiKey('');
   };
 
   return (
-    <Modal open={createModalVisible} close={toggleVisible}>
-      {apiKey === '' ? (
-        <CreateAPIKeyForm
-          team={team}
-          onNewAPIKey={onNewAPIKey}
-          closeModal={toggleVisible}
-        />
+    <Dialog
+      open={visible}
+      onOpenChange={close}
+      title={t('new-api-key')}
+      description={apiKey ? t('new-api-warning') : t('api-key-description')}
+      footer={apiKey && <Button onClick={close}>{t('close')}</Button>}
+    >
+      {apiKey ? (
+        <InputWithCopyButton label={t('api-key')} value={apiKey} />
       ) : (
-        <DisplayAPIKey apiKey={apiKey} closeModal={toggleVisible} />
+        <CreateForm
+          team={team}
+          close={close}
+          onCreated={(key) => {
+            setApiKey(key);
+            onCreated();
+          }}
+        />
       )}
-    </Modal>
+    </Dialog>
   );
 };
 
-const CreateAPIKeyForm = ({
+const CreateForm = ({
   team,
-  onNewAPIKey,
-  closeModal,
-}: CreateAPIKeyFormProps) => {
+  close,
+  onCreated,
+}: {
+  team: Team;
+  close: () => void;
+  onCreated: (apiKey: string) => void;
+}) => {
   const { t } = useTranslation('common');
 
   const formik = useFormik<z.infer<typeof createApiKeySchema>>({
-    initialValues: {
-      name: '',
-    },
+    initialValues: { name: '' },
     validateOnBlur: false,
     validate: (values) => {
-      try {
-        createApiKeySchema.parse(values);
-      } catch (error: any) {
-        return z.flattenError(error).fieldErrors;
-      }
+      const { error } = createApiKeySchema.safeParse(values);
+      const name = error && z.flattenError(error).fieldErrors.name?.[0];
+      return name ? { name } : {};
     },
     onSubmit: async (values) => {
-      const response = await fetch(`/api/teams/${team.slug}/api-keys`, {
-        method: 'POST',
-        body: JSON.stringify(values),
-        headers: defaultHeaders,
-      });
-
-      const { data, error } = (await response.json()) as ApiResponse<{
-        apiKey: string;
-      }>;
-
-      if (error) {
-        toast.error(error.message);
-        return;
-      }
-
-      if (data.apiKey) {
-        onNewAPIKey(data.apiKey);
+      try {
+        const { apiKey } = await send<{ apiKey: string }>(
+          'POST',
+          `/api/teams/${team.slug}/api-keys`,
+          values
+        );
+        onCreated(apiKey);
         toast.success(t('api-key-created'));
+      } catch (error) {
+        toast.error((error as Error).message);
       }
     },
   });
 
   return (
-    <form onSubmit={formik.handleSubmit} method="POST">
-      <Modal.Header>{t('new-api-key')}</Modal.Header>
-      <Modal.Description>{t('api-key-description')}</Modal.Description>
-      <Modal.Body>
-        <InputWithLabel
-          label={t('name')}
-          name="name"
-          value={formik.values.name}
-          onChange={formik.handleChange}
-          placeholder="My API Key"
-          className="text-sm"
-          error={formik.errors.name}
-        />
-      </Modal.Body>
-      <Modal.Footer>
-        <Button type="button" variant="outline" onClick={closeModal} size="md">
-          {t('close')}
-        </Button>
+    <Form formik={formik}>
+      <InputWithLabel
+        label={t('name')}
+        name="name"
+        value={formik.values.name}
+        onChange={formik.handleChange}
+        placeholder="My API Key"
+        error={formik.errors.name}
+      />
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <Button onClick={close}>{t('close')}</Button>
         <Button
-          color="primary"
           type="submit"
-          loading={formik.isSubmitting}
+          variant="primary"
+          busy={formik.isSubmitting}
           disabled={!formik.dirty || !formik.isValid}
-          size="md"
         >
           {t('create-api-key')}
         </Button>
-      </Modal.Footer>
-    </form>
+      </div>
+    </Form>
   );
 };
-
-const DisplayAPIKey = ({ apiKey, closeModal }: DisplayAPIKeyProps) => {
-  const { t } = useTranslation('common');
-
-  return (
-    <>
-      <Modal.Header>{t('new-api-key')}</Modal.Header>
-      <Modal.Description>{t('new-api-warning')}</Modal.Description>
-      <Modal.Body>
-        <InputWithCopyButton
-          label={t('api-key')}
-          value={apiKey}
-          className="text-sm"
-          readOnly
-        />
-      </Modal.Body>
-      <Modal.Footer>
-        <Button type="button" variant="outline" onClick={closeModal} size="md">
-          {t('close')}
-        </Button>
-      </Modal.Footer>
-    </>
-  );
-};
-
-interface NewAPIKeyProps {
-  team: Team;
-  createModalVisible: boolean;
-  setCreateModalVisible: (visible: boolean) => void;
-}
-
-interface CreateAPIKeyFormProps {
-  team: Team;
-  onNewAPIKey: (apiKey: string) => void;
-  closeModal: () => void;
-}
-
-interface DisplayAPIKeyProps {
-  apiKey: string;
-  closeModal: () => void;
-}
 
 export default NewAPIKey;

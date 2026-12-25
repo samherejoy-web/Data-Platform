@@ -59,9 +59,7 @@ export class SettingsPage {
     await this.fillTeamName(newTeamName);
     await this.clickSaveButton();
     await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.updateTeamSuccessMessage))
+      this.page.getByText(this.updateTeamSuccessMessage)
     ).toBeVisible();
   }
 
@@ -73,9 +71,7 @@ export class SettingsPage {
     await this.fillTeamSlug(newTeamSlug);
     await this.clickSaveButton();
     await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.updateTeamSuccessMessage))
+      this.page.getByText(this.updateTeamSuccessMessage)
     ).toBeVisible();
   }
 
@@ -87,9 +83,7 @@ export class SettingsPage {
     await this.fillDomain(domain);
     await this.clickSaveButton();
     await expect(
-      this.page
-        .getByRole('status')
-        .and(this.page.getByText(this.updateTeamSuccessMessage))
+      this.page.getByText(this.updateTeamSuccessMessage)
     ).toBeVisible();
   }
 

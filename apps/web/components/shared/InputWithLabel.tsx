@@ -1,39 +1,23 @@
-import { Input, InputProps } from 'react-daisyui';
+import type { InputHTMLAttributes, ReactNode } from 'react';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
 
-interface InputWithLabelProps extends InputProps {
-  label: string | React.ReactNode;
+export type InputWithLabelProps = InputHTMLAttributes<HTMLInputElement> & {
+  label: string;
   error?: string;
-  descriptionText?: string;
-}
-
-const InputWithLabel = (props: InputWithLabelProps) => {
-  const { label, error, descriptionText, ...rest } = props;
-
-  const classes = ['text-sm'];
-
-  if (error) {
-    classes.push('input-error');
-  }
-
-  return (
-    <div className="form-control w-full">
-      {typeof label === 'string' ? (
-        <label className="label">
-          <span className="label-text">{label}</span>
-        </label>
-      ) : (
-        label
-      )}
-      <Input className={classes.join(' ')} {...rest} />
-      {(error || descriptionText) && (
-        <label className="label">
-          <span className={`label-text-alt ${error ? 'text-red-500' : ''}`}>
-            {error || descriptionText}
-          </span>
-        </label>
-      )}
-    </div>
-  );
+  hint?: ReactNode;
 };
+
+const InputWithLabel = ({
+  label,
+  error,
+  hint,
+  required,
+  ...rest
+}: InputWithLabelProps) => (
+  <Field label={label} error={error} hint={hint} required={required}>
+    {(props) => <Input {...rest} {...props} />}
+  </Field>
+);
 
 export default InputWithLabel;

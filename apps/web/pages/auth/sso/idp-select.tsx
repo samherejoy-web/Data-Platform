@@ -1,11 +1,14 @@
 import { AuthLayout } from '@/components/layouts';
 import { LetterAvatar } from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import env from '@/lib/env';
 import jackson from '@/lib/jackson';
 import { SAMLSSORecord } from '@boxyhq/saml-jackson';
 import type { GetServerSidePropsContext } from 'next';
 import { useRouter } from 'next/router';
 import type { ReactElement } from 'react';
+import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 
 interface IdPSelectionProps {
   connections: SAMLSSORecord[];
@@ -19,29 +22,21 @@ export default function IdPSelection({ connections }: IdPSelectionProps) {
   };
 
   return (
-    <>
-      <div className="rounded p-6 border">
-        <div className="flex flex-col gap-4">
-          {connections.map((connection) => {
-            return (
-              <button
-                type="button"
-                className="w-full btn btn-outline justify-start"
-                onClick={() => {
-                  connectionSelected(connection.clientID);
-                }}
-                key={connection.clientID}
-              >
-                <div className="flex gap-2 text-left items-center">
-                  {connection.name && <LetterAvatar name={connection.name} />}
-                  <div>{connection.name}</div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </>
+    <Card>
+      <ul className="space-y-2.5">
+        {connections.map(({ clientID, name }) => (
+          <li key={clientID}>
+            <Button
+              className="w-full !justify-start"
+              onClick={() => connectionSelected(clientID)}
+            >
+              {name && <LetterAvatar name={name} />}
+              {name}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -55,6 +50,7 @@ IdPSelection.getLayout = function getLayout(page: ReactElement) {
 
 export const getServerSideProps = async ({
   query,
+  locale,
 }: GetServerSidePropsContext) => {
   if (!env.teamFeatures.sso) {
     return { notFound: true };
@@ -125,6 +121,7 @@ export const getServerSideProps = async ({
 
   return {
     props: {
+      ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
       connections: connectionsFormatted,
     },
   };

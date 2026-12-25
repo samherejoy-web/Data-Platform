@@ -1,4 +1,3 @@
-import Head from 'next/head';
 import { ReactElement } from 'react';
 import { NextPageWithLayout } from 'types';
 import { useSession } from 'next-auth/react';
@@ -8,7 +7,8 @@ import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 
 import useInvitation from 'hooks/useInvitation';
 import { AuthLayout } from '@/components/layouts';
-import { Error, Loading } from '@/components/shared';
+import { Error, Loading, PageTitle } from '@/components/shared';
+import { Card } from '@/components/ui/card';
 import { domainOf } from '@/lib/email/utils';
 import EmailMismatch from '@/components/invitation/EmailMismatch';
 import AcceptInvitation from '@/components/invitation/AcceptInvitation';
@@ -25,7 +25,7 @@ const AcceptTeamInvitation: NextPageWithLayout = () => {
   }
 
   if (error || !invitation) {
-    return <Error message={error.message} />;
+    return <Error message={error?.message} />;
   }
 
   const authUser = data?.user;
@@ -44,15 +44,12 @@ const AcceptTeamInvitation: NextPageWithLayout = () => {
 
   return (
     <>
-      <Head>
-        <title>{`${t('invitation-title')} ${invitation.team.name}`}</title>
-      </Head>
-      <div className="rounded p-6 border">
-        <div className="flex flex-col items-center space-y-6">
-          <h2 className="font-bold">
-            {`${invitation.team.name} ${t('team-invite')}`}
-          </h2>
-
+      <PageTitle title={`${t('invitation-title')} ${invitation.team.name}`} />
+      <h1 className="mb-6 text-2xl font-semibold leading-tight [overflow-wrap:anywhere]">
+        {`${invitation.team.name} ${t('team-invite')}`}
+      </h1>
+      <Card>
+        <div className="space-y-4">
           {/* User not authenticated */}
           {status === 'unauthenticated' && (
             <NotAuthenticated invitation={invitation} />
@@ -80,7 +77,7 @@ const AcceptTeamInvitation: NextPageWithLayout = () => {
               />
             )}
         </div>
-      </div>
+      </Card>
     </>
   );
 };

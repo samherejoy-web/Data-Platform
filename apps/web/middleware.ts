@@ -24,19 +24,20 @@ const generateCSP = (): string => {
   const policies = {
     'default-src': ["'self'"],
     'img-src': ["'self'", 'data:'],
+    // Next.js puts no inline script in these pages, so a nonce or a hash is not necessary.
     'script-src': [
       "'self'",
-      "'unsafe-inline'",
       // Only the development server of Next.js needs this.
       ...(process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []),
       ...RECAPTCHA_HOSTS,
     ],
+    // The brand colours are in a style attribute. The messages and dialogs add a style element.
     'style-src': ["'self'", "'unsafe-inline'"],
     'connect-src': ["'self'", ...RECAPTCHA_HOSTS],
     'frame-src': ["'self'", ...RECAPTCHA_HOSTS],
     'font-src': ["'self'"],
     'object-src': ["'none'"],
-    'base-uri': ["'self'"],
+    'base-uri': ["'none'"],
     'form-action': ["'self'"],
     'frame-ancestors': ["'none'"],
   };

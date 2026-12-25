@@ -5,7 +5,7 @@ import { throwIfNotAllowed } from 'models/user';
 import * as join from 'pages/api/auth/join';
 import { availableRoles } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
-import { canGive } from '@/lib/rbac';
+import { canChange, canGive } from '@/lib/rbac';
 import { addMember, createTeam, createUser } from './core/support';
 import { call } from './support';
 
@@ -69,3 +69,10 @@ it.each([
     expect(user.emailVerified !== null).toBe(sentViaEmail);
   }
 );
+
+it('only an owner can change an owner, as in changeTeamMember', () => {
+  for (const { id } of availableRoles) {
+    expect(canChange(Role.OWNER, id)).toBe(true);
+    expect(canChange(Role.ADMIN, id)).toBe(id !== Role.OWNER);
+  }
+});

@@ -1,23 +1,22 @@
-import { Card, InputWithLabel } from '@/components/shared';
-import { defaultHeaders } from '@/lib/common';
-import { Team } from '@prisma/client';
+import { Form, InputWithLabel } from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
+import { updateTeamSchema } from '@/lib/zod';
+import type { Team } from '@prisma/client';
 import { useFormik } from 'formik';
+import useCanAccess from 'hooks/useCanAccess';
+import useTeams from 'hooks/useTeams';
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
-import React from 'react';
-import { Button } from 'react-daisyui';
-import toast from 'react-hot-toast';
-import type { ApiResponse } from 'types';
-
-import { AccessControl } from '../shared/AccessControl';
 import { z } from 'zod';
-import { updateTeamSchema } from '@/lib/zod';
-import useTeams from 'hooks/useTeams';
 
 const TeamSettings = ({ team }: { team: Team }) => {
   const router = useRouter();
   const { t } = useTranslation('common');
   const { mutateTeams } = useTeams();
+  const { canAccess } = useCanAccess();
 
   const formik = useFormik<z.infer<typeof updateTeamSchema>>({
     initialValues: {
@@ -35,76 +34,56 @@ const TeamSettings = ({ team }: { team: Team }) => {
       }
     },
     onSubmit: async (values) => {
-      const response = await fetch(`/api/teams/${team.slug}`, {
-        method: 'PUT',
-        headers: defaultHeaders,
-        body: JSON.stringify(values),
-      });
-
-      const json = (await response.json()) as ApiResponse<Team>;
-
-      if (!response.ok) {
-        toast.error(json.error.message);
-        return;
+      try {
+        const { slug } = await send<Team>(
+          'PUT',
+          `/api/teams/${team.slug}`,
+          values
+        );
+        toast.success(t('successfully-updated'));
+        mutateTeams();
+        router.push(`/teams/${slug}/settings`);
+      } catch (error) {
+        toast.error((error as Error).message);
       }
-
-      toast.success(t('successfully-updated'));
-      mutateTeams();
-      router.push(`/teams/${json.data.slug}/settings`);
     },
   });
 
+  const field = (name: 'name' | 'slug' | 'domain', label: string) => (
+    <InputWithLabel
+      name={name}
+      label={label}
+      value={formik.values[name] ?? ''}
+      onChange={formik.handleChange}
+      error={formik.errors[name]}
+    />
+  );
+
   return (
-    <>
-      <form onSubmit={formik.handleSubmit}>
-        <Card>
-          <Card.Body>
-            <Card.Header>
-              <Card.Title>{t('team-settings')}</Card.Title>
-              <Card.Description>{t('team-settings-config')}</Card.Description>
-            </Card.Header>
-            <div className="flex flex-col gap-4">
-              <InputWithLabel
-                name="name"
-                label={t('team-name')}
-                value={formik.values.name}
-                onChange={formik.handleChange}
-                error={formik.errors.name}
-              />
-              <InputWithLabel
-                name="slug"
-                label={t('team-slug')}
-                value={formik.values.slug}
-                onChange={formik.handleChange}
-                error={formik.errors.slug}
-              />
-              <InputWithLabel
-                name="domain"
-                label={t('team-domain')}
-                value={formik.values.domain ? formik.values.domain : ''}
-                onChange={formik.handleChange}
-                error={formik.errors.domain}
-              />
-            </div>
-          </Card.Body>
-          <AccessControl resource="team" actions={['update']}>
-            <Card.Footer>
-              <div className="flex justify-end">
-                <Button
-                  type="submit"
-                  color="primary"
-                  loading={formik.isSubmitting}
-                  disabled={!formik.isValid || !formik.dirty}
-                  size="md"
-                >
-                  {t('save-changes')}
-                </Button>
-              </div>
-            </Card.Footer>
-          </AccessControl>
-        </Card>
-      </form>
-    </>
+    <Form formik={formik}>
+      <Card
+        title={t('team-settings')}
+        description={t('team-settings-config')}
+        footer={
+          canAccess('team', ['update']) && (
+            <Button
+              type="submit"
+              variant="primary"
+              busy={formik.isSubmitting}
+              disabled={!formik.isValid || !formik.dirty}
+            >
+              {t('save-changes')}
+            </Button>
+          )
+        }
+      >
+        <div className="max-w-md space-y-4">
+          {field('name', t('team-name'))}
+          {field('slug', t('team-slug'))}
+          {field('domain', t('team-domain'))}
+        </div>
+      </Card>
+    </Form>
   );
 };
 

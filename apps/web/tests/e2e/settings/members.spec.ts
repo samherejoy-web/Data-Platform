@@ -69,7 +69,7 @@ test('Should be able to get the list of members', async ({
   await loginPage.loggedInCheck(team.slug);
 
   await memberPage.goto();
-  await memberPage.teamMemberExists(user.name, user.email, 'OWNER');
+  await memberPage.teamMemberExists(user.name, user.email, 'Owner');
 });
 
 test('Should be able to invite a new member', async ({
@@ -121,7 +121,7 @@ test('Existing user should be able to accept the invitation', async ({
   await memberPage.pendingMemberVisible();
 
   await expect(
-    page.getByRole('cell', { name: `U ${secondUser.email}` })
+    page.getByRole('cell', { name: secondUser.email, exact: true })
   ).toBeVisible();
   await expect(
     page.getByRole('cell', { name: testRole, exact: true })

@@ -1,34 +1,25 @@
-import Link from 'next/link';
-import { ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
+import { useBrand } from '@/components/shell/BrandProvider';
+import { buttonClass } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { EnvelopeIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'next-i18next';
-
-import { Card } from '@/components/shared';
 
 const Help = () => {
   const { t } = useTranslation('common');
-  const url = process.env.NEXT_PUBLIC_SUPPORT_URL;
+  const { supportEmail } = useBrand();
 
-  if (!url) return null;
+  if (!supportEmail) return null;
 
   return (
-    <Card>
-      <Card.Body>
-        <Card.Header>
-          <Card.Title>{t('need-anything-else')}</Card.Title>
-          <Card.Description>{t('billing-assistance-message')}</Card.Description>
-        </Card.Header>
-        <div>
-          <Link
-            href={url}
-            className="btn btn-primary btn-outline btn-sm"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t('contact-support')}
-            <ArrowTopRightOnSquareIcon className="w-5 h-5 ml-2" />
-          </Link>
-        </div>
-      </Card.Body>
+    <Card
+      className="flex-1"
+      title={t('need-anything-else')}
+      description={t('billing-assistance-message')}
+    >
+      <a href={`mailto:${supportEmail}`} className={buttonClass('secondary')}>
+        {t('contact-support')}
+        <EnvelopeIcon className="size-5" aria-hidden="true" />
+      </a>
     </Card>
   );
 };

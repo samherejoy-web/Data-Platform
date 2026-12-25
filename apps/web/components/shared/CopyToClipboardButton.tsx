@@ -1,31 +1,39 @@
-import { copyToClipboard } from '@/lib/common';
 import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'next-i18next';
-import { Button } from 'react-daisyui';
-import { toast } from 'react-hot-toast';
+import { copyToClipboard } from '@/lib/common';
+import { Button } from '../ui/button';
+import { toast } from '../ui/toast';
+import { Tooltip } from '../ui/tooltip';
 
-interface CopyToClipboardProps {
+const CopyToClipboardButton = ({
+  value,
+  label,
+}: {
   value: string;
-}
-
-const CopyToClipboardButton = ({ value }: CopyToClipboardProps) => {
+  /** What the button copies. */
+  label: string;
+}) => {
   const { t } = useTranslation('common');
 
-  const handleCopy = () => {
-    copyToClipboard(value);
-    toast.success(t('copied-to-clipboard'));
+  const copy = async () => {
+    try {
+      await copyToClipboard(value);
+      toast.success(t('copied-to-clipboard'));
+    } catch {
+      toast.error(t('copy-failed'));
+    }
   };
 
   return (
-    <Button
-      variant="link"
-      size="xs"
-      className="tooltip p-0"
-      data-tip={t('copy-to-clipboard')}
-      onClick={handleCopy}
-    >
-      <ClipboardDocumentIcon className="w-5 h-5 text-secondary" />
-    </Button>
+    <Tooltip content={t('copy-to-clipboard')}>
+      <Button
+        aria-label={`${t('copy-to-clipboard')}: ${label}`}
+        className="shrink-0 px-2.5"
+        onClick={copy}
+      >
+        <ClipboardDocumentIcon className="size-5" aria-hidden="true" />
+      </Button>
+    </Tooltip>
   );
 };
 

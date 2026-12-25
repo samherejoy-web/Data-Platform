@@ -1,87 +1,65 @@
-import Link from 'next/link';
-import toast from 'react-hot-toast';
-import { useRouter } from 'next/router';
-import { useSession } from 'next-auth/react';
-import { useTranslation } from 'next-i18next';
-import { GetServerSidePropsContext, InferGetServerSidePropsType } from 'next';
-import { type ReactElement, useEffect } from 'react';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
-
-import type { NextPageWithLayout } from 'types';
-import { authProviderEnabled } from '@/lib/auth';
+import { Join, JoinWithInvitation } from '@/components/auth';
+import OtherPage from '@/components/auth/OtherPage';
+import ProviderButtons from '@/components/auth/ProviderButtons';
+import Separator from '@/components/auth/Separator';
 import { AuthLayout } from '@/components/layouts';
-import GithubButton from '@/components/auth/GithubButton';
-import GoogleButton from '@/components/auth/GoogleButton';
-import { JoinWithInvitation, Join } from '@/components/auth';
-import Head from 'next/head';
-import { Loading } from '@/components/shared';
+import { Loading, PageTitle } from '@/components/shared';
+import { Card } from '@/components/ui/card';
+import { toast } from '@/components/ui/toast';
+import { authProviderEnabled } from '@/lib/auth';
 import env from '@/lib/env';
+import useSignedInRedirect from 'hooks/useSignedInRedirect';
+import { GetServerSidePropsContext, InferGetServerSidePropsType } from 'next';
+import { useTranslation } from 'next-i18next';
+import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useRouter } from 'next/router';
+import { type ReactElement, useEffect } from 'react';
+import type { NextPageWithLayout } from 'types';
 
 const Signup: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
-> = ({ authProviders, recaptchaSiteKey, legal }) => {
+> = ({ authProviders, recaptchaSiteKey }) => {
   const router = useRouter();
-  const { status } = useSession();
   const { t } = useTranslation('common');
-
-  const { error, token } = router.query as {
-    error: string;
-    token: string;
-  };
+  const loading = useSignedInRedirect();
+  const { error, token } = router.query as { error: string; token: string };
 
   useEffect(() => {
-    if (error) {
-      toast.error(t(error));
-    }
+    if (error) toast.error(t(error));
   }, [error, t]);
 
-  if (status === 'loading') {
-    return <Loading />;
-  }
+  if (loading) return <Loading />;
 
-  if (status === 'authenticated') {
-    router.push(env.redirectIfAuthenticated);
-  }
-
-  const params = token ? `?token=${token}` : '';
+  const hasProvider = authProviders.github || authProviders.google;
 
   return (
     <>
-      <Head>
-        <title>{t('sign-up-title')}</title>
-      </Head>
-      <div className="rounded p-6 border">
-        <div className="flex gap-2 flex-wrap">
-          {authProviders.github && <GithubButton />}
-          {authProviders.google && <GoogleButton />}
-        </div>
-
-        {(authProviders.github || authProviders.google) &&
-          authProviders.credentials && <div className="divider">{t('or')}</div>}
-
-        {authProviders.credentials && (
-          <>
-            {token ? (
-              <JoinWithInvitation
-                inviteToken={token}
-                recaptchaSiteKey={recaptchaSiteKey}
-                legal={legal}
-              />
-            ) : (
-              <Join recaptchaSiteKey={recaptchaSiteKey} legal={legal} />
-            )}
-          </>
+      <PageTitle title={t('sign-up-title')} />
+      <Card>
+        {hasProvider && (
+          <ProviderButtons
+            github={authProviders.github}
+            google={authProviders.google}
+          />
         )}
-      </div>
-      <p className="text-center text-sm text-gray-600 mt-3">
-        {t('already-have-an-account')}
-        <Link
-          href={`/auth/login/${params}`}
-          className="font-medium text-primary hover:text-[color-mix(in_oklab,oklch(var(--p)),black_7%)]"
-        >
-          &nbsp;{t('sign-in')}
-        </Link>
-      </p>
+        {hasProvider && authProviders.credentials && (
+          <Separator text={t('or')} />
+        )}
+        {authProviders.credentials &&
+          (token ? (
+            <JoinWithInvitation
+              inviteToken={token}
+              recaptchaSiteKey={recaptchaSiteKey}
+            />
+          ) : (
+            <Join recaptchaSiteKey={recaptchaSiteKey} />
+          ))}
+      </Card>
+      <OtherPage
+        question={t('already-have-an-account')}
+        link={t('sign-in')}
+        href={`/auth/login${token ? `?token=${token}` : ''}`}
+      />
     </>
   );
 };
@@ -104,7 +82,6 @@ export const getServerSideProps = async (
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
       authProviders: authProviderEnabled(),
       recaptchaSiteKey: env.recaptcha.siteKey,
-      legal: env.legal,
     },
   };
 };
