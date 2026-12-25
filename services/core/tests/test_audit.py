@@ -143,13 +143,72 @@ async def test_each_session_can_record(database: Database, ctx: AccessContext) -
     assert await check(database) == ChainResult(ok=True, first_bad_id=None, checked=3)
 
 
+@pytest.mark.parametrize(
+    ("change", "bad"),
+    [
+        ("UPDATE core.audit_log SET target = 'other' WHERE id = 2", 2),
+        ("UPDATE core.audit_log SET hash = sha256('x') WHERE id = 2", 2),
+        ("DELETE FROM core.audit_log WHERE id = 2", 2),
+        ("DELETE FROM core.audit_log WHERE id = 3", 4),
+    ],
+)
+async def test_a_later_part_finds_a_change_at_its_start(
+    own_database: DatabaseUrls, change: str, bad: int
+) -> None:
+    database = Database(own_database.app)
+    try:
+        for n in range(4):
+            await add(database, f"field:{n}")
+        async with database.session(STAFF) as session:
+            first = await verify_chain(session, limit=2)
+        assert first == ChainResult(ok=True, first_bad_id=None, checked=2, next_after=2)
+
+        await run_as(own_database.superuser, "SET session_replication_role = replica", change)
+
+        async with database.session(STAFF) as session:
+            second = await verify_chain(session, after=2, limit=2)
+        assert (second.ok, second.first_bad_id) == (False, bad)
+    finally:
+        await database.dispose()
+
+
+@pytest.mark.parametrize("row_id", [-1, 0])
+async def test_the_check_finds_a_row_before_the_first(
+    own_database: DatabaseUrls, row_id: int
+) -> None:
+    database = Database(own_database.app)
+    try:
+        await add(database, "field:title")
+        # The application can add rows, so the database accepts this one.
+        copy = f"""INSERT INTO core.audit_log SELECT (r).* FROM (
+            SELECT jsonb_populate_record(a, '{{"id": {row_id}}}') AS r FROM core.audit_log a) x"""  # noqa: S608
+        await run_as(own_database.superuser, copy)
+
+        assert await check(database) == ChainResult(ok=False, first_bad_id=row_id, checked=1)
+    finally:
+        await database.dispose()
+
+
+async def test_the_last_part_ends_the_check(database: Database) -> None:
+    for n in range(2):
+        await add(database, f"field:{n}")
+
+    async with database.session(STAFF) as session:
+        # A full part that reaches the last row needs no further part.
+        assert (await verify_chain(session, limit=2)).next_after is None
+        assert await verify_chain(session, after=2) == ChainResult(True, None, 0)
+        with pytest.raises(LookupError):
+            await verify_chain(session, after=3)
+
+
 async def test_the_check_refuses_a_session_without_staff_rights(database: Database) -> None:
     await add(database, "field:title")
 
     # Such a session sees no rows, so the check does not reach the last row.
     async with database.session(USER) as session:
-        with pytest.raises(PermissionError):
-            await verify_chain(session)
+        for after in (0, 1):
+            with pytest.raises(PermissionError):
+                await verify_chain(session, after)
 
 
 @pytest.fixture
@@ -186,8 +245,10 @@ async def test_a_row_that_arrives_during_the_check_is_no_error(
         async with database.session(STAFF) as session:
             stream = session.stream
 
-            async def stream_then_write(statement: Executable) -> AsyncResult[Any]:
-                result = await stream(statement)
+            async def stream_then_write(
+                statement: Executable, parameters: dict[str, Any]
+            ) -> AsyncResult[Any]:
+                result = await stream(statement, parameters)
                 await add(database, "field:second")
                 return result
 
