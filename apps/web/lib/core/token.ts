@@ -1,14 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Role as TeamRole } from '@prisma/client';
+import type { StaffRole, Role as TeamRole } from '@prisma/client';
 import { SignJWT, importPKCS8 } from 'jose';
-
-// The staff roles of the core service.
-export type StaffRole =
-  | 'superadmin'
-  | 'support'
-  | 'operations'
-  | 'finance'
-  | 'compliance';
 
 const LIFETIME_SECONDS = 60;
 
@@ -33,6 +25,7 @@ export const mintCoreToken = async (input: {
   userId: string;
   accountId: string | null;
   role: TeamRole | null;
+  // The core service has the same names.
   staff: StaffRole | null;
   mfa: boolean;
 }): Promise<string> => {

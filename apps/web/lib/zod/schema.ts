@@ -1,3 +1,4 @@
+import { StaffRole } from '@prisma/client';
 import { z } from 'zod';
 import { slugify } from '../server-common';
 import {
@@ -144,3 +145,21 @@ export const updateDirectorySchema = z.object({
 });
 
 export const idpLoginSchema = z.object({ code: z.string().min(1).max(200) });
+
+export const staffCodeSchema = z.object({
+  code: z.string('Enter a code.').trim().min(1, 'Enter a code.').max(40),
+});
+
+export const staffReasonSchema = z.object({
+  reason: z
+    .string('Give a reason.')
+    .trim()
+    .min(5, 'Give a reason of 5 characters or more.')
+    .max(500),
+});
+
+// One change for each request, so the history has one row for each change.
+export const staffChangeSchema = z.union([
+  staffReasonSchema.extend({ role: z.enum(StaffRole) }).strict(),
+  staffReasonSchema.extend({ disabled: z.boolean() }).strict(),
+]);

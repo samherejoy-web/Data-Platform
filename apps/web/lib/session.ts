@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import type {
   GetServerSidePropsContext,
   NextApiRequest,
@@ -22,6 +23,19 @@ type Response = NextApiResponse | GetServerSidePropsContext['res'];
 // `session.id` is the ID of the row in the table Session. It stays the same until the session ends.
 export const getSession = (req: Request, res: Response) =>
   getServerSession(req, res, authOptions);
+
+// Only reads the session. NextAuth writes the cookie again to each response, so this call gives it
+// an empty response.
+export const readSession = async (
+  req: Pick<NextApiRequest, 'headers' | 'cookies'>
+) => {
+  const noResponse = { getHeader() {}, setHeader() {} };
+  const session = await getSession(
+    req as NextApiRequest,
+    noResponse as unknown as NextApiResponse
+  );
+  return session?.user?.id ? session : null;
+};
 
 export const requireSession = async (req: Request, res: Response) => {
   const session = await getSession(req, res);
@@ -79,4 +93,25 @@ export const startSession = async (
   res.removeHeader('Set-Cookie');
   setCookie(res, token, expires);
   return true;
+};
+
+// Gives the session of this browser a new token and keeps its row. Use it when the session gets
+// more rights. After the transaction, call `send` to set the cookie.
+export const rotateSession = async (
+  tx: Prisma.TransactionClient,
+  req: Request
+) => {
+  const token = randomBytes(32).toString('hex');
+  const [row] = await tx.session.updateManyAndReturn({
+    where: { sessionToken: hashToken(req.cookies[SESSION_COOKIE] ?? '') },
+    data: { sessionToken: hashToken(token) },
+  });
+  if (!row) throw new ApiError(401, 'Sign in to continue.');
+  return {
+    id: row.id,
+    send: (res: Response) => {
+      res.removeHeader('Set-Cookie');
+      setCookie(res, token, row.expires);
+    },
+  };
 };

@@ -9,8 +9,8 @@ type Handler = (req: NextApiRequest, res: NextApiResponse) => unknown;
 type Options = {
   // For routes that other servers or an identity provider call.
   anyOrigin?: boolean;
-  // The route gives 404 when this returns false.
-  enabled?: () => boolean;
+  // The route gives 404 when this returns false. This check is the first one.
+  enabled?: (req: NextApiRequest) => boolean | Promise<boolean>;
 };
 
 const toApiError = (error: unknown) => {
@@ -43,7 +43,7 @@ export const api =
   (methods: Record<string, Handler>, options: Options = {}) =>
   async (req: NextApiRequest, res: NextApiResponse) => {
     try {
-      if (options.enabled && !options.enabled()) {
+      if (options.enabled && !(await options.enabled(req))) {
         throw new ApiError(404, 'Not found.');
       }
       const handle = methods[req.method ?? ''];
