@@ -20,7 +20,7 @@ export const Tooltip = ({
         <Radix.Content
           sideOffset={6}
           collisionPadding={12}
-          className="z-[60] max-w-[min(280px,calc(100vw-24px))] rounded-[7px] border border-ln bg-p2 px-3 py-2 text-sm text-ink shadow-[0_18px_50px_#0009] motion-safe:animate-ui-in"
+          className="z-[60] max-w-[min(280px,calc(100vw-24px))] rounded-[7px] border border-ln bg-p2 px-3 py-2 text-sm text-ink shadow-[0_6px_16px_#0006] motion-safe:animate-ui-in"
         >
           {content}
         </Radix.Content>

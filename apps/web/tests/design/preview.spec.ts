@@ -48,6 +48,10 @@ for (const path of shells) {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(path);
     expect(await sidewaysScroll(page)).toBe(0);
+    const name = page.getByRole('banner').getByText('ProofLead');
+    expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+      0
+    );
     await button(page, 'Delete the list').click();
     await expect(page.getByRole('alertdialog')).toBeInViewport({ ratio: 1 });
     expect(await sidewaysScroll(page)).toBe(0);

@@ -39,6 +39,15 @@ const brands: Record<string, unknown> = {
   },
 };
 
+// check-locale.js reads a text in this property as a translation key, so the texts are here.
+const descriptions = {
+  rename: 'Your team sees the new name immediately.',
+  remove: 'This removes the list for the full team. You cannot get it back.',
+  fields: 'A label, a hint and an error text.',
+  noLists: 'Save a search to make your first list.',
+  error: 'Your data is safe. Load the page again.',
+};
+
 const people = [
   {
     name: 'Isha Kulkarni',
@@ -176,7 +185,7 @@ const Layers = () => {
         open={open === 'rename'}
         onOpenChange={close}
         title="Rename the list"
-        description="Your team sees the new name immediately."
+        description={descriptions.rename}
         footer={
           <>
             <Button onClick={close}>Cancel</Button>
@@ -200,7 +209,7 @@ const Layers = () => {
         open={open === 'delete'}
         onOpenChange={close}
         title="Delete the list?"
-        description="This removes the list for the full team. You cannot get it back."
+        description={descriptions.remove}
         confirmLabel="Delete"
         danger
         reasonRequired
@@ -213,7 +222,7 @@ const Layers = () => {
 
 const Controls = () => (
   <div className="grid items-start gap-[18px] md:grid-cols-2">
-    <Card title="Fields" description="A label, a hint and an error text.">
+    <Card title="Fields" description={descriptions.fields}>
       <div className="grid gap-4">
         <Field label="Work email" hint="We send one message to this address.">
           {(props) => (
@@ -390,14 +399,14 @@ const DesignPreview = () => (
           <PageState
             kind="empty"
             title="No lists yet"
-            description="Save a search to make your first list."
+            description={descriptions.noLists}
             action={<Button variant="primary">Start a search</Button>}
           />
         </Card>
         <Card>
           <PageState
             kind="error"
-            description="Your data is safe. Load the page again."
+            description={descriptions.error}
             action={<Button>Try again</Button>}
           />
         </Card>

@@ -2,7 +2,6 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
-  useId,
   useRef,
   useState,
 } from 'react';
@@ -53,7 +52,6 @@ const Form = ({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const formId = useId();
   useEffect(() => onBusy(busy), [busy, onBusy]);
 
   const submit = async (event: FormEvent) => {
@@ -81,7 +79,7 @@ const Form = ({
   };
 
   return (
-    <form id={formId} onSubmit={submit} noValidate>
+    <form onSubmit={submit} noValidate>
       {reasonRequired && (
         <Field
           label={reasonLabel}

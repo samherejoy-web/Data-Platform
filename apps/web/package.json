@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "check-format": "prettier --check .",
     "test": "jest",
-    "test:e2e": "playwright test",
+    "test:design": "playwright test -c playwright.design.config.ts",
+    "test:e2e": "npm run test:design && playwright test",
     "sync-stripe": "node sync-stripe.js"
   },
   "dependencies": {

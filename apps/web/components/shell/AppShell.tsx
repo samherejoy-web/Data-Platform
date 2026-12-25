@@ -79,10 +79,14 @@ export const ShellFrame = ({
       >
         {skipLabel}
       </a>
-      <header className="flex min-h-14 items-center gap-x-4 gap-y-2 border-b border-ln bg-p1 px-[18px] py-2.5">
-        <Button className="md:hidden" onClick={() => setMenuOpen(true)}>
+      <header className="flex min-h-14 items-center gap-2 border-b border-ln bg-p1 px-[18px] py-2.5 sm:gap-4">
+        <Button
+          className="max-sm:px-2 md:hidden"
+          onClick={() => setMenuOpen(true)}
+        >
           <Bars3Icon className="size-5" aria-hidden="true" />
-          {menuLabel}
+          {/* A narrow phone needs the space for the brand name. */}
+          <span className="max-sm:sr-only">{menuLabel}</span>
         </Button>
         <Link
           href={homeHref}
