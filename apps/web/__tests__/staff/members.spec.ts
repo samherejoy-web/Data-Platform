@@ -113,6 +113,8 @@ it('needs a superadmin, a reason and one valid change', async () => {
     { role: 'finance', disabled: true, reason },
   ])
     expect((await change(id, body)).status).toBe(422);
+  const bad = await change(id, { role: 'owner', reason: 'a' });
+  expect(Object.keys(bad.json.error.fields).sort()).toEqual(['reason', 'role']);
   expect((await reset(id, {})).status).toBe(422);
   expect((await change('nobody', { role: 'finance', reason })).status).toBe(
     404
@@ -278,7 +280,7 @@ describe('npm run staff:grant', () => {
   const grant = (...args: string[]) => {
     const run = spawnSync(
       'node',
-      [path.join(__dirname, '../../scripts/staff-grant.ts'), ...args],
+      [path.join(__dirname, '../../scripts/staff-grant.mts'), ...args],
       { encoding: 'utf8', env: { ...process.env, STAFF_NAME: 'Test Operator' } }
     );
     return { status: run.status, text: run.stdout + run.stderr };

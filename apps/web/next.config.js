@@ -13,7 +13,7 @@ const nextConfig = {
     '/**': [
       './locales/**',
       // The staff commands.
-      './scripts/staff-grant.ts',
+      './scripts/staff-grant.mts',
       './scripts/team-domain.mjs',
       './lib/email/freeEmailService.json',
     ],

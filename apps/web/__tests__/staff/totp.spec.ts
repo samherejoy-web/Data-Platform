@@ -34,6 +34,22 @@ it('writes the secret as base32', () => {
   expect(newSecret().equals(newSecret())).toBe(false);
 });
 
+it('gives the authenticator app an address with all values', () => {
+  const address = new URL(
+    totp().setupAddress(SECRET, 'Proof Lead', 'a+b@company.example')
+  );
+  expect(address.href).toContain(
+    'otpauth://totp/Proof%20Lead:a%2Bb%40company.example?'
+  );
+  expect(Object.fromEntries(address.searchParams)).toEqual({
+    secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    issuer: 'Proof Lead',
+    algorithm: 'SHA1',
+    digits: '6',
+    period: '30',
+  });
+});
+
 describe('the encryption of the secret', () => {
   it('gives the secret back, for the same person only', () => {
     const { decryptSecret, encryptSecret } = totp();

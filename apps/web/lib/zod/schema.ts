@@ -159,7 +159,12 @@ export const staffReasonSchema = z.object({
 });
 
 // One change for each request, so the history has one row for each change.
-export const staffChangeSchema = z.union([
-  staffReasonSchema.extend({ role: z.enum(StaffRole) }).strict(),
-  staffReasonSchema.extend({ disabled: z.boolean() }).strict(),
-]);
+export const staffChangeSchema = staffReasonSchema
+  .extend({
+    role: z.enum(StaffRole, 'Give a valid role.').optional(),
+    disabled: z.boolean().optional(),
+  })
+  .refine(
+    ({ role, disabled }) => (role === undefined) !== (disabled === undefined),
+    'Give a role, or the value "disabled".'
+  );

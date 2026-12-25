@@ -346,6 +346,16 @@ describe('recovery codes', () => {
     ).toBe(2);
   });
 
+  it('work without the key of the secrets', async () => {
+    const { user, codes } = await withCodes();
+    await prisma.staffMember.update({
+      where: { userId: user.id },
+      data: { totpSecretEnc: 'broken' },
+    });
+    const cookie = await sessionCookie(user.id);
+    expect((await post(CHECK, cookie, { code: codes[0] })).status).toBe(200);
+  });
+
   it('work one time when two requests come together', async () => {
     const { user, codes } = await withCodes();
     const cookies = [

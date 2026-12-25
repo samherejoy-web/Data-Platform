@@ -40,7 +40,7 @@ const fromBase32 = (text: string) => {
 };
 
 const enter = async (page: Page, code: string, button: string) => {
-  await page.getByLabel('Code').fill(code);
+  await page.getByRole('textbox', { name: 'Code' }).fill(code);
   await page.getByRole('button', { name: button }).click();
 };
 

@@ -5,7 +5,7 @@ import { type Staff, checkStaff, databaseTime, findStaff } from './guard';
 
 type Tx = Prisma.TransactionClient;
 
-// Runs one change of a member at a time, also with scripts/staff-grant.ts. The rights of the
+// Runs one change of a member at a time, also with scripts/staff-grant.mts. The rights of the
 // caller are read again after the wait, because the change before can remove them.
 const asSuperadmin = async <T>(
   caller: Staff,

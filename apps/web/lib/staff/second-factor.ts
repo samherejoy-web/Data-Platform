@@ -69,11 +69,12 @@ const tryCode = async (
 
   const save = (data: Prisma.StaffMemberUpdateInput) =>
     tx.staffMember.update({ where: { userId }, data });
-  const step = findStep(
-    decryptSecret(member.totpSecretEnc, userId),
-    code.replace(/\s/g, ''),
-    now
-  );
+  const digits = code.replace(/\s/g, '');
+  // A recovery code does not need the secret, so it works also if PL_TOTP_KEY is lost.
+  const step =
+    digits.length === 6
+      ? findStep(decryptSecret(member.totpSecretEnc, userId), digits, now)
+      : undefined;
   if (step !== undefined && step > (member.lastStep ?? 0)) {
     await save({ lastStep: step });
     return { now };

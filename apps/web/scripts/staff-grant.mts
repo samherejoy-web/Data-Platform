@@ -2,7 +2,7 @@
 // superadmin. The person then sets up a second factor at /admin/security.
 //
 // Usage: npm run staff:grant -- <email> <role>
-// In the container: docker compose exec -e STAFF_NAME=NAME web node scripts/staff-grant.ts <email> <role>
+// In the container: docker compose exec -e STAFF_NAME=NAME web node scripts/staff-grant.mts <email> <role>
 //
 // Node.js runs this file directly. It cannot load the files in lib/, because they have paths
 // without an extension.
