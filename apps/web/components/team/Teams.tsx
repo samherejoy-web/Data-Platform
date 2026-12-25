@@ -93,7 +93,7 @@ const Teams = () => {
               key: 'actions',
               header: t('actions'),
               cell: (team) => (
-                <Button variant="danger" onClick={() => setLeaving(team)}>
+                <Button onClick={() => setLeaving(team)}>
                   {t('leave-team')}
                   <span className="sr-only">: {team.name}</span>
                 </Button>

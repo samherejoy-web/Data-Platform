@@ -66,7 +66,7 @@ const APIKeys = ({ team }: { team: Team }) => {
               key: 'actions',
               header: t('actions'),
               cell: (apiKey) => (
-                <Button variant="danger" onClick={() => setRevoking(apiKey)}>
+                <Button onClick={() => setRevoking(apiKey)}>
                   {t('revoke')}
                   <span className="sr-only">: {apiKey.name}</span>
                 </Button>

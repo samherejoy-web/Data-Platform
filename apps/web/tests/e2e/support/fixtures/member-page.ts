@@ -70,7 +70,7 @@ export class MemberPage {
   }
 
   private memberEntryRowEmail(email: string) {
-    return this.page.getByRole('cell', { name: email });
+    return this.page.getByRole('cell', { name: email, exact: true });
   }
 
   private memberEntryRowName(name: string) {

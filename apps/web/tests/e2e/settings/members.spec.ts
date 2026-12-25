@@ -121,7 +121,7 @@ test('Existing user should be able to accept the invitation', async ({
   await memberPage.pendingMemberVisible();
 
   await expect(
-    page.getByRole('cell', { name: secondUser.email })
+    page.getByRole('cell', { name: secondUser.email, exact: true })
   ).toBeVisible();
   await expect(
     page.getByRole('cell', { name: testRole, exact: true })

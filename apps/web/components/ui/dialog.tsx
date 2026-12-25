@@ -60,11 +60,11 @@ export const Dialog = ({
             // The action can remove or disable the opener. Then the dialog below this one gets the
             // focus, or the content of the page.
             if (document.activeElement !== opener.current)
-              document
-                .querySelector<HTMLElement>(
-                  '[role=dialog][data-state=open], main'
-                )
-                ?.focus();
+              (
+                document.querySelector<HTMLElement>(
+                  '[role=dialog][data-state=open]'
+                ) ?? document.querySelector('main')
+              )?.focus();
           }}
           onInteractOutside={(event) => {
             const { target } = event.detail.originalEvent;

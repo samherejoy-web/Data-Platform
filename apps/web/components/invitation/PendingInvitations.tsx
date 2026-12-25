@@ -72,7 +72,7 @@ const PendingInvitations = ({ team }: { team: Team }) => {
             key: 'actions',
             header: t('actions'),
             cell: (invitation) => (
-              <Button variant="danger" onClick={() => setRemoving(invitation)}>
+              <Button onClick={() => setRemoving(invitation)}>
                 {t('remove')}
                 <span className="sr-only">: {invitation.email}</span>
               </Button>

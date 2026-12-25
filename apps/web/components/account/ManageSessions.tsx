@@ -73,7 +73,7 @@ const ManageSessions = () => {
               key: 'actions',
               header: t('actions'),
               cell: (session) => (
-                <Button variant="danger" onClick={() => setRemoving(session)}>
+                <Button onClick={() => setRemoving(session)}>
                   {t('remove')}
                 </Button>
               ),

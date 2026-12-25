@@ -22,7 +22,7 @@ export const textsOf = (page: Page) =>
     const body = document.body.cloneNode(true) as HTMLElement;
     body.querySelectorAll('script, style').forEach((node) => node.remove());
     const names = ['alt', 'title', 'aria-label', 'placeholder'];
-    const attributes = [...body.querySelectorAll('*')].flatMap((node) =>
+    const attributes = Array.from(body.querySelectorAll('*')).flatMap((node) =>
       names.map((name) => node.getAttribute(name) ?? '')
     );
     return [document.title, body.textContent, ...attributes].join('\n');

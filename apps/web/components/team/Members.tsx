@@ -91,10 +91,7 @@ const Members = ({ team }: { team: Team }) => {
                   header: t('actions'),
                   cell: (member: TeamMemberWithUser) =>
                     isOther(member) && (
-                      <Button
-                        variant="danger"
-                        onClick={() => setRemoving(member)}
-                      >
+                      <Button onClick={() => setRemoving(member)}>
                         {t('remove')}
                         <span className="sr-only">: {member.user.name}</span>
                       </Button>

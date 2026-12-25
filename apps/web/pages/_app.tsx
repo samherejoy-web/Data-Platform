@@ -66,8 +66,12 @@ function MyApp({ Component, pageProps, brand: given }: Props) {
 
 MyApp.getInitialProps = async (context: AppContext) => {
   const props = await App.getInitialProps(context);
-  // Not in the browser, and not for a page that has no request because the build makes it.
-  if (typeof window !== 'undefined' || !context.ctx.req) return props;
+  // Not in the browser, and not for a page that the build makes. Such a page has no visitor yet.
+  if (
+    typeof window !== 'undefined' ||
+    process.env.NEXT_PHASE === 'phase-production-build'
+  )
+    return props;
   const { publicBrand } = await import('@/lib/brand');
   return { ...props, brand: await publicBrand() };
 };

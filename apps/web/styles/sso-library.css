@@ -111,6 +111,30 @@
   padding: 0.625rem 0.875rem;
 }
 
+.sso-library [class*='_header_'] {
+  height: auto;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.sso-library [class*='_ctoa_'] {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sso-library button {
+  font: inherit;
+  font-weight: 600;
+}
+
+.sso-library :is([class*='_badge_'], [class*='_ctoa_'] button) {
+  white-space: nowrap;
+}
+
+.sso-library [class*='_td_'] {
+  word-break: normal;
+}
+
 .sso-library [class*='_badge_'] {
   color: var(--bg);
 }

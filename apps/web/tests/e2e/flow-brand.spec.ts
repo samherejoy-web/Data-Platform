@@ -63,6 +63,8 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   core.closeAllConnections();
   await new Promise((resolve) => core.close(resolve));
+  // The next test needs the default brand.
+  await endOfCache();
 });
 
 // The server keeps the brand for 5 seconds.

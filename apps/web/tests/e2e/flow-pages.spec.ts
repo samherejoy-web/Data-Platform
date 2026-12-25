@@ -155,7 +155,9 @@ test('the open layers are good', async ({ page }) => {
   await checkPageDialog(page, 'invite');
   // The dialog keeps the focus after the removal of the link and of its button.
   await page.getByRole('button', { name: 'Create Link' }).click();
-  await expect(page.getByLabel('Share your team invite link')).toBeVisible();
+  await expect(
+    page.getByRole('textbox', { name: 'Share your team' })
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Delete link' }).click();
   await page
     .getByRole('alertdialog')
@@ -325,7 +327,7 @@ test('the mails have the dark design and no forbidden word', async ({
     ...(await mailsTo(people.owner.email, 2)),
     ...(await mailsTo(mail('invited'), 1)),
   ];
-  for (const [index, { subject, html, from }] of mails.entries()) {
+  for (const { subject, html, from } of mails) {
     expect(from.Name).toBe('ProofLead');
     await page.setContent(html);
     const text = `${subject}\n${await page.evaluate(
@@ -336,7 +338,7 @@ test('the mails have the dark design and no forbidden word', async ({
     expect(html).toContain('#181311');
     if (process.env.E2E_SCREENS)
       await page.screenshot({
-        path: `${process.env.E2E_SCREENS}/mail-${index + 1}.png`,
+        path: `${process.env.E2E_SCREENS}/mail-${mails.findIndex((mail) => mail.html === html) + 1}.png`,
       });
   }
 });

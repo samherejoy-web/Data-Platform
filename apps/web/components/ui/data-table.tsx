@@ -103,7 +103,8 @@ export const DataTable = <Row,>({
           role="region"
           aria-label={scrollLabel}
           tabIndex={0}
-          className="overflow-x-auto !-outline-offset-2"
+          // `relative` keeps a hidden text for a screen reader inside this area.
+          className="relative overflow-x-auto !-outline-offset-2"
         >
           <table
             aria-label={label}
