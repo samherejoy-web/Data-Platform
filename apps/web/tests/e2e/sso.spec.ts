@@ -52,6 +52,7 @@ test.beforeAll(async () => {
           false
         )
       : {
+          id: undefined,
           audience: process.env.APP_URL,
           acsUrl: `${process.env.APP_URL}/api/oauth/saml`,
         };
@@ -139,6 +140,52 @@ test('sign in with single sign-on', async ({ page }) => {
 test('sign in from the identity provider', async ({ page }) => {
   await page.goto(startUrl);
   await new LoginPage(page).loggedInCheck(team.slug);
+});
+
+test('the team comes from the connection, not from the address', async ({
+  page,
+}) => {
+  const other = await prisma.team.create({
+    data: { name: 'Other', slug: `other-${Date.now()}` },
+  });
+  const loginPage = new LoginPage(page);
+  await loginPage.goto();
+  await loginPage.credentialLogin(user.email, user.password);
+  await loginPage.loggedInCheck(team.slug);
+  const [connection] = await page.evaluate(
+    async (slug) => (await fetch(`/api/teams/${slug}/sso`)).json(),
+    team.slug
+  );
+
+  // The connection of this team, with the name of the other team.
+  const params = new URLSearchParams({
+    client_id: connection.clientID,
+    tenant: other.id,
+    redirect_uri: `${process.env.APP_URL}/auth/sso`,
+    response_type: 'code',
+    state: 'state',
+  });
+  const answered = page.waitForRequest(/[?&]code=/);
+  await page.goto(`/api/oauth/authorize?${params}`);
+  const code = new URL((await answered).url()).searchParams.get('code');
+
+  const token = await page.request.post('/api/oauth/token', {
+    form: {
+      grant_type: 'authorization_code',
+      client_id: 'dummy',
+      client_secret: 'dummy',
+      redirect_uri: `${process.env.APP_URL}/auth/sso`,
+      code: code as string,
+    },
+  });
+  const { access_token } = await token.json();
+  const profile = await page.request.get('/api/oauth/userinfo', {
+    headers: { authorization: `Bearer ${access_token}` },
+  });
+  expect((await profile.json()).requested).toEqual({
+    tenant: connection.tenant,
+    connection: connection.clientID,
+  });
 });
 
 test('delete the connection, and then the sign-in fails', async ({ page }) => {
