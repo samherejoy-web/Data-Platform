@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Role } from '@prisma/client';
-import { encode } from 'next-auth/jwt';
 import handler from 'pages/api/core/[...path]';
 import { prisma } from '@/lib/prisma';
+import { hashToken } from '@/lib/session-adapter';
 
 export const listen = async (server: http.Server) => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -43,9 +43,13 @@ export const addMember = (teamId: string, userId: string, role: Role) =>
   prisma.teamMember.create({ data: { teamId, userId, role } });
 
 export const sessionCookie = async (userId: string) => {
-  const token = await encode({
-    token: { sub: userId, email: 'someone@company.example' },
-    secret: process.env.NEXTAUTH_SECRET as string,
+  const token = randomBytes(32).toString('hex');
+  await prisma.session.create({
+    data: {
+      userId,
+      sessionToken: hashToken(token),
+      expires: new Date(Date.now() + 60 * 60 * 1000),
+    },
   });
   return `next-auth.session-token=${token}`;
 };

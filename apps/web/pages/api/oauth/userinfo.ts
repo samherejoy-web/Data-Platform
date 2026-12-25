@@ -1,51 +1,14 @@
 import { ApiError } from '@/lib/errors';
-import jackson from '@/lib/jackson';
-import { NextApiRequest, NextApiResponse } from 'next';
+import { extractAuthToken } from '@/lib/server-common';
+import { ssoApi } from '@/lib/sso/api';
+import { readProfile } from '@/lib/sso/profile';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { method } = req;
-
-  try {
-    switch (method) {
-      case 'GET':
-        await handleGET(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'GET');
-        res.status(405).json({
-          error: { message: `Method ${method} Not Allowed` },
-        });
+export default ssoApi({
+  GET: async (req, res) => {
+    const token = extractAuthToken(req);
+    if (!token) {
+      throw new ApiError(401, 'The access token is missing.');
     }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
-
-    res.status(status).json({ error: { message } });
-  }
-}
-
-const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
-  const { oauthController } = await jackson();
-
-  let token = req.headers.authorization?.split(' ')[1];
-
-  if (!token) {
-    let arr: string[] = [];
-    arr = arr.concat(req.query.access_token || '');
-
-    if (arr[0].length > 0) {
-      token = arr[0];
-    }
-  }
-
-  if (!token) {
-    throw new ApiError(401, 'Unauthorized');
-  }
-
-  const profile = await oauthController.userInfo(token);
-
-  res.json(profile);
-};
+    res.json(await readProfile(token));
+  },
+});

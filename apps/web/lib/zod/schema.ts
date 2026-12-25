@@ -11,7 +11,6 @@ import {
   role,
   sentViaEmail,
   domains,
-  expiredToken,
   sessionId,
   recaptchaToken,
   priceId,
@@ -46,56 +45,47 @@ export const createTeamSchema = z.object({
   name: teamName,
 });
 
-export const updateAccountSchema = z.union([
-  z.object({
-    email,
-  }),
-  z.object({
-    name: name(),
-  }),
-  z.object({
-    image,
-  }),
-]);
+export const updateAccountSchema = z.object({
+  email: email.optional(),
+  name: name().optional(),
+  image: image.optional(),
+});
 
 export const updatePasswordSchema = z.object({
   currentPassword: password,
   newPassword: password,
 });
 
-export const userJoinSchema = z.union([
-  z.object({
-    team: teamName,
-    slug,
-  }),
-  z.object({
-    name: name(),
-    email,
-    password,
-  }),
-]);
+// The password can be wrong here, so its message must not show our rules.
+export const loginSchema = z.object({
+  email,
+  password: z.string('Password is required').min(1).max(200),
+  recaptchaToken: recaptchaToken.optional(),
+});
+
+export const joinSchema = z.object({
+  name: name(),
+  password,
+  // Only a person without an invitation gives a team, and only an invitation by email has the email.
+  email: email.optional().or(z.literal('')),
+  team: teamName.optional(),
+  inviteToken: inviteToken.optional(),
+  recaptchaToken: recaptchaToken.optional(),
+});
+
+export const emailSchema = z.object({ email });
 
 export const resetPasswordSchema = z.object({
   password,
   token,
 });
 
-export const inviteViaEmailSchema = z.union([
-  z.object({
-    email,
-    role,
-    sentViaEmail,
-  }),
-  z.object({
-    role,
-    sentViaEmail,
-    domains,
-  }),
-]);
-
-export const resendLinkRequestSchema = z.object({
-  email,
-  expiredToken,
+export const inviteSchema = z.object({
+  // The form for a link does not send an email.
+  email: email.optional(),
+  role,
+  sentViaEmail,
+  domains,
 });
 
 export const deleteSessionSchema = z.object({
@@ -105,10 +95,6 @@ export const deleteSessionSchema = z.object({
 export const forgotPasswordSchema = z.object({
   email,
   recaptchaToken: recaptchaToken.optional(),
-});
-
-export const resendEmailToken = z.object({
-  email,
 });
 
 export const checkoutSessionSchema = z.object({
@@ -141,12 +127,14 @@ export const deleteMemberSchema = z.object({
   memberId,
 });
 
-// email or slug
-export const ssoVerifySchema = z
-  .object({
-    email: email.optional().or(z.literal('')),
-    slug: slug.optional().or(z.literal('')),
-  })
-  .refine((data) => data.email || data.slug, {
-    message: 'At least one of email or slug is required',
-  });
+export const directorySchema = z.object({
+  name: name(100),
+  type: z.string().max(100),
+});
+
+export const updateDirectorySchema = z.object({
+  name: name(100).optional(),
+  deactivated: z.boolean().optional(),
+});
+
+export const idpLoginSchema = z.object({ code: z.string().min(1).max(200) });

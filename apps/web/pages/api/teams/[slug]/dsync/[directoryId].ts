@@ -1,95 +1,43 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+import { api } from '@/lib/api';
+import {
+  deleteDirectory,
+  getOwnDirectory,
+  updateDirectory,
+} from '@/lib/directories';
 import env from '@/lib/env';
+import type { Action } from '@/lib/permissions';
+import { updateDirectorySchema, validateWithSchema } from '@/lib/zod';
 import { throwIfNoTeamAccess } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { ApiError } from '@/lib/errors';
-import { dsyncManager } from '@/lib/jackson/dsync';
-import { throwIfNoAccessToDirectory } from '@/lib/guards/team-dsync';
 
-const dsync = dsyncManager();
-
-export default async function handler(
+// The directory always comes from the URL, never from the body.
+const directoryFor = async (
   req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { method } = req;
-
-  try {
-    if (!env.teamFeatures.dsync) {
-      throw new ApiError(404, 'Not Found');
-    }
-
-    switch (method) {
-      case 'GET':
-        await handleGET(req, res);
-        break;
-      case 'PATCH':
-        await handlePATCH(req, res);
-        break;
-      case 'DELETE':
-        await handleDELETE(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'GET, PATCH, DELETE');
-        res.status(405).json({
-          error: { message: `Method ${method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    console.error(error);
-
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
-
-    res.status(status).json({ error: { message } });
-  }
-}
-
-const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
-  const teamMember = await throwIfNoTeamAccess(req, res);
-
-  throwIfNotAllowed(teamMember, 'team_dsync', 'read');
-
-  const directoryId = req.query.directoryId as string;
-
-  await throwIfNoAccessToDirectory({
-    teamId: teamMember.team.id,
-    directoryId,
-  });
-
-  const connection = await dsync.getConnectionById(directoryId);
-
-  res.status(200).json(connection);
+  res: NextApiResponse,
+  action: Action
+) => {
+  const member = await throwIfNoTeamAccess(req, res);
+  throwIfNotAllowed(member, 'team_dsync', action);
+  return getOwnDirectory(member.teamId, String(req.query.directoryId));
 };
 
-const handlePATCH = async (req: NextApiRequest, res: NextApiResponse) => {
-  const teamMember = await throwIfNoTeamAccess(req, res);
+export default api(
+  {
+    GET: async (req, res) => {
+      res.json({ data: await directoryFor(req, res, 'read') });
+    },
 
-  throwIfNotAllowed(teamMember, 'team_dsync', 'read');
+    PATCH: async (req, res) => {
+      const { id } = await directoryFor(req, res, 'update');
+      const values = validateWithSchema(updateDirectorySchema, req.body);
+      res.json({ data: await updateDirectory(id, values) });
+    },
 
-  await throwIfNoAccessToDirectory({
-    teamId: teamMember.team.id,
-    directoryId: req.query.directoryId as string,
-  });
-
-  const body = { ...req.query, ...req.body };
-
-  const connection = await dsync.updateConnection(body);
-
-  res.status(200).json(connection);
-};
-
-const handleDELETE = async (req: NextApiRequest, res: NextApiResponse) => {
-  const teamMember = await throwIfNoTeamAccess(req, res);
-
-  throwIfNotAllowed(teamMember, 'team_dsync', 'delete');
-
-  await throwIfNoAccessToDirectory({
-    teamId: teamMember.team.id,
-    directoryId: req.query.directoryId as string,
-  });
-
-  const data = await dsync.deleteConnection(req.query);
-
-  res.status(200).json(data);
-};
+    DELETE: async (req, res) => {
+      const { id } = await directoryFor(req, res, 'delete');
+      res.json({ data: await deleteDirectory(id) });
+    },
+  },
+  { enabled: () => env.teamFeatures.dsync }
+);

@@ -9,7 +9,7 @@ import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 import useInvitation from 'hooks/useInvitation';
 import { AuthLayout } from '@/components/layouts';
 import { Error, Loading } from '@/components/shared';
-import { extractEmailDomain } from '@/lib/email/utils';
+import { domainOf } from '@/lib/email/utils';
 import EmailMismatch from '@/components/invitation/EmailMismatch';
 import AcceptInvitation from '@/components/invitation/AcceptInvitation';
 import NotAuthenticated from '@/components/invitation/NotAuthenticated';
@@ -30,9 +30,7 @@ const AcceptTeamInvitation: NextPageWithLayout = () => {
 
   const authUser = data?.user;
 
-  const emailDomain = authUser?.email
-    ? extractEmailDomain(authUser.email)
-    : null;
+  const emailDomain = authUser?.email ? domainOf(authUser.email) : null;
 
   const emailMatch = invitation.email
     ? authUser?.email === invitation.email

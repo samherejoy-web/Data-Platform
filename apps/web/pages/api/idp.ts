@@ -1,12 +1,16 @@
+import { api } from '@/lib/api';
+import env from '@/lib/env';
 import jackson from '@/lib/jackson';
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { requireSession } from '@/lib/session';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { directorySync } = await jackson();
-
-  // List of directory sync providers
-  res.status(200).json({ data: directorySync.providers() });
-}
+// The list of directory sync providers.
+export default api(
+  {
+    GET: async (req, res) => {
+      await requireSession(req, res);
+      const { directorySync } = await jackson();
+      res.json({ data: directorySync.providers() });
+    },
+  },
+  { enabled: () => env.teamFeatures.dsync }
+);

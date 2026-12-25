@@ -1,73 +1,38 @@
+import { api } from '@/lib/api';
 import { hashPassword, verifyPassword } from '@/lib/auth';
-import { getSession } from '@/lib/session';
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { ApiError } from 'next/dist/server/api-utils';
-import { getCookie } from 'cookies-next';
-import { sessionTokenCookieName } from '@/lib/nextAuth';
-import env from '@/lib/env';
-import { findFirstUserOrThrow, updateUser } from 'models/user';
-import { deleteManySessions } from 'models/session';
-import { validateWithSchema, updatePasswordSchema } from '@/lib/zod';
+import { ApiError } from '@/lib/errors';
+import { limit } from '@/lib/limits';
+import { prisma } from '@/lib/prisma';
+import { requireSession, savePassword } from '@/lib/session';
+import { updatePasswordSchema, validateWithSchema } from '@/lib/zod';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { method } = req;
+export default api({
+  PUT: async (req, res) => {
+    const session = await requireSession(req, res);
+    const { currentPassword, newPassword } = validateWithSchema(
+      updatePasswordSchema,
+      req.body
+    );
+    await limit(req, res, 'password', session.user.id);
 
-  try {
-    switch (method) {
-      case 'PUT':
-        await handlePUT(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'PUT');
-        res.status(405).json({
-          error: { message: `Method ${method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
-
-    res.status(status).json({ error: { message } });
-  }
-}
-
-const handlePUT = async (req: NextApiRequest, res: NextApiResponse) => {
-  const session = await getSession(req, res);
-
-  const { currentPassword, newPassword } = validateWithSchema(
-    updatePasswordSchema,
-    req.body
-  );
-
-  const user = await findFirstUserOrThrow({
-    where: { id: session?.user.id },
-  });
-
-  if (!(await verifyPassword(currentPassword, user.password as string))) {
-    throw new ApiError(400, 'Your current password is incorrect');
-  }
-
-  await updateUser({
-    where: { id: session?.user.id },
-    data: { password: await hashPassword(newPassword) },
-  });
-
-  // Remove all sessions other than the current one
-  if (env.nextAuth.sessionStrategy === 'database') {
-    const sessionToken = await getCookie(sessionTokenCookieName, { req, res });
-
-    await deleteManySessions({
-      where: {
-        userId: session?.user.id,
-        NOT: {
-          sessionToken,
-        },
-      },
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id: session.user.id },
     });
-  }
+    if (
+      !user.password ||
+      !(await verifyPassword(currentPassword, user.password))
+    ) {
+      throw new ApiError(
+        400,
+        'Your current password is incorrect',
+        'wrong_password'
+      );
+    }
 
-  res.status(200).json({ data: {} });
-};
+    const hash = await hashPassword(newPassword);
+    await prisma.$transaction((tx) =>
+      savePassword(tx, user.email, hash, session.id)
+    );
+    res.json({ data: {} });
+  },
+});

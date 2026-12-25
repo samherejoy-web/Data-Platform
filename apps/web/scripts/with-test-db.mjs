@@ -73,6 +73,8 @@ try {
   const env = {
     ...process.env,
     DATABASE_URL: web.href,
+    // Each run counts its own attempts.
+    PL_LIMIT_PREFIX: `${name}:`,
     TEST_CORE_DATABASE_URL: url('PL_TEST_DATABASE_URL', name).href,
     TEST_CORE_MIGRATION_DATABASE_URL: url(
       'PL_TEST_MIGRATION_DATABASE_URL',

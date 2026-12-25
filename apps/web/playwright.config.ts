@@ -41,6 +41,7 @@ const config: PlaywrightTestConfig = {
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: process.env.E2E_SMTP_PORT ?? '1025',
       SMTP_FROM: 'ProofLead <no-reply@prooflead.example>',
+      PL_REDIS_URL: process.env.PL_REDIS_URL ?? 'redis://127.0.0.1:6379/0',
       AUTH_PROVIDERS: 'credentials,saml,idp-initiated',
       CONFIRM_EMAIL: 'true',
       SECURITY_HEADERS_ENABLED: 'true',

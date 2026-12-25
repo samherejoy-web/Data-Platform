@@ -13,6 +13,7 @@
     "check-locale": "node check-locale.js",
     "format": "prettier --write .",
     "check-format": "prettier --check .",
+    "team:domain": "node scripts/team-domain.mjs",
     "test": "jest",
     "test:e2e": "playwright test",
     "sync-stripe": "node sync-stripe.js"

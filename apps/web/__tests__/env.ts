@@ -13,5 +13,6 @@ process.env.TEST_PUBLIC_KEY = oneLine(
 process.env.NEXTAUTH_SECRET = 'a-secret-for-tests-only';
 process.env.NEXTAUTH_URL = 'http://web.example';
 process.env.APP_URL = 'http://web.example';
+process.env.PL_REDIS_URL ??= 'redis://127.0.0.1:6379/0';
 process.env.AUTH_PROVIDERS = 'credentials,saml,idp-initiated';
 process.env.FEATURE_TEAM_DSYNC = 'true';

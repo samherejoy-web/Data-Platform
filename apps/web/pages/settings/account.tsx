@@ -6,7 +6,7 @@ import type {
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 
 import { getSession } from '@/lib/session';
-import { getUserBySession } from 'models/user';
+import { getUser } from 'models/user';
 import { UpdateAccount } from '@/components/account';
 import env from '@/lib/env';
 
@@ -23,7 +23,7 @@ export const getServerSideProps = async (
   context: GetServerSidePropsContext
 ) => {
   const session = await getSession(context.req, context.res);
-  const user = await getUserBySession(session);
+  const user = session && (await getUser({ id: session.user.id }));
   const { locale } = context;
 
   if (!user) {

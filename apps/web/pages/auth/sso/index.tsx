@@ -8,13 +8,13 @@ import { useTranslation } from 'next-i18next';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { type ReactElement, useState } from 'react';
+import type { ReactElement } from 'react';
 import { Button } from 'react-daisyui';
 import { toast } from 'react-hot-toast';
 import type { NextPageWithLayout } from 'types';
 import * as Yup from 'yup';
 import Head from 'next/head';
-import { maxLengthPolicies } from '@/lib/common';
+import { defaultHeaders, maxLengthPolicies } from '@/lib/common';
 
 const SSO: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
@@ -22,30 +22,21 @@ const SSO: NextPageWithLayout<
   const { t } = useTranslation('common');
   const { status } = useSession();
   const router = useRouter();
-  const [useEmail, setUseEmail] = useState(true);
 
   const formik = useFormik({
     initialValues: {
-      slug: '',
       email: '',
     },
-    validationSchema: Yup.object().shape(
-      useEmail
-        ? {
-            email: Yup.string()
-              .email()
-              .required('Email is required')
-              .max(maxLengthPolicies.email),
-          }
-        : {
-            slug: Yup.string()
-              .required('Team slug is required')
-              .max(maxLengthPolicies.slug),
-          }
-    ),
+    validationSchema: Yup.object().shape({
+      email: Yup.string()
+        .email()
+        .required('Email is required')
+        .max(maxLengthPolicies.email),
+    }),
     onSubmit: async (values) => {
       const response = await fetch('/api/auth/sso/verify', {
         method: 'POST',
+        headers: defaultHeaders,
         body: JSON.stringify(values),
       });
 
@@ -53,12 +44,6 @@ const SSO: NextPageWithLayout<
 
       if (error) {
         toast.error(error.message);
-        return;
-      }
-      if (data.useSlug) {
-        formik.resetForm();
-        setUseEmail(false);
-        toast.error(t('multiple-sso-teams'));
         return;
       }
       await signIn('boxyhq-saml', undefined, {
@@ -84,28 +69,15 @@ const SSO: NextPageWithLayout<
       <div className="rounded p-6 border">
         <form onSubmit={formik.handleSubmit}>
           <div className="space-y-2">
-            {useEmail ? (
-              <InputWithLabel
-                type="email"
-                label="Email"
-                name="email"
-                placeholder="user@company.example"
-                value={formik.values.email}
-                error={formik.touched.email ? formik.errors.email : undefined}
-                onChange={formik.handleChange}
-              />
-            ) : (
-              <InputWithLabel
-                type="text"
-                label="Team slug"
-                name="slug"
-                placeholder="company"
-                value={formik.values.slug}
-                descriptionText="Contact your administrator to get your team slug"
-                error={formik.touched.slug ? formik.errors.slug : undefined}
-                onChange={formik.handleChange}
-              />
-            )}
+            <InputWithLabel
+              type="email"
+              label="Email"
+              name="email"
+              placeholder="user@company.example"
+              value={formik.values.email}
+              error={formik.touched.email ? formik.errors.email : undefined}
+              onChange={formik.handleChange}
+            />
             <Button
               type="submit"
               color="primary"
@@ -146,6 +118,10 @@ SSO.getLayout = function getLayout(page: ReactElement) {
 export async function getServerSideProps({
   locale,
 }: GetServerSidePropsContext) {
+  if (!env.teamFeatures.sso) {
+    return { notFound: true };
+  }
+
   return {
     props: {
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),

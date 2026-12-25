@@ -9,7 +9,14 @@ const nextConfig = {
   // The container needs only the files in .next/standalone.
   output: 'standalone',
   outputFileTracingRoot: __dirname,
-  outputFileTracingIncludes: { '/**': ['./locales/**'] },
+  outputFileTracingIncludes: {
+    '/**': [
+      './locales/**',
+      // The staff command. See scripts/team-domain.mjs.
+      './scripts/team-domain.mjs',
+      './lib/email/freeEmailService.json',
+    ],
+  },
   outputFileTracingExcludes: { '*': ['./node_modules/@img/**'] },
   images: {
     // The app has only small images. So the image library (sharp) is not necessary.

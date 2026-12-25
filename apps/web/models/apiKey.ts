@@ -45,10 +45,11 @@ export const fetchApiKeys = async (teamId: string) => {
   });
 };
 
-export const deleteApiKey = async (id: string) => {
-  return prisma.apiKey.delete({
+export const deleteApiKey = async (id: string, teamId: string) => {
+  return prisma.apiKey.deleteMany({
     where: {
       id,
+      teamId,
     },
   });
 };
@@ -57,18 +58,6 @@ export const getApiKey = async (apiKey: string) => {
   return prisma.apiKey.findUnique({
     where: {
       hashedKey: hashApiKey(apiKey),
-    },
-    select: {
-      id: true,
-      teamId: true,
-    },
-  });
-};
-
-export const getApiKeyById = async (id: string) => {
-  return prisma.apiKey.findUnique({
-    where: {
-      id,
     },
     select: {
       id: true,

@@ -109,7 +109,7 @@ it('login gives one answer for a wrong password and a missing account', async ()
   const emails = [await known(new Date()), await known(null), newEmail()];
   for (let round = 0; round < 3; round++) {
     const replies: object[] = [];
-    for (const [index, email] of emails.entries()) {
+    for (const [index, email] of Array.from(emails.entries())) {
       const { answer, time } = await timed('auth/login', { email, ...wrong });
       times[index].push(time);
       replies.push(answer);
@@ -129,7 +129,7 @@ it('login asks for the confirmation only after the correct password', async () =
     body: { email: await known(null), password: 'the-password' },
   });
   expect(reply.status).toBe(403);
-  expect(reply.json.error.code).toBe('confirm-your-email');
+  expect(reply.json.error.code).toBe('confirm_your_email');
 });
 
 it('sso/verify answers only about the domain', async () => {

@@ -10,12 +10,8 @@ const exceptionList = [
   'email-confirmed',
   'allow-only-work-email',
   'confirm-link-expired',
-  'confirm-your-email',
-  'exceeded-login-attempts',
-  'account-unlocked',
-  'invalid-credentials',
-  'no-credentials',
   'token-not-found',
+  'sso-failed',
   'terms',
   'privacy',
 ];

@@ -1,62 +1,17 @@
-import { slugify } from '@/lib/server-common';
-import { ApiError } from '@/lib/errors';
-import { createTeam, getTeams, isTeamExists } from 'models/team';
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { api } from '@/lib/api';
+import { requireSession } from '@/lib/session';
 import { createTeamSchema, validateWithSchema } from '@/lib/zod';
-import { getCurrentUser } from 'models/user';
+import { createTeam, getTeams } from 'models/team';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { method } = req;
+export default api({
+  GET: async (req, res) => {
+    const { user } = await requireSession(req, res);
+    res.json({ data: await getTeams(user.id) });
+  },
 
-  try {
-    switch (method) {
-      case 'GET':
-        await handleGET(req, res);
-        break;
-      case 'POST':
-        await handlePOST(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'GET, POST');
-        res.status(405).json({
-          error: { message: `Method ${method} Not Allowed` },
-        });
-    }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
-
-    res.status(status).json({ error: { message } });
-  }
-}
-
-// Get teams
-const handleGET = async (req: NextApiRequest, res: NextApiResponse) => {
-  const user = await getCurrentUser(req, res);
-  const teams = await getTeams(user.id);
-
-  res.status(200).json({ data: teams });
-};
-
-// Create a team
-const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
-  const { name } = validateWithSchema(createTeamSchema, req.body);
-
-  const user = await getCurrentUser(req, res);
-  const slug = slugify(name);
-
-  if (await isTeamExists(slug)) {
-    throw new ApiError(400, 'A team with the slug already exists.');
-  }
-
-  const team = await createTeam({
-    userId: user.id,
-    name,
-    slug,
-  });
-
-  res.status(200).json({ data: team });
-};
+  POST: async (req, res) => {
+    const { user } = await requireSession(req, res);
+    const { name } = validateWithSchema(createTeamSchema, req.body);
+    res.json({ data: await createTeam(user.id, name) });
+  },
+});

@@ -1,17 +1,23 @@
-import { getToken } from 'next-auth/jwt';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 import env from './lib/env';
 
+const usesRecaptcha = Boolean(env.recaptcha.siteKey && env.recaptcha.secretKey);
+
 // Constants for security headers
 const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'geolocation=(), microphone=()',
-  'Cross-Origin-Embedder-Policy': 'require-corp',
+  // The frame of reCAPTCHA does not have the header that this policy needs.
+  ...(!usesRecaptcha && { 'Cross-Origin-Embedder-Policy': 'require-corp' }),
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-site',
-} as const;
+};
+
+const RECAPTCHA_HOSTS = usesRecaptcha
+  ? ['https://www.google.com', 'https://www.gstatic.com']
+  : [];
 
 // Generate CSP
 const generateCSP = (): string => {
@@ -21,13 +27,13 @@ const generateCSP = (): string => {
     'script-src': [
       "'self'",
       "'unsafe-inline'",
-      "'unsafe-eval'",
-      '*.gstatic.com',
-      '*.google.com',
+      // Only the development server of Next.js needs this.
+      ...(process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []),
+      ...RECAPTCHA_HOSTS,
     ],
     'style-src': ["'self'", "'unsafe-inline'"],
-    'connect-src': ["'self'", '*.google.com', '*.gstatic.com'],
-    'frame-src': ["'self'", '*.google.com', '*.gstatic.com'],
+    'connect-src': ["'self'", ...RECAPTCHA_HOSTS],
+    'frame-src': ["'self'", ...RECAPTCHA_HOSTS],
     'font-src': ["'self'"],
     'object-src': ["'none'"],
     'base-uri': ["'self'"],
@@ -37,68 +43,49 @@ const generateCSP = (): string => {
 
   return Object.entries(policies)
     .map(([key, values]) => `${key} ${values.join(' ')}`)
-    .concat(['upgrade-insecure-requests'])
+    .concat(
+      env.appUrl.startsWith('https:') ? ['upgrade-insecure-requests'] : []
+    )
     .join('; ');
 };
 
-// These paths, and all paths below them, do not need a session here.
-const PUBLIC_PATHS = [
-  '/api/health',
-  '/api/auth',
-  // The proxy checks the session itself. It answers with JSON, not with the login page.
-  '/api/core',
-  '/api/oauth',
-  '/api/scim/v2.0',
-  '/api/invitations',
-  '/api/webhooks',
-  '/auth',
-  '/invitations',
-  '/.well-known',
-];
+// These pages do not need a session.
+const PUBLIC_PATHS = ['/auth', '/invitations', '/.well-known'];
 
-const isPublic = (pathname: string) =>
-  PUBLIC_PATHS.some(
-    (path) => pathname === path || pathname.startsWith(`${path}/`)
-  );
+const isBelow = (pathname: string, path: string) =>
+  pathname === path || pathname.startsWith(`${path}/`);
+
+// Each API route checks the session itself, and answers with JSON.
+const needsSession = (pathname: string) =>
+  !isBelow(pathname, '/api') &&
+  !PUBLIC_PATHS.some((path) => isBelow(pathname, path));
+
+// Asks our own server. The host of the request is not safe for this, because the visitor writes it.
+const hasSession = async (req: NextRequest) => {
+  const url = `http://127.0.0.1:${process.env.PORT || 3000}/api/auth/session`;
+  try {
+    const response = await fetch(url, {
+      headers: { cookie: req.headers.get('cookie') ?? '' },
+    });
+    const session = await response.json();
+    return Boolean(session?.user);
+  } catch {
+    return false;
+  }
+};
 
 export default async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // Bypass routes that don't require authentication
-  if (isPublic(pathname)) {
+  if (needsSession(pathname) && !(await hasSession(req))) {
+    const redirectUrl = new URL('/auth/login', req.url);
+    redirectUrl.searchParams.set('callbackUrl', encodeURI(req.url));
+    return NextResponse.redirect(redirectUrl);
+  }
+
+  // These routes can send a form that goes to the identity provider. The policy would stop it.
+  if (isBelow(pathname, '/api/oauth')) {
     return NextResponse.next();
-  }
-
-  const redirectUrl = new URL('/auth/login', req.url);
-  redirectUrl.searchParams.set('callbackUrl', encodeURI(req.url));
-
-  // JWT strategy
-  if (env.nextAuth.sessionStrategy === 'jwt') {
-    const token = await getToken({
-      req,
-    });
-
-    if (!token) {
-      return NextResponse.redirect(redirectUrl);
-    }
-  }
-
-  // Database strategy
-  else if (env.nextAuth.sessionStrategy === 'database') {
-    const url = new URL('/api/auth/session', req.url);
-
-    const response = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
-        cookie: req.headers.get('cookie') || '',
-      },
-    });
-
-    const session = await response.json();
-
-    if (!session.user) {
-      return NextResponse.redirect(redirectUrl);
-    }
   }
 
   const requestHeaders = new Headers(req.headers);

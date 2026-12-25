@@ -2,47 +2,42 @@ import {
   Button,
   Container,
   Head,
-  Heading,
   Html,
+  Link,
   Preview,
   Text,
 } from '@react-email/components';
-
 import app from '@/lib/app';
 import EmailLayout from './EmailLayout';
 
-interface AccountLockedProps {
-  subject: string;
-  url: string;
-}
-
-const AccountLocked = ({ subject, url }: AccountLockedProps) => {
+const AccountExistsEmail = ({ subject }: { subject: string }) => {
   return (
     <Html>
       <Head />
       <Preview>{subject}</Preview>
       <EmailLayout>
-        <Heading as="h2">Account Locked</Heading>
         <Text>
-          Your {app.name} account has been locked due to too many failed login
-          attempts.
+          Somebody tried to create a {app.name} account with this email address.
+          You already have an account, so we changed nothing.
         </Text>
-        <Text>Please click the button below to unlock your account.</Text>
         <Container className="text-center">
           <Button
-            href={url}
+            href={`${app.url}/auth/login`}
             className="bg-brand text-white font-medium py-2 px-4 rounded"
           >
-            Unlock account
+            Sign in
           </Button>
         </Container>
         <Text>
-          Please contact us if you need any assistance with unlocking your
-          account.
+          If you do not know your password,{' '}
+          <Link href={`${app.url}/auth/forgot-password`}>
+            make a new password
+          </Link>
+          . If this was not you, no action is necessary.
         </Text>
       </EmailLayout>
     </Html>
   );
 };
 
-export default AccountLocked;
+export default AccountExistsEmail;

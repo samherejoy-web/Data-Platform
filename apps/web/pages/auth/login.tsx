@@ -11,7 +11,7 @@ import { useRouter } from 'next/router';
 import { useTranslation } from 'next-i18next';
 import React, { type ReactElement, useEffect, useState, useRef } from 'react';
 import type { ComponentStatus } from 'react-daisyui/dist/types';
-import { getCsrfToken, signIn, useSession } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 
 import env from '@/lib/env';
@@ -26,7 +26,7 @@ import TogglePasswordVisibility from '@/components/shared/TogglePasswordVisibili
 import AgreeMessage from '@/components/auth/AgreeMessage';
 import GoogleReCAPTCHA from '@/components/shared/GoogleReCAPTCHA';
 import ReCAPTCHA from 'react-google-recaptcha';
-import { maxLengthPolicies } from '@/lib/common';
+import { defaultHeaders, maxLengthPolicies } from '@/lib/common';
 
 interface Message {
   text: string | null;
@@ -35,7 +35,7 @@ interface Message {
 
 const Login: NextPageWithLayout<
   InferGetServerSidePropsType<typeof getServerSideProps>
-> = ({ csrfToken, authProviders, recaptchaSiteKey, legal }) => {
+> = ({ authProviders, recaptchaSiteKey, legal }) => {
   const router = useRouter();
   const { status } = useSession();
   const { t } = useTranslation('common');
@@ -82,22 +82,22 @@ const Login: NextPageWithLayout<
 
       setMessage({ text: null, status: null });
 
-      const response = await signIn('credentials', {
-        email,
-        password,
-        csrfToken,
-        redirect: false,
-        callbackUrl: redirectUrl,
-        recaptchaToken,
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: defaultHeaders,
+        body: JSON.stringify({ email, password, recaptchaToken }),
       });
 
-      formik.resetForm();
-      recaptchaRef.current?.reset();
-
-      if (response && !response.ok) {
-        setMessage({ text: response.error, status: 'error' });
+      if (response.ok) {
+        // A full page load reads the new session.
+        window.location.assign(redirectUrl);
         return;
       }
+
+      const { error } = await response.json();
+      formik.resetForm();
+      recaptchaRef.current?.reset();
+      setMessage({ text: error.message, status: 'error' });
     },
   });
 
@@ -243,7 +243,6 @@ export const getServerSideProps = async (
   return {
     props: {
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
-      csrfToken: await getCsrfToken(context),
       authProviders: authProviderEnabled(),
       recaptchaSiteKey: env.recaptcha.siteKey,
       legal: env.legal,

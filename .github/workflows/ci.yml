@@ -82,7 +82,7 @@ jobs:
           version: "0.14.0"
       - run: make web-packages
       - run: cd apps/web && npx playwright install-deps chromium
-      # The Compose file starts PostgreSQL and the mail catcher, with new local secrets.
+      # The Compose file starts PostgreSQL, Valkey and the mail catcher, with new local secrets.
       - run: make test-web
 
   secret-scan:

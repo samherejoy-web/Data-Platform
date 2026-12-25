@@ -5,7 +5,7 @@ import { Role } from '@prisma/client';
 import * as teamSso from 'pages/api/teams/[slug]/sso';
 import jackson from '@/lib/jackson';
 import env from '@/lib/env';
-import { getAuthOptions } from '@/lib/nextAuth';
+import { authOptions } from '@/lib/nextAuth';
 import { prisma } from '@/lib/prisma';
 import {
   addMember,
@@ -49,7 +49,7 @@ describe('the sign-in from an identity provider', () => {
     claims: object = {},
     connection = 'connection-1'
   ) => {
-    const options = getAuthOptions({} as any, {} as any);
+    const options = authOptions;
     const provider = {
       ...(options.providers.find((item) => item.id === 'boxyhq-saml') as any),
     };
@@ -191,7 +191,7 @@ describe('the sign-in from an identity provider', () => {
   });
 
   it('does not link accounts by email', () => {
-    for (const provider of getAuthOptions({} as any, {} as any).providers) {
+    for (const provider of authOptions {
       const { options } = provider as any;
       expect(options.allowDangerousEmailAccountLinking).toBeFalsy();
     }

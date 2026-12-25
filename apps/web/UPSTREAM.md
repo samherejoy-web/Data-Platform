@@ -17,14 +17,23 @@
 - The usage reports that `@boxyhq/saml-jackson` sends to Mixpanel (`noAnalytics` in `lib/jackson.ts`).
 - The landing page, the sample product page, the sample API route, the seed script and the release scripts.
 - Avatars from dicebear.com, and the logo and icon from boxyhq.com. A simple logo replaces them.
+- The mode that uses a separate Jackson server, and the webhook for it. The kit routes use the library directly.
 - The kit has only English text, so there was no other language to remove.
-- The kit tests that need its SAML test server, and the test for the session list.
+- The kit tests that need its SAML test server.
   Our own tests in `tests/e2e/sso.spec.ts` and `tests/e2e/flow.spec.ts` replace a part of them.
 
 ## Behaviour that we changed
 
 - A person who joins with an invitation link must confirm the email. An invitation by email confirms it.
 - Only an owner can invite an owner.
+- Sessions are only in the database, and only with a hash of the token. There are no session tokens (JWT).
+- `pages/api/auth/login.ts` does the sign-in with a password. `pages/api/auth/idp-login.ts` does the sign-in that starts at an identity provider.
+- Single sign-on and directory sync are off. A team needs a domain that staff confirmed: `npm run team:domain -- TEAM_SLUG DOMAIN`.
+- An identity provider signs in only people of the confirmed domains of its team. It cannot make an owner or change a role.
+- A team cannot lose its last owner. An admin gives only the roles admin and member.
+- `lib/api.ts` makes all API routes: it checks the origin and sends each error in one format.
+- `lib/limits.ts` holds all limits. They replace the lock of an account and its unlock mail.
+- Join, forgot password and resend give one answer, also when the account exists.
 - Sign-out removes the cookie of an https site, and loads the login page again.
 - The forms read validation errors in the format of zod 4.
 - `/api/core/**` goes to the core service. `lib/core/path-guard.ts` refuses paths that are not safe.

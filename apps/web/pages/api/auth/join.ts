@@ -1,133 +1,86 @@
+import { Prisma } from '@prisma/client';
+import { afterReply, api } from '@/lib/api';
 import { hashPassword } from '@/lib/auth';
-import { slugify } from '@/lib/server-common';
-import { sendVerificationEmail } from '@/lib/email/sendVerificationEmail';
+import { sendAccountExistsEmail } from '@/lib/email/sendAccountExistsEmail';
+import { sendConfirmation } from '@/lib/email/sendVerificationEmail';
 import { isEmailAllowed } from '@/lib/email/utils';
 import env from '@/lib/env';
 import { ApiError } from '@/lib/errors';
-import { createTeam, isTeamExists } from 'models/team';
-import { createUser, getUser } from 'models/user';
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { getInvitation, isInvitationExpired } from 'models/invitation';
+import { limit } from '@/lib/limits';
 import { validateRecaptcha } from '@/lib/recaptcha';
-import { createVerificationToken } from 'models/verificationToken';
-import { userJoinSchema, validateWithSchema } from '@/lib/zod';
+import { joinSchema, validateWithSchema } from '@/lib/zod';
+import { getOpenInvitation } from 'models/invitation';
+import { createFirstTeam } from 'models/team';
+import { createUser, getUser } from 'models/user';
 
-// TODO:
-// Add zod schema validation
+const fieldError = (field: string, message: string) =>
+  new ApiError(422, message, undefined, { [field]: message });
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { method } = req;
-
+// Returns null if the email has an account already.
+const createNewUser = async (data: Parameters<typeof createUser>[0]) => {
+  if (await getUser({ email: data.email })) return null;
   try {
-    switch (method) {
-      case 'POST':
-        await handlePOST(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'POST');
-        res.status(405).json({
-          error: { message: `Method ${method} Not Allowed` },
-        });
+    return await createUser(data);
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      return null;
     }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
-
-    res.status(status).json({ error: { message } });
+    throw error;
   }
-}
-
-// Signup the user
-const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
-  const { name, password, team, inviteToken, recaptchaToken } = req.body;
-
-  await validateRecaptcha(recaptchaToken);
-
-  const invitation = inviteToken
-    ? await getInvitation({ token: inviteToken })
-    : null;
-
-  let email: string = req.body.email;
-
-  // When join via invitation
-  if (invitation) {
-    if (await isInvitationExpired(invitation.expires)) {
-      throw new ApiError(400, 'Invitation expired. Please request a new one.');
-    }
-
-    if (invitation.sentViaEmail) {
-      email = invitation.email!;
-    }
-  }
-
-  validateWithSchema(userJoinSchema, {
-    name,
-    email,
-    password,
-  });
-
-  if (!isEmailAllowed(email)) {
-    throw new ApiError(
-      400,
-      `We currently only accept work email addresses for sign-up. Please use your work email to create an account. If you don't have a work email, feel free to contact our support team for assistance.`
-    );
-  }
-
-  if (await getUser({ email })) {
-    throw new ApiError(400, 'An user with this email already exists.');
-  }
-
-  // Check if team name is available
-  if (!invitation) {
-    if (!team) {
-      throw new ApiError(400, 'A team name is required.');
-    }
-
-    const slug = slugify(team);
-
-    validateWithSchema(userJoinSchema, { team, slug });
-
-    const slugCollisions = await isTeamExists(slug);
-
-    if (slugCollisions > 0) {
-      throw new ApiError(400, 'A team with this slug already exists.');
-    }
-  }
-
-  const user = await createUser({
-    name,
-    email,
-    password: await hashPassword(password),
-    // Only an invitation by email shows that the user owns the address.
-    emailVerified: invitation?.sentViaEmail ? new Date() : null,
-  });
-
-  // Create team if user is not invited
-  // So we can create the team with the user as the owner
-  if (!invitation) {
-    await createTeam({
-      userId: user.id,
-      name: team,
-      slug: slugify(team),
-    });
-  }
-
-  // Send account verification email
-  if (env.confirmEmail && !user.emailVerified) {
-    const verificationToken = await createVerificationToken({
-      identifier: user.email,
-      expires: new Date(Date.now() + 24 * 60 * 60 * 1000),
-    });
-
-    await sendVerificationEmail({ user, verificationToken });
-  }
-
-  res.status(201).json({
-    data: {
-      confirmEmail: env.confirmEmail && !user.emailVerified,
-    },
-  });
 };
+
+const sendMail = async (email: string, isNew: boolean) => {
+  const user = await getUser({ email });
+  if (!user) return;
+  if (env.confirmEmail && !user.emailVerified) {
+    await sendConfirmation(user);
+  } else if (!isNew) {
+    await sendAccountExistsEmail(email);
+  }
+};
+
+export default api({
+  POST: async (req, res) => {
+    const input = validateWithSchema(joinSchema, req.body);
+    const { name, password, team, inviteToken, recaptchaToken } = input;
+    await limit(req, res, 'join', input.email);
+    await validateRecaptcha(recaptchaToken);
+
+    const invitation = inviteToken
+      ? await getOpenInvitation(inviteToken)
+      : null;
+    // Only an invitation by email shows that the person owns the address.
+    const isConfirmed = Boolean(invitation?.sentViaEmail);
+    const email = isConfirmed ? invitation?.email : input.email;
+
+    if (!email) {
+      throw fieldError('email', 'Email is required');
+    }
+    if (!invitation && !team) {
+      throw fieldError('team', 'Team name is required');
+    }
+    if (!isEmailAllowed(email)) {
+      throw fieldError('email', 'Use your work email.');
+    }
+
+    const user = await createNewUser({
+      name,
+      email,
+      password: await hashPassword(password),
+      emailVerified: isConfirmed ? new Date() : null,
+    });
+    if (user && !invitation) {
+      await createFirstTeam(user.id, team as string);
+    }
+
+    // The answer is the same for an existing account. Only the owner of the address gets a mail
+    // that shows it.
+    res
+      .status(201)
+      .json({ data: { confirmEmail: env.confirmEmail && !isConfirmed } });
+    afterReply(() => sendMail(email, Boolean(user)));
+  },
+});

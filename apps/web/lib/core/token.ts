@@ -14,13 +14,18 @@ const LIFETIME_SECONDS = 60;
 
 let key: ReturnType<typeof importPKCS8> | undefined;
 
-const loadKey = () => {
+const loadKey = async () => {
   // The text "\n" counts as a line break, so that the key fits on one line.
   const pem = process.env.PL_TOKEN_PRIVATE_KEY?.replace(/\\n/g, '\n');
   if (!pem) {
     throw new Error('Set PL_TOKEN_PRIVATE_KEY');
   }
   return importPKCS8(pem, 'EdDSA');
+};
+
+// Throws if the key is missing or has a different type.
+export const checkSigningKey = async () => {
+  await (key ??= loadKey());
 };
 
 // Signs one token for one call to the core service. Never send it to the browser.

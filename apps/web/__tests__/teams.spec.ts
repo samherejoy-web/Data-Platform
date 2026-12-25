@@ -292,7 +292,7 @@ describe('a team', () => {
     const owner = await person(Role.OWNER);
     const log = jest.spyOn(console, 'error').mockImplementation();
     const fault = jest
-      .spyOn(prisma.team, 'findUniqueOrThrow')
+      .spyOn(prisma.teamMember, 'findFirst')
       .mockRejectedValue(new Error('secret detail'));
     const reply = await as(owner)(team, 'GET');
     expect(reply.status).toBe(500);

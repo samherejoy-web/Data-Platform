@@ -1,84 +1,39 @@
+import { api } from '@/lib/api';
 import { hashPassword } from '@/lib/auth';
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { ApiError } from 'next/dist/server/api-utils';
-import { unlockAccount } from '@/lib/accountLock';
-import env from '@/lib/env';
-import { updateUser } from 'models/user';
-import { deletePasswordReset, getPasswordReset } from 'models/passwordReset';
-import { deleteManySessions } from 'models/session';
+import { ApiError } from '@/lib/errors';
+import { limit } from '@/lib/limits';
+import { prisma } from '@/lib/prisma';
+import { savePassword } from '@/lib/session';
 import { resetPasswordSchema, validateWithSchema } from '@/lib/zod';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  const { method } = req;
+const badToken = () =>
+  new ApiError(
+    422,
+    'This link is not valid or is too old. Ask for a new link.',
+    'bad_token'
+  );
 
-  try {
-    switch (method) {
-      case 'POST':
-        await handlePOST(req, res);
-        break;
-      default:
-        res.setHeader('Allow', 'POST');
-        res.status(405).json({
-          error: { message: `Method ${method} Not Allowed` },
-        });
+export default api({
+  POST: async (req, res) => {
+    const { token, password } = validateWithSchema(
+      resetPasswordSchema,
+      req.body
+    );
+    await limit(req, res, 'reset');
+
+    const reset = await prisma.passwordReset.findUnique({ where: { token } });
+    if (!reset || reset.expiresAt < new Date()) {
+      throw badToken();
     }
-  } catch (error: any) {
-    const message = error.message || 'Something went wrong';
-    const status = error.status || 500;
 
-    res.status(status).json({ error: { message } });
-  }
-}
-
-const handlePOST = async (req: NextApiRequest, res: NextApiResponse) => {
-  const { token, password } = validateWithSchema(resetPasswordSchema, req.body);
-
-  if (!token) {
-    throw new ApiError(422, 'Password reset token is required');
-  }
-
-  const passwordReset = await getPasswordReset(token);
-
-  if (!passwordReset) {
-    throw new ApiError(
-      422,
-      'Invalid password reset token. Please request a new one.'
-    );
-  }
-
-  if (passwordReset.expiresAt < new Date()) {
-    throw new ApiError(
-      422,
-      'Password reset token has expired. Please request a new one.'
-    );
-  }
-
-  const hashedPassword = await hashPassword(password);
-
-  const updatedUser = await updateUser({
-    where: { email: passwordReset.email },
-    data: {
-      password: hashedPassword,
-    },
-  });
-
-  if (!updatedUser) {
-    throw new ApiError(500, 'Error updating password. Please try again.');
-  }
-
-  await unlockAccount(updatedUser);
-
-  // Remove all active sessions for the user
-  if (env.nextAuth.sessionStrategy === 'database') {
-    await deleteManySessions({
-      where: { userId: updatedUser.id },
+    const hash = await hashPassword(password);
+    await prisma.$transaction(async (tx) => {
+      // Two requests with one token can come at the same time. Only one of them deletes the row.
+      const used = await tx.passwordReset.deleteMany({ where: { token } });
+      if (!used.count) throw badToken();
+      await savePassword(tx, reset.email, hash);
     });
-  }
 
-  await deletePasswordReset(token);
-
-  res.status(200).json({ message: 'Password reset successfully' });
-};
+    res.json({ data: {} });
+  },
+});

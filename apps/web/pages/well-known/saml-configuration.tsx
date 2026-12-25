@@ -1,6 +1,6 @@
 import type { InferGetStaticPropsType } from 'next';
 import Link from 'next/link';
-import React, { ReactElement, useEffect } from 'react';
+import React, { ReactElement } from 'react';
 import { useTranslation, Trans } from 'next-i18next';
 import jackson from '@/lib/jackson';
 import InputWithCopyButton from '@/components/shared/InputWithCopyButton';
@@ -10,18 +10,8 @@ import env from '@/lib/env';
 
 const SPConfig: NextPageWithLayout<
   InferGetStaticPropsType<typeof getServerSideProps>
-> = ({ config, jacksonEnv }) => {
+> = ({ config }) => {
   const { t } = useTranslation('common');
-
-  useEffect(() => {
-    if (jacksonEnv.selfHosted) {
-      window.location.href = `${jacksonEnv.externalUrl}/.well-known/saml-configuration`;
-    }
-  }, [jacksonEnv.externalUrl, jacksonEnv.selfHosted]);
-
-  if (jacksonEnv.selfHosted) {
-    return null;
-  }
 
   return (
     <>
@@ -108,16 +98,16 @@ SPConfig.getLayout = function getLayout(page: ReactElement) {
 };
 
 export const getServerSideProps = async ({ locale }) => {
+  if (!env.teamFeatures.sso) {
+    return { notFound: true };
+  }
+
   const { spConfig } = await jackson();
 
   return {
     props: {
       ...(await serverSideTranslations(locale, ['common'])),
       config: await spConfig.get(),
-      jacksonEnv: {
-        selfHosted: env.jackson.selfHosted,
-        externalUrl: env.jackson.externalUrl || null,
-      },
     },
   };
 };

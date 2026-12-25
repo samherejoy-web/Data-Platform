@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { Role } from '@prisma/client';
 import { getTeamMember } from 'models/team';
 import { throwIfNotAllowed } from 'models/user';
-import join from 'pages/api/auth/join';
+import * as join from 'pages/api/auth/join';
 import { availableRoles } from '@/lib/permissions';
 import { prisma } from '@/lib/prisma';
-import { validateInvitationRole } from '@/lib/rbac';
+import { canGive } from '@/lib/rbac';
 import { addMember, createTeam, createUser } from './core/support';
+import { call } from './support';
 
 afterAll(() => prisma.$disconnect());
 
@@ -15,7 +16,7 @@ describe('the billing role', () => {
     const user = await createUser();
     const team = await createTeam();
     await addMember(team.id, user.id, Role.BILLING);
-    expect((await getTeamMember(user.id, team.slug)).role).toBe('BILLING');
+    expect((await getTeamMember(user.id, team.slug))?.role).toBe('BILLING');
   });
 
   it('can manage payments, but not members', () => {
@@ -33,9 +34,9 @@ describe('the billing role', () => {
 });
 
 it('lets only an owner invite an owner', () => {
-  expect(() => validateInvitationRole(Role.ADMIN, Role.OWNER)).toThrow();
-  expect(() => validateInvitationRole(Role.ADMIN, Role.ADMIN)).not.toThrow();
-  expect(() => validateInvitationRole(Role.OWNER, Role.OWNER)).not.toThrow();
+  expect(canGive(Role.ADMIN, Role.OWNER)).toBe(false);
+  expect(canGive(Role.ADMIN, Role.ADMIN)).toBe(true);
+  expect(canGive(Role.OWNER, Role.OWNER)).toBe(true);
 });
 
 it.each([
@@ -57,14 +58,13 @@ it.each([
         expires: new Date(Date.now() + 60_000),
       },
     });
-    const res = { status: () => res, json: () => res } as any;
     const body = {
       name: 'New',
       email,
       password: 'long-password',
       inviteToken: token,
     };
-    await join({ method: 'POST', body } as any, res);
+    expect((await call(join, { method: 'POST', body })).status).toBe(201);
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
     expect(user.emailVerified !== null).toBe(sentViaEmail);
   }

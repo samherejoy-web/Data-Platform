@@ -80,9 +80,7 @@ export async function getServerSideProps({
     };
   }
 
-  const SPConfigURL = env.jackson.selfHosted
-    ? `${env.jackson.externalUrl}/.well-known/saml-configuration`
-    : '/well-known/saml-configuration';
+  const SPConfigURL = '/well-known/saml-configuration';
 
   return {
     props: {

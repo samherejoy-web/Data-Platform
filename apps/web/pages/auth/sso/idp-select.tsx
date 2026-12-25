@@ -1,5 +1,6 @@
 import { AuthLayout } from '@/components/layouts';
 import { LetterAvatar } from '@/components/shared';
+import env from '@/lib/env';
 import jackson from '@/lib/jackson';
 import { SAMLSSORecord } from '@boxyhq/saml-jackson';
 import type { GetServerSidePropsContext } from 'next';
@@ -55,6 +56,10 @@ IdPSelection.getLayout = function getLayout(page: ReactElement) {
 export const getServerSideProps = async ({
   query,
 }: GetServerSidePropsContext) => {
+  if (!env.teamFeatures.sso) {
+    return { notFound: true };
+  }
+
   const { apiController } = await jackson();
 
   const paramsToRelay = { ...query } as { [key: string]: string };

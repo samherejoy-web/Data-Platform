@@ -148,7 +148,13 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-ProofLead <no-reply@prooflead.example>}
-      AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials,saml,idp-initiated}
+      # Single sign-on is off. A team needs a domain that staff confirmed: npm run team:domain
+      AUTH_PROVIDERS: ${AUTH_PROVIDERS:-credentials}
+      FEATURE_TEAM_DSYNC: ${FEATURE_TEAM_DSYNC:-false}
+      # Counts the attempts. Without it, the app works but has no limits.
+      PL_REDIS_URL: redis://valkey:6379/0
+      # Only a proxy in this list can name the address of the visitor.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       CONFIRM_EMAIL: "true"
       SECURITY_HEADERS_ENABLED: "true"
       # The links on the login page. An empty value hides the link.
@@ -161,6 +167,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       core: {condition: service_healthy}
+      valkey: {condition: service_healthy}
       mail: {condition: service_healthy}
       web-migrate: {condition: service_completed_successfully}
     healthcheck:

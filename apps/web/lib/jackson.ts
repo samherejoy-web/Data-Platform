@@ -1,69 +1,47 @@
-import jackson, {
-  IConnectionAPIController,
-  IDirectorySyncController,
-  IOAuthController,
-  JacksonOption,
-  ISPSSOConfig,
-  OIDCAuthzResponsePayload,
-} from '@boxyhq/saml-jackson';
-
-export type { OIDCAuthzResponsePayload };
-
+import jackson, { type JacksonOption } from '@boxyhq/saml-jackson';
+import { isAuthProviderEnabled } from './auth';
 import env from './env';
+import { protectDefaultAgent } from './sso/public-url';
+
+const quiet = () => undefined;
 
 const opts = {
   externalUrl: env.appUrl,
   samlPath: env.jackson.sso.path,
   oidcPath: env.jackson.sso.oidcPath,
-  samlAudience: env.jackson.sso.issuer,
+  samlAudience: env.appUrl,
   db: {
     engine: 'sql',
     type: 'postgres',
     url: env.databaseUrl,
   },
   idpDiscoveryPath: '/auth/sso/idp-select',
-  idpEnabled: true,
+  // The sign-in can start at the identity provider only when this provider is on.
+  idpEnabled: isAuthProviderEnabled('idp-initiated'),
   openid: {},
+  // The messages of the library can hold emails and metadata.
+  logger: {
+    info: quiet,
+    warn: quiet,
+    error: () => console.error('sso library fault'),
+  },
   // Without this option, the library sends usage data to Mixpanel each day.
   noAnalytics: true,
 } as JacksonOption;
 
-let apiController: IConnectionAPIController;
-let oauthController: IOAuthController;
-let directorySync: IDirectorySyncController;
-let spConfig: ISPSSOConfig;
+const start = async () => {
+  protectDefaultAgent();
+  const { directorySyncController, ...rest } = await jackson(opts);
+  return { ...rest, directorySync: directorySyncController };
+};
 
-const g = global as any;
+const shared = global as { jackson?: ReturnType<typeof start> };
 
-export default async function init() {
-  if (
-    !g.apiController ||
-    !g.oauthController ||
-    !g.directorySync ||
-    !g.spConfig
-  ) {
-    const ret = await jackson(opts);
-
-    apiController = ret.apiController;
-    oauthController = ret.oauthController;
-    directorySync = ret.directorySyncController;
-    spConfig = ret.spConfig;
-
-    g.apiController = apiController;
-    g.oauthController = oauthController;
-    g.directorySync = directorySync;
-    g.spConfig = spConfig;
-  } else {
-    apiController = g.apiController;
-    oauthController = g.oauthController;
-    directorySync = g.directorySync;
-    spConfig = g.spConfig;
-  }
-
-  return {
-    apiController,
-    oauthController,
-    directorySync,
-    spConfig,
-  };
+// One instance for the server. It has its own connections to the database.
+export default function init() {
+  shared.jackson ??= start().catch((error) => {
+    shared.jackson = undefined;
+    throw error;
+  });
+  return shared.jackson;
 }

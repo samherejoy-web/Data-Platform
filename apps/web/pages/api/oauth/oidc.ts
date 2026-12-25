@@ -1,28 +1,17 @@
-import { NextApiRequest, NextApiResponse } from 'next';
+import type { OIDCAuthzResponsePayload } from '@boxyhq/saml-jackson';
+import { ApiError } from '@/lib/errors';
+import jackson from '@/lib/jackson';
+import { ssoApi } from '@/lib/sso/api';
 
-import jackson, { OIDCAuthzResponsePayload } from '@/lib/jackson';
-
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  try {
-    if (req.method !== 'GET') {
-      throw { message: 'Method not allowed', statusCode: 405 };
-    }
-
+export default ssoApi({
+  GET: async (req, res) => {
     const { oauthController } = await jackson();
-
     const { redirect_url } = await oauthController.oidcAuthzResponse(
       req.query as unknown as OIDCAuthzResponsePayload
     );
-    if (redirect_url) {
-      res.redirect(302, redirect_url);
+    if (!redirect_url) {
+      throw new ApiError(400, 'This sign-in is not valid.');
     }
-  } catch (err: any) {
-    const message = err.message || 'Something went wrong';
-    const status = err.status || 500;
-
-    res.status(status).json({ error: { message } });
-  }
-}
+    res.redirect(302, redirect_url);
+  },
+});
