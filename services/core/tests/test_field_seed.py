@@ -3,10 +3,11 @@ import os
 import subprocess
 import sys
 
+import pytest
 from conftest import DatabaseUrls, run_as, scalars
 from sqlalchemy import text
 
-from prooflead.fields.header_names import HEADER_NAMES, normal
+from prooflead.fields.header_names import ASK_FIRST, HEADER_NAMES, normal, read_names
 from prooflead.fields.seed import seed, starting_fields
 
 PEOPLE = """
@@ -156,8 +157,9 @@ async def test_the_seed_changes_no_existing_field(database_urls: DatabaseUrls) -
     total = await seed(database_urls.owner)
     await run_as(
         database_urls.superuser,
-        "UPDATE core.field_defs SET label = 'Given name' WHERE key = 'first_name'",
-        "UPDATE core.field_defs SET status = 'archived', archived_at = now() WHERE key = 'title'",
+        "UPDATE core.field_defs SET label = 'Given name', version = 2 WHERE key = 'first_name'",
+        "UPDATE core.field_defs SET status = 'archived', archived_at = now(), version = 2"
+        " WHERE key = 'title'",
         "DELETE FROM core.field_defs WHERE key = 'last_name'",
     )
     query = "SELECT concat_ws('|', key, label, status, archived_at, version) FROM core.field_defs"
@@ -201,39 +203,80 @@ def test_each_header_name_leads_to_one_field() -> None:
     assert set(HEADER_NAMES) <= {field.key for field in starting_fields()}
 
 
-def test_usual_file_headers_find_their_field() -> None:
-    fields = {
-        normal(name): field.key
+def test_an_unclear_header_gets_no_automatic_field() -> None:
+    clear = {normal(name) for names in HEADER_NAMES.values() for name in names}
+    keys = {field.key for field in starting_fields()}
+
+    assert {name for name in ASK_FIRST if normal(name) in clear} == set()
+    assert {key for choices in ASK_FIRST.values() for key in choices} <= keys
+    # A wrong guess here calls a person who refused, or joins companies that are not the same.
+    unclear = {"Phone", "DND", "Name", "City", "Zip Code", "Address", "Turnover", "Email Domain"}
+    assert unclear <= set(ASK_FIRST)
+    assert set(ASK_FIRST["DND"]) == {"mobile_phone_do_not_call", "work_phone_do_not_call"}
+
+
+def test_a_repeated_key_in_the_header_names_is_an_error() -> None:
+    assert read_names("title: Job Title;\n    Position") == {"title": ["Job Title", "Position"]}
+    with pytest.raises(ValueError, match="title"):
+        read_names("title: Job Title\ntitle: Position")
+
+
+@pytest.mark.parametrize(
+    ("header", "key"),
+    [
+        ("# Employees", "employee_count"),
+        ("First Name", "first_name"),
+        ("FirstName", "first_name"),
+        ("EMAIL_ID", "primary_email"),
+        ("Person Linkedin Url", "person_linkedin_url"),
+        ("Company Name for Emails", "company_name"),
+        ("Designation", "title"),
+        ("Company Zip Code", "company_postal_code"),
+        ("Subsidiary of", "parent_company"),
+    ],
+)
+def test_a_usual_file_header_finds_one_field(header: str, key: str) -> None:
+    found = [
+        field.key
         for field in starting_fields()
-        for name in (field.key, field.label, *field.synonyms)
-    }
-    headers = {
-        "# Employees": "employee_count",
-        "FirstName": "first_name",
-        "EMAIL_ID": "primary_email",
-        "Person Linkedin Url": "person_linkedin_url",
-        "Company Name for Emails": "company_name",
-        "tblCompany": None,
-        "Designation": "title",
-        "Pin Code": "company_postal_code",
-        "Subsidiary of": "parent_company",
-    }
+        if normal(header) in {normal(name) for name in (field.key, field.label, *field.synonyms)}
+    ]
 
-    assert {header: fields.get(normal(header)) for header in headers} == headers
+    assert found == [key]
 
 
-async def test_the_seed_adds_header_names_only_to_untouched_fields(
+async def test_the_seed_changes_only_standard_fields_that_staff_never_changed(
     database_urls: DatabaseUrls,
 ) -> None:
     await seed(database_urls.owner)
     await run_as(
         database_urls.superuser,
-        "UPDATE core.field_defs SET synonyms = '{}' WHERE key = 'title'",
-        "UPDATE core.field_defs SET synonyms = '{}', version = 2 WHERE key = 'city'",
+        # An old database: no header names, and the old label of the company field.
+        "UPDATE core.field_defs SET synonyms = '{}' WHERE key IN ('title', 'seniority')",
+        "UPDATE core.field_defs SET label = 'Source name' WHERE key = 'company_source_name'",
+        # Staff changed this one.
+        "UPDATE core.field_defs SET synonyms = '{}', label = 'Town', version = 2"
+        " WHERE key = 'company_city'",
+        # Staff made this one with a standard key, and the type is different.
+        "UPDATE core.field_defs SET synonyms = '{}', label = 'Our type', type = 'text',"
+        " storage = 'attributes' WHERE key = 'company_type'",
+        # Staff gave a standard header name to their own field.
+        "UPDATE core.field_defs SET synonyms = '{Job Level}', version = 2 WHERE key = 'skills'",
     )
 
-    await seed(database_urls.owner)
+    assert await seed(database_urls.owner) == 0
 
-    query = "SELECT cardinality(synonyms) FROM core.field_defs WHERE key = '{}'"
-    assert await column(database_urls, query.format("title")) == [len(HEADER_NAMES["title"])]
-    assert await column(database_urls, query.format("city")) == [0]
+    rows = await column(
+        database_urls,
+        "SELECT concat_ws('|', key, label, cardinality(synonyms), version) FROM core.field_defs"
+        " WHERE key IN ('title', 'seniority', 'company_source_name', 'company_city',"
+        " 'company_type') ORDER BY key",
+    )
+    assert rows == [
+        "company_city|Town|0|2",
+        "company_source_name|Company source name|0|1",
+        "company_type|Our type|0|1",
+        # "Job Level" stays with the field that staff gave it to.
+        f"seniority|Seniority|{len(HEADER_NAMES['seniority']) - 1}|1",
+        f"title|Title|{len(HEADER_NAMES['title'])}|1",
+    ]

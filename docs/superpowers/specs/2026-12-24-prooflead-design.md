@@ -94,8 +94,9 @@ Mapping is one to one:
 - If a second column selects the same field, the screen shows both columns and refuses the second one.
 - The operator can select a split or a join on purpose. For example, a full name splits into two fields. The screen marks it.
 - The operator cannot start the import while a conflict is open. The server does the same check.
-- Each standard field has common header names. A test makes sure that each name leads to one field only.
-- A name that can have two meanings, such as `Phone` or `Status`, is only a suggestion. The operator confirms it.
+- Many standard fields have common header names. A test makes sure that each name leads to one field only.
+- A second list holds unclear names, such as `Phone`, `DND`, `City` and `Turnover`. This list wins over all scores. The operator must select the field, also when the score is high.
+- A saved template keeps that choice for files with the same headers.
 
 Rules:
 
@@ -132,7 +133,7 @@ Counts must reconcile for each batch: rows read = created + merged + rejected + 
 
 A **field registry** controls every column. Each field has a key, label, entity (person or company), type, group, synonyms, order and status. It also has these switches: filterable, sortable, visible, exportable, personal data and plan access.
 
-- About 45 common fields are real PostgreSQL columns. All other fields are in one `attributes` JSONB column with type checks from the registry.
+- About 55 common fields are real PostgreSQL columns. All other fields are in one `attributes` JSONB column with type checks from the registry.
 - **Add:** The superadmin creates a field. It appears in mapping, filters, tables, exports and the API. OpenSearch accepts a new mapped field without a full reindex. Only records with a value need an update.
 - **Rename:** Only the label changes. The key is permanent.
 - **Remove:** The field becomes archived and disappears from all screens at once. The superadmin can restore it for 30 days. Then a job deletes the values.
@@ -217,7 +218,7 @@ The user selected the **Query** option: a sentence box, editable filter tokens a
 - The superadmin can upload a company logo. If the data has a logo URL, a worker copies the image through the safe URL checks, resizes it and stores it. Without a logo, the cell shows the first letters of the company name.
 - The email cell shows a provider icon only after we check the address. A tooltip shows the provider name, the status and the last checked date.
 - The provider comes from the MX records of the domain: Google Workspace, Microsoft 365, Zoho, Yahoo, Proton, Rediffmail Pro, Amazon WorkMail, security gateways (Proofpoint, Mimecast, Barracuda), other, or none. A gateway can hide the real provider, so the tooltip shows the gateway name.
-- The MX result is stored for each domain for 30 days. Email provider is also a filter and an export field.
+- The MX result is stored for each domain for 30 days. Email provider is also a filter and an export field. The field belongs to the company and uses the company domain, not the domain of a personal address.
 
 ## 7. Accounts, plans and credits
 

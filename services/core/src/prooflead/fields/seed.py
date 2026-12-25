@@ -1,8 +1,8 @@
 """Adds the starting fields of spec section 5.1: python -m prooflead.fields.seed
 
 There are 100 fields for a person and 100 for a company.
-It inserts missing keys. It adds the header names to a field that has none and that staff
-never changed. It changes nothing else in a field that exists.
+It inserts missing keys. A standard field that staff never changed also gets the present label
+and header names. It changes nothing else in a field that exists.
 It runs after the migrations, with the URL of the table owner.
 """
 
@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from sqlalchemy import NullPool, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from prooflead.fields.header_names import HEADER_NAMES
+from prooflead.fields.header_names import HEADER_NAMES, normal
 from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType, Storage
 from prooflead.fields.service import LOCK
 
@@ -329,6 +329,29 @@ def starting_fields() -> list[FieldDef]:
     ]
 
 
+async def _refresh(session: AsyncSession) -> None:
+    """Gives the standard label and header names to each standard field in its first version.
+
+    Each change by staff makes a new version, so this changes no work of staff.
+    """
+    standard = {field.key: field for field in starting_fields()}
+    fields = (await session.scalars(select(FieldDef))).all()
+    taken = {normal(name) for field in fields for name in field.synonyms}
+    for field in fields:
+        base = standard.get(field.key)
+        # Staff can make a field with a standard key. Its type, entity or storage can be different.
+        if (
+            base is None
+            or field.version != 1
+            or (field.entity, field.type, field.storage) != (base.entity, base.type, base.storage)
+        ):
+            continue
+        if field.storage == Storage.column:  # staff cannot make a column field
+            field.label = base.label
+        if not field.synonyms:
+            field.synonyms = [name for name in base.synonyms if normal(name) not in taken]
+
+
 async def seed(url: str) -> int:
     """Inserts the missing fields, and returns how many."""
     engine = create_async_engine(url, poolclass=NullPool)
@@ -344,12 +367,8 @@ async def seed(url: str) -> int:
             for field in missing:
                 field.position = last[field.entity] = last.get(field.entity, 0) + 1
             session.add_all(missing)
-            # Version 1 means that staff never changed the field.
-            untouched = select(FieldDef).where(
-                FieldDef.version == 1, func.cardinality(FieldDef.synonyms) == 0
-            )
-            for field in await session.scalars(untouched):
-                field.synonyms = HEADER_NAMES.get(field.key, [])
+            await session.flush()
+            await _refresh(session)
     finally:
         await engine.dispose()
     return len(missing)

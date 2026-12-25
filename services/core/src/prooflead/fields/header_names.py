@@ -11,7 +11,7 @@ _NAMES = """
 first_name: First; FName; Given Name; Forename
 middle_name: MName; Middle Initial; Middle
 last_name: Last; LName; Surname; Family Name
-full_name: Name; Contact Name; Person Name; Contact; Contact Person
+full_name: Contact Name; Person Name; Contact; Contact Person
 honorific: Salutation; Prefix; Name Prefix
 title: Job Title; Designation; Position; Contact Title
 normalised_title: Normalized Title; Standard Title; Standard Job Title
@@ -22,8 +22,7 @@ department: Departments; Dept; Job Department
 sub_department: Sub Departments; Sub Dept; Subdepartment
 job_function: Function; Functional Area; Job Role
 job_specialty: Job Sub Role; Sub Role; Sub Function
-person_linkedin_url: LinkedIn; LinkedIn URL; LinkedIn Profile; Contact LinkedIn URL;
-    LinkedIn Contact Profile URL
+person_linkedin_url: LinkedIn Profile; Contact LinkedIn URL; LinkedIn Contact Profile URL
 years_of_experience: Total Years of Experience; Experience; Total Experience
 time_in_role: Time in Current Role; Months in Role
 role_start_date: Job Start Date; Position Start Date
@@ -42,9 +41,8 @@ third_email: Email 3; Tertiary Email
 third_email_status: Tertiary Email Status
 mobile_phone: Mobile; Mobile Number; Cell; Cell Phone; Mobile No
 mobile_phone_do_not_call: Mobile Do Not Call; Mobile DNC; Mobile DND
-work_phone: Work Direct Phone; Direct Phone; Direct Phone Number; Direct Dial; Phone;
-    Phone Number; Work Phone
-work_phone_do_not_call: Direct Phone Do Not Call; Do Not Call; DNC; DND
+work_phone: Work Direct Phone; Direct Phone; Direct Phone Number; Direct Dial; Work Phone
+work_phone_do_not_call: Direct Phone Do Not Call; Direct Phone DND
 work_phone_extension: Extension; Ext; Phone Ext
 home_phone: Home Phone; Home Number; Residence Phone
 other_phone: Other Phone; Alternate Phone; Phone 2
@@ -53,7 +51,7 @@ company_name: Company; Account Name; Organization; Organisation; Employer; Firm 
 legal_name: Registered Name; Company Legal Name
 alternate_names: Also Known As; AKA; DBA
 website: Company Website; Web Site; URL; Web; Homepage
-domain: Company Domain; Company Domain Name; Email Domain; Website Domain
+domain: Company Domain; Company Domain Name; Website Domain
 company_linkedin_url: LinkedIn Company Profile URL; Company LinkedIn; Organization LinkedIn URL
 facebook_url: Facebook; Company Facebook URL
 x_url: Twitter URL; Twitter; Company Twitter URL
@@ -63,16 +61,16 @@ founded_year: Founded; Company Founded Year; Year Founded; Year Established
 company_phone: Corporate Phone; Company HQ Phone; HQ Phone; Board Number; Switchboard;
     Company Phone Number
 company_email: General Email; Company General Email; Info Email
-company_street: Company Address; Address; Street; Street Address; Company Street Address
+company_street: Company Address; Company Street Address
 company_city: HQ City; Head Office City
 company_state: HQ State; Company Province
 company_country: HQ Country; Country HQ
-company_postal_code: Company Zip Code; Zip; Zip Code; Pincode; Pin Code; Company Zip
+company_postal_code: Company Zip Code; Company Zip; Company Pincode
 company_location_count: Location Count; Number of Retail Locations; Office Count
 employee_count: # Employees; No of Employees; Number of Employees; Employee Size; Headcount;
     Employee Strength
-employee_range: Employee Size Range; Company Size; Size Range
-revenue: Annual Revenue; Company Revenue; Turnover; Sales Volume; Annual Turnover
+employee_range: Employee Size Range; Size Range
+revenue: Annual Revenue; Company Revenue; Sales Volume; Annual Turnover
 revenue_range: Annual Revenue Range; Turnover Range
 headcount_growth: Employee Growth; One Year Employee Growth
 headcount_growth_two_year: Two Year Employee Growth
@@ -98,7 +96,6 @@ registration_date: Date of Registration; Date of Incorporation; Incorporation Da
 paid_up_capital: Paidup Capital; Paid Up Share Capital
 msme_category: MSME; Udyam Category
 open_jobs: Job Postings; Number of Open Jobs; Active Job Postings
-intent_topics: Primary Intent Topic; Buying Intent
 """
 
 
@@ -110,9 +107,49 @@ def normal(name: str) -> str:
     return "".join(re.findall(r"[a-z0-9]+", name.lower().replace("#", "number")))
 
 
-HEADER_NAMES: dict[str, list[str]] = {
-    key: [name.strip() for name in names.split(";")]
-    for key, names in (
-        line.split(":", 1) for line in _NAMES.strip().replace(";\n    ", ";").splitlines()
-    )
+def read_names(lines: str) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for line in re.sub(r";\s*\n\s+", "; ", lines.strip()).splitlines():
+        key, names = line.split(":", 1)
+        if key in found:
+            raise ValueError(f"{key} has two lines")
+        found[key] = [name.strip() for name in names.split(";")]
+    return found
+
+
+HEADER_NAMES = read_names(_NAMES)
+
+_PHONES = ("mobile_phone", "work_phone", "company_phone", "other_phone")
+_DO_NOT_CALL = ("mobile_phone_do_not_call", "work_phone_do_not_call")
+_POSTAL_CODES = ("postal_code", "company_postal_code")
+_LINKEDIN = ("person_linkedin_url", "company_linkedin_url")
+
+# These headers can have more than one meaning. The import must ask, also for a new file.
+# This list wins over a label or a header name. One possible field also needs a question.
+ASK_FIRST: dict[str, tuple[str, ...]] = {
+    "Name": ("full_name", "company_name"),
+    "Phone": _PHONES,
+    "Phone Number": _PHONES,
+    "Do Not Call": _DO_NOT_CALL,
+    "DNC": _DO_NOT_CALL,
+    "DND": _DO_NOT_CALL,
+    "City": ("city", "company_city"),
+    "State": ("state", "company_state"),
+    "Country": ("country", "company_country"),
+    "Postal Code": _POSTAL_CODES,
+    "Zip": _POSTAL_CODES,
+    "Zip Code": _POSTAL_CODES,
+    "Pincode": _POSTAL_CODES,
+    "Pin Code": _POSTAL_CODES,
+    # In a contact file this can be a home address, which we do not store.
+    "Address": ("company_street",),
+    "Street": ("company_street",),
+    "Street Address": ("company_street",),
+    "LinkedIn": _LINKEDIN,
+    "LinkedIn URL": _LINKEDIN,
+    # This can be a free mail domain, which is not the domain of a company.
+    "Email Domain": ("domain",),
+    "Status": ("primary_email_status", "operating_status", "employment_status"),
+    "Turnover": ("revenue", "employee_turnover_rate"),
+    "Company Size": ("employee_count", "employee_range", "company_size_segment"),
 }
