@@ -57,9 +57,14 @@ export const Dialog = ({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             opener.current?.focus();
-            // The action can remove or disable the opener. Then the content gets the focus.
+            // The action can remove or disable the opener. Then the dialog below this one gets the
+            // focus, or the content of the page.
             if (document.activeElement !== opener.current)
-              document.querySelector('main')?.focus();
+              document
+                .querySelector<HTMLElement>(
+                  '[role=dialog][data-state=open], main'
+                )
+                ?.focus();
           }}
           onInteractOutside={(event) => {
             const { target } = event.detail.originalEvent;

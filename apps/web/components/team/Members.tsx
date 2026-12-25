@@ -1,161 +1,123 @@
-import { Error, LetterAvatar, Loading } from '@/components/shared';
-import { Team, TeamMember } from '@prisma/client';
+import { InviteMember } from '@/components/invitation';
+import {
+  ConfirmAction,
+  Error as ErrorMessage,
+  LetterAvatar,
+  Loading,
+  SectionHeader,
+} from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
+import type { Team } from '@prisma/client';
 import useCanAccess from 'hooks/useCanAccess';
-import useTeamMembers, { TeamMemberWithUser } from 'hooks/useTeamMembers';
+import useTeamMembers, { type TeamMemberWithUser } from 'hooks/useTeamMembers';
 import { useSession } from 'next-auth/react';
 import { useTranslation } from 'next-i18next';
-import { Button } from 'react-daisyui';
-import toast from 'react-hot-toast';
-
-import { InviteMember } from '@/components/invitation';
-import UpdateMemberRole from './UpdateMemberRole';
-import { defaultHeaders } from '@/lib/common';
-import type { ApiResponse } from 'types';
-import ConfirmationDialog from '../shared/ConfirmationDialog';
 import { useState } from 'react';
-import { Table } from '@/components/shared/table/Table';
+import UpdateMemberRole from './UpdateMemberRole';
 
 const Members = ({ team }: { team: Team }) => {
   const { data: session } = useSession();
   const { t } = useTranslation('common');
   const { canAccess } = useCanAccess();
-  const [visible, setVisible] = useState(false);
-  const [selectedMember, setSelectedMember] =
-    useState<TeamMemberWithUser | null>(null);
-  const [confirmationDialogVisible, setConfirmationDialogVisible] =
-    useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [removing, setRemoving] = useState<TeamMemberWithUser | null>(null);
 
   const { isLoading, isError, members, mutateTeamMembers } = useTeamMembers(
     team.slug
   );
 
-  if (isLoading) {
-    return <Loading />;
-  }
+  if (isLoading) return <Loading />;
+  if (isError) return <ErrorMessage message={isError.message} />;
+  if (!members) return null;
 
-  if (isError) {
-    return <Error message={isError.message} />;
-  }
-
-  if (!members) {
-    return null;
-  }
-
-  const removeTeamMember = async (member: TeamMember | null) => {
-    if (!member) {
-      return;
-    }
-
-    const sp = new URLSearchParams({ memberId: member.userId });
-
-    const response = await fetch(
-      `/api/teams/${team.slug}/members?${sp.toString()}`,
-      {
-        method: 'DELETE',
-        headers: defaultHeaders,
-      }
-    );
-
-    const json = (await response.json()) as ApiResponse;
-
-    if (!response.ok) {
-      toast.error(json.error.message);
-      return;
-    }
-
-    mutateTeamMembers();
+  const remove = async () => {
+    const params = new URLSearchParams({ memberId: removing!.userId });
+    await send('DELETE', `/api/teams/${team.slug}/members?${params}`);
+    await mutateTeamMembers();
     toast.success(t('member-deleted'));
   };
 
-  const canUpdateRole = (member: TeamMember) => {
-    return (
-      session?.user.id != member.userId && canAccess('team_member', ['update'])
-    );
-  };
-
-  const canRemoveMember = (member: TeamMember) => {
-    return (
-      session?.user.id != member.userId && canAccess('team_member', ['delete'])
-    );
-  };
-
-  const cols = [t('name'), t('email'), t('role')];
-  if (canAccess('team_member', ['delete'])) {
-    cols.push(t('actions'));
-  }
+  const isOther = (member: TeamMemberWithUser) =>
+    session?.user.id !== member.userId;
+  const canUpdate = canAccess('team_member', ['update']);
+  const canRemove = canAccess('team_member', ['delete']);
 
   return (
-    <div className="space-y-3">
-      <div className="flex justify-between items-center">
-        <div className="space-y-3">
-          <h2 className="text-xl font-medium leading-none tracking-tight">
-            {t('members')}
-          </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {t('members-description')}
-          </p>
-        </div>
-        <Button color="primary" size="md" onClick={() => setVisible(!visible)}>
-          {t('add-member')}
-        </Button>
-      </div>
+    <section className="space-y-4">
+      <SectionHeader
+        title={t('members')}
+        description={t('members-description')}
+        action={
+          <Button variant="primary" onClick={() => setInviting(true)}>
+            {t('add-member')}
+          </Button>
+        }
+      />
 
-      <Table
-        cols={cols}
-        body={members.map((member) => {
-          return {
-            id: member.id,
-            cells: [
-              {
-                wrap: true,
-                element: (
-                  <div className="flex items-center justify-start space-x-2">
-                    <LetterAvatar name={member.user.name} />
-                    <span>{member.user.name}</span>
-                  </div>
-                ),
-                minWidth: 200,
-              },
-              { wrap: true, text: member.user.email, minWidth: 250 },
-              {
-                element: canUpdateRole(member) ? (
-                  <UpdateMemberRole team={team} member={member} />
-                ) : (
-                  <span>{member.role}</span>
-                ),
-              },
-              {
-                buttons: canRemoveMember(member)
-                  ? [
-                      {
-                        color: 'error',
-                        text: t('remove'),
-                        onClick: () => {
-                          setSelectedMember(member);
-                          setConfirmationDialogVisible(true);
-                        },
-                      },
-                    ]
-                  : [],
-              },
-            ],
-          };
-        })}
-      ></Table>
+      <DataTable
+        label={t('members')}
+        rows={members}
+        rowKey={({ id }) => id}
+        columns={[
+          {
+            key: 'name',
+            header: t('name'),
+            cell: ({ user }) => (
+              <span className="flex items-center gap-2">
+                <LetterAvatar name={user.name} />
+                <span className="truncate">{user.name}</span>
+              </span>
+            ),
+          },
+          { key: 'email', header: t('email'), cell: ({ user }) => user.email },
+          {
+            key: 'role',
+            header: t('role'),
+            cell: (member) => (
+              <UpdateMemberRole
+                team={team}
+                member={member}
+                editable={isOther(member) && canUpdate}
+              />
+            ),
+          },
+          ...(canRemove
+            ? [
+                {
+                  key: 'actions',
+                  header: t('actions'),
+                  cell: (member: TeamMemberWithUser) =>
+                    isOther(member) && (
+                      <Button
+                        variant="danger"
+                        onClick={() => setRemoving(member)}
+                      >
+                        {t('remove')}
+                        <span className="sr-only">: {member.user.name}</span>
+                      </Button>
+                    ),
+                },
+              ]
+            : []),
+        ]}
+      />
 
-      <ConfirmationDialog
-        visible={confirmationDialogVisible}
-        onCancel={() => setConfirmationDialogVisible(false)}
-        onConfirm={() => removeTeamMember(selectedMember)}
+      <ConfirmAction
+        open={removing !== null}
+        onOpenChange={() => setRemoving(null)}
+        onConfirm={remove}
         title={t('confirm-delete-member')}
-      >
-        {t('delete-member-warning', {
-          name: selectedMember?.user.name,
-          email: selectedMember?.user.email,
+        description={t('delete-member-warning', {
+          name: removing?.user.name,
+          email: removing?.user.email,
         })}
-      </ConfirmationDialog>
-      <InviteMember visible={visible} setVisible={setVisible} team={team} />
-    </div>
+        confirmLabel={t('delete')}
+      />
+      <InviteMember visible={inviting} setVisible={setInviting} team={team} />
+    </section>
   );
 };
 

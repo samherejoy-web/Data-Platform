@@ -17,9 +17,8 @@ const useInvitations = ({ slug, sentViaEmail }: Props) => {
     fetcher
   );
 
-  const mutateInvitation = async () => {
-    mutate(url);
-  };
+  // Ends when the new list is here.
+  const mutateInvitation = () => mutate(url);
 
   return {
     isLoading,

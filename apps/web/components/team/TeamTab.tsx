@@ -1,24 +1,16 @@
-import {
-  Cog6ToothIcon,
-  KeyIcon,
-  ShieldExclamationIcon,
-  UserPlusIcon,
-  BanknotesIcon,
-} from '@heroicons/react/24/outline';
 import type { Team } from '@prisma/client';
-import classNames from 'classnames';
 import useCanAccess from 'hooks/useCanAccess';
 import Link from 'next/link';
+import { PageTitle } from '../shared';
 import { TeamFeature } from 'types';
 
 interface TeamTabProps {
   activeTab: string;
   team: Team;
-  heading?: string;
   teamFeatures: TeamFeature;
 }
 
-const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
+const TeamTab = ({ activeTab, team, teamFeatures }: TeamTabProps) => {
   const { canAccess } = useCanAccess();
 
   const navigations = [
@@ -26,7 +18,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       name: 'Settings',
       href: `/teams/${team.slug}/settings`,
       active: activeTab === 'settings',
-      icon: Cog6ToothIcon,
     },
   ];
 
@@ -35,7 +26,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       name: 'Members',
       href: `/teams/${team.slug}/members`,
       active: activeTab === 'members',
-      icon: UserPlusIcon,
     });
   }
 
@@ -47,7 +37,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       name: 'Single Sign-On',
       href: `/teams/${team.slug}/sso`,
       active: activeTab === 'sso',
-      icon: ShieldExclamationIcon,
     });
   }
 
@@ -59,7 +48,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       name: 'Directory Sync',
       href: `/teams/${team.slug}/directory-sync`,
       active: activeTab === 'directory-sync',
-      icon: UserPlusIcon,
     });
   }
 
@@ -71,7 +59,6 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       name: 'Billing',
       href: `/teams/${team.slug}/billing`,
       active: activeTab === 'payments',
-      icon: BanknotesIcon,
     });
   }
 
@@ -83,35 +70,31 @@ const TeamTab = ({ activeTab, team, heading, teamFeatures }: TeamTabProps) => {
       name: 'API Keys',
       href: `/teams/${team.slug}/api-keys`,
       active: activeTab === 'api-keys',
-      icon: KeyIcon,
     });
   }
 
+  const current = navigations.find(({ active }) => active)?.name;
+
   return (
-    <div className="flex flex-col pb-6">
-      <h2 className="text-xl font-semibold mb-2">
-        {heading ? heading : team.name}
-      </h2>
-      <nav
-        className=" flex flex-wrap border-b border-gray-300"
-        aria-label="Tabs"
-      >
-        {navigations.map((menu) => {
-          return (
-            <Link
-              href={menu.href}
-              key={menu.href}
-              className={classNames(
-                'inline-flex items-center border-b-2 py-2 md-py-4 mr-5 text-sm font-medium',
-                menu.active
-                  ? 'border-gray-900 text-gray-700 dark:text-gray-100'
-                  : 'border-transparent text-gray-500 hover:border-gray-300  hover:text-gray-700 hover:dark:text-gray-100'
-              )}
-            >
-              {menu.name}
-            </Link>
-          );
-        })}
+    <div className="mb-6">
+      <PageTitle title={current ? `${current}, ${team.name}` : team.name} />
+      <h1 className="text-[21px] font-semibold [overflow-wrap:anywhere]">
+        {team.name}
+      </h1>
+      <nav className="mt-2.5 border-b border-ln" aria-label={team.name}>
+        <ul className="flex flex-wrap gap-x-5">
+          {navigations.map(({ name, href, active }) => (
+            <li key={href}>
+              <Link
+                href={href}
+                aria-current={active ? 'page' : undefined}
+                className="-mb-px block border-b-2 border-transparent py-2 text-mut hover:text-ink aria-[current=page]:border-act aria-[current=page]:font-medium aria-[current=page]:text-ink"
+              >
+                {name}
+              </Link>
+            </li>
+          ))}
+        </ul>
       </nav>
     </div>
   );

@@ -1,50 +1,64 @@
-import { defaultHeaders } from '@/lib/common';
-import { availableRoles } from '@/lib/permissions';
-import { Team, TeamMember } from '@prisma/client';
+import { Select } from '@/components/ui/input';
+import { toast } from '@/components/ui/toast';
+import { roleName } from '@/lib/permissions';
+import { send } from '@/lib/send';
+import type { Role, Team } from '@prisma/client';
+import useGivableRoles from 'hooks/useGivableRoles';
+import useTeamMembers, { type TeamMemberWithUser } from 'hooks/useTeamMembers';
 import { useTranslation } from 'next-i18next';
-import toast from 'react-hot-toast';
-import type { ApiResponse } from 'types';
+import { useState } from 'react';
 
-interface UpdateMemberRoleProps {
+/** The role of a member. It is a list only if the user can give the role that the member has. */
+const UpdateMemberRole = ({
+  team,
+  member,
+  editable,
+}: {
   team: Team;
-  member: TeamMember;
-}
-
-const UpdateMemberRole = ({ team, member }: UpdateMemberRoleProps) => {
+  member: TeamMemberWithUser;
+  editable: boolean;
+}) => {
   const { t } = useTranslation('common');
+  const { mutateTeamMembers } = useTeamMembers(team.slug);
+  const roles = useGivableRoles(team.slug);
+  // The new role, until the server has an answer. After a refusal, the list goes back.
+  const [chosen, setChosen] = useState<Role | null>(null);
 
-  const updateRole = async (member: TeamMember, role: string) => {
-    const response = await fetch(`/api/teams/${team.slug}/members`, {
-      method: 'PATCH',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+  if (!editable || !roles.some(({ id }) => id === member.role)) {
+    return <>{roleName(member.role)}</>;
+  }
+
+  const update = async (role: Role) => {
+    setChosen(role);
+    try {
+      await send('PATCH', `/api/teams/${team.slug}/members`, {
         memberId: member.userId,
         role,
-      }),
-    });
-
-    const json = (await response.json()) as ApiResponse;
-
-    if (!response.ok) {
-      toast.error(json.error.message);
-      return;
+      });
+      await mutateTeamMembers();
+      toast.success(t('member-role-updated'));
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setChosen(null);
     }
-
-    toast.success(t('member-role-updated'));
   };
 
   return (
-    <select
-      className="select select-bordered select-sm rounded"
-      defaultValue={member.role}
-      onChange={(e) => updateRole(member, e.target.value)}
+    <Select
+      aria-label={`${t('role')}: ${member.user.name}`}
+      value={chosen ?? member.role}
+      // A disabled list loses the focus, so a second change just does nothing.
+      aria-busy={chosen !== null}
+      onChange={(event) => chosen || update(event.target.value as Role)}
+      className="min-w-28"
     >
-      {availableRoles.map((role) => (
-        <option value={role.id} key={role.id}>
-          {role.id}
+      {roles.map(({ id, name }) => (
+        <option value={id} key={id}>
+          {name}
         </option>
       ))}
-    </select>
+    </Select>
   );
 };
 

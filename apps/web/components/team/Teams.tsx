@@ -1,133 +1,116 @@
-import { LetterAvatar } from '@/components/shared';
-import { defaultHeaders } from '@/lib/common';
-import { Team } from '@prisma/client';
+import {
+  ConfirmAction,
+  LetterAvatar,
+  PageTitle,
+  SectionHeader,
+  WithLoadingAndError,
+} from '@/components/shared';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { PageState } from '@/components/ui/page-state';
+import { toast } from '@/components/ui/toast';
+import { send } from '@/lib/send';
 import useTeams from 'hooks/useTeams';
 import { useTranslation } from 'next-i18next';
 import Link from 'next/link';
-import { useState, useEffect } from 'react';
-import { Button } from 'react-daisyui';
-import toast from 'react-hot-toast';
-import type { ApiResponse } from 'types';
 import { useRouter } from 'next/router';
-import ConfirmationDialog from '../shared/ConfirmationDialog';
-import { WithLoadingAndError } from '@/components/shared';
-import { CreateTeam } from '@/components/team';
-import { Table } from '@/components/shared/table/Table';
+import { useEffect, useState } from 'react';
+import type { TeamWithMemberCount } from 'types';
+import CreateTeam from './CreateTeam';
 
 const Teams = () => {
   const router = useRouter();
   const { t } = useTranslation('common');
-  const [team, setTeam] = useState<Team | null>(null);
   const { isLoading, isError, teams, mutateTeams } = useTeams();
-  const [askConfirmation, setAskConfirmation] = useState(false);
-  const [createTeamVisible, setCreateTeamVisible] = useState(false);
-
-  const { newTeam } = router.query as { newTeam: string };
+  const [leaving, setLeaving] = useState<TeamWithMemberCount | null>(null);
+  const [creating, setCreating] = useState(false);
+  const { newTeam } = router.query;
 
   useEffect(() => {
-    if (newTeam) {
-      setCreateTeamVisible(true);
-    }
+    if (newTeam) setCreating(true);
   }, [newTeam]);
 
-  const leaveTeam = async (team: Team) => {
-    const response = await fetch(`/api/teams/${team.slug}/members`, {
-      method: 'PUT',
-      headers: defaultHeaders,
-    });
-
-    const json = (await response.json()) as ApiResponse;
-
-    if (!response.ok) {
-      toast.error(json.error.message);
-      return;
-    }
-
+  const leave = async () => {
+    await send('PUT', `/api/teams/${leaving!.slug}/members`);
+    await mutateTeams();
     toast.success(t('leave-team-success'));
-    mutateTeams();
   };
 
   return (
     <WithLoadingAndError isLoading={isLoading} error={isError}>
-      <div className="space-y-3">
-        <div className="flex justify-between items-center">
-          <div className="space-y-3">
-            <h2 className="text-xl font-medium leading-none tracking-tight">
-              {t('all-teams')}
-            </h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {t('team-listed')}
-            </p>
-          </div>
-          <Button
-            color="primary"
-            size="md"
-            onClick={() => setCreateTeamVisible(!createTeamVisible)}
-          >
-            {t('create-team')}
-          </Button>
-        </div>
-
-        <Table
-          cols={[t('name'), t('members'), t('created-at'), t('actions')]}
-          body={
-            teams
-              ? teams.map((team) => {
-                  return {
-                    id: team.id,
-                    cells: [
-                      {
-                        wrap: true,
-                        element: (
-                          <Link href={`/teams/${team.slug}/members`}>
-                            <div className="flex items-center justify-start space-x-2">
-                              <LetterAvatar name={team.name} />
-                              <span className="underline">{team.name}</span>
-                            </div>
-                          </Link>
-                        ),
-                      },
-                      { wrap: true, text: '' + team._count.members },
-                      {
-                        wrap: true,
-                        text: new Date(team.createdAt).toDateString(),
-                      },
-                      {
-                        buttons: [
-                          {
-                            color: 'error',
-                            text: t('leave-team'),
-                            onClick: () => {
-                              setTeam(team);
-                              setAskConfirmation(true);
-                            },
-                          },
-                        ],
-                      },
-                    ],
-                  };
-                })
-              : []
+      <PageTitle title={t('all-teams')} />
+      <div className="space-y-4">
+        <SectionHeader
+          level="h1"
+          title={t('all-teams')}
+          description={t('team-listed')}
+          action={
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              {t('create-team')}
+            </Button>
           }
-        ></Table>
-
-        <ConfirmationDialog
-          visible={askConfirmation}
-          title={`${t('leave-team')} ${team?.name}`}
-          onCancel={() => setAskConfirmation(false)}
-          onConfirm={() => {
-            if (team) {
-              leaveTeam(team);
-            }
-          }}
-          confirmText={t('leave-team')}
-        >
-          {t('leave-team-confirmation')}
-        </ConfirmationDialog>
-        <CreateTeam
-          visible={createTeamVisible}
-          setVisible={setCreateTeamVisible}
         />
+
+        <DataTable
+          label={t('all-teams')}
+          rows={teams ?? []}
+          rowKey={({ id }) => id}
+          empty={
+            <PageState
+              kind="empty"
+              title={t('no-teams-title')}
+              description={t('no-teams-description')}
+            />
+          }
+          columns={[
+            {
+              key: 'name',
+              header: t('name'),
+              cell: ({ name, slug }) => (
+                <Link
+                  href={`/teams/${slug}/members`}
+                  className="flex items-center gap-2 !-outline-offset-2"
+                >
+                  <LetterAvatar name={name} />
+                  <span className="truncate underline underline-offset-[3px]">
+                    {name}
+                  </span>
+                </Link>
+              ),
+            },
+            {
+              key: 'members',
+              header: t('members'),
+              cell: ({ _count }) => _count.members,
+              align: 'end',
+            },
+            {
+              key: 'createdAt',
+              header: t('created-at'),
+              cell: ({ createdAt }) => new Date(createdAt).toDateString(),
+            },
+            {
+              key: 'actions',
+              header: t('actions'),
+              cell: (team) => (
+                <Button variant="danger" onClick={() => setLeaving(team)}>
+                  {t('leave-team')}
+                  <span className="sr-only">: {team.name}</span>
+                </Button>
+              ),
+            },
+          ]}
+        />
+
+        <ConfirmAction
+          open={leaving !== null}
+          onOpenChange={() => setLeaving(null)}
+          onConfirm={leave}
+          title={`${t('leave-team')} ${leaving?.name}`}
+          description={t('leave-team-confirmation')}
+          confirmLabel={t('leave-team')}
+        />
+        <CreateTeam visible={creating} setVisible={setCreating} />
       </div>
     </WithLoadingAndError>
   );
