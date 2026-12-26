@@ -14,8 +14,10 @@ RUN useradd --system --uid 10001 --no-create-home prooflead
 COPY --from=build /app/.venv /app/.venv
 # The migrate service runs Alembic from this image.
 WORKDIR /app
-COPY alembic.ini ./
-COPY migrations ./migrations
+# COPY keeps the file modes of the host, and these can refuse other users.
+# So the user of the container owns these files.
+COPY --chown=10001 alembic.ini ./
+COPY --chown=10001 migrations ./migrations
 USER 10001
 EXPOSE 8000
 # No access log: it would record query strings, which can hold personal data.

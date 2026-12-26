@@ -1,0 +1,6 @@
+# These results are test data and not secrets. Each line permits one line of one commit.
+# The public test key of RFC 6238.
+3355870dd5d7ff1125c5f01f8ca7c42b97324c19:apps/web/__tests__/staff/totp.spec.ts:generic-api-key:45
+# The name of a variable. The tests make this key when they start.
+35591246234c32c0f6da45f659bc540e0bd237f5:services/core/tests/conftest.py:generic-api-key:73
+e39fdeb3d6adbb1b6e791fd7ac78bb1292f8cb66:services/core/tests/test_auth.py:generic-api-key:56

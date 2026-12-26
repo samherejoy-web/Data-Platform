@@ -1,0 +1,87 @@
+# Deploy ProofLead on one server
+
+This guide installs release 1 on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
+
+Release 1 has login, teams, staff access, the field registry, credit rates and the brand. It has no import, search or export of contacts. The Kubernetes setup for 100 million records is a part of release 7.
+
+## 1. Prepare the server
+
+You need these items:
+
+- A server with 2 or more CPU cores, 8 GB of memory and 40 GB of disk. These values are an estimate, and no load test supports them.
+- An encrypted disk. Turn on the disk encryption of AWS or Azure.
+- Docker Engine with Compose 2.24.4 or later, Git, Make and OpenSSL.
+- A domain with a DNS record that points to the server.
+- A mail server that accepts SMTP with TLS.
+
+Open only these ports in the firewall: 80 and 443 for all addresses, and 22 for your own address.
+
+## 2. Install
+
+1. Get the repository on the server, and open its folder.
+2. Run `make prod-secrets`. This makes `.env.production` with new secrets.
+3. Set `SITE_DOMAIN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM` in `.env.production`.
+4. If a value contains `$` or `#`, put the value between single quotation marks.
+5. Copy `.env.production` to a password manager. If you lose `PL_TOTP_KEY`, all staff need a reset of the second factor.
+6. Run `make prod-up`. This builds the images, runs the migrations and starts the app.
+7. Open `https://YOUR_DOMAIN/api/health`. The answer shows the version of the app.
+
+The proxy gets a TLS certificate at the first start. This fails if the DNS record is not correct or if the firewall stops port 80.
+
+## 3. Make the first superadmin
+
+1. Sign up on the site with a password, and confirm the email.
+2. Run this command on the server:
+
+   ```sh
+   sh scripts/prod.sh exec -e STAFF_NAME=YOUR_NAME web node scripts/staff-grant.mts YOUR_EMAIL superadmin
+   ```
+
+3. Sign in again, and open `/admin/security`.
+4. Set up the second factor, and keep the recovery codes in a safe place.
+
+## 4. Make backups
+
+`make prod-backup` writes the database and the uploaded files to `backups/`. Uploads stop for some seconds during the copy.
+
+1. Add a daily job. This example runs at 02:00:
+
+   ```
+   0 2 * * * cd /opt/prooflead && make prod-backup >> /var/log/prooflead-backup.log 2>&1
+   ```
+
+2. Copy each backup to encrypted storage that is not on this server.
+3. Delete old backups, because the script does not delete them.
+
+A folder name that ends with `.part` is an incomplete backup.
+
+To replace all data with a backup, run this command. The app is down during this time.
+
+```sh
+sh scripts/restore.sh backups/FOLDER replace-all-data
+```
+
+The restore needs the `.env.production` file from the time of the backup.
+
+## 5. Install a new version
+
+1. Run `make prod-backup`.
+2. Get the new version with Git.
+3. Run `make prod-up`. The app can be down for a short time.
+
+To go back, get the old version with Git, and restore the backup. Do not start old code on a newer database.
+
+## 6. Examine the system
+
+- State of all services: `sh scripts/prod.sh ps`
+- Logs: `sh scripts/prod.sh logs --tail 100 web core`
+- Monitor `https://YOUR_DOMAIN/api/health` from a different computer. It answers 200 only when the web app can use its database.
+
+`make check-production` tests the images, the backup and the restore on a computer that is not the production server. It uses ports 80 and 443.
+
+## Known limits
+
+- One server is one point of failure. If it stops, the app stops.
+- `/api/health` does not examine the core service. Use `sh scripts/prod.sh ps` for that.
+- The logo storage runs on the same server. AWS S3 works only in the region `us-east-1`, because `storage.py` sets that region.
+- Single sign-on and directory sync are off. Correct the open review items M6, M8, M9 and M11 of task 7 before you turn them on.

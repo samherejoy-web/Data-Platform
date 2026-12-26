@@ -1,4 +1,5 @@
-.PHONY: up down secrets web-role test-core lint-core web-packages test-web lint-web
+.PHONY: up down secrets web-role test-core lint-core web-packages test-web lint-web \
+	prod-secrets prod-up prod-backup check-production
 
 CORE = services/core
 WEB = apps/web
@@ -72,3 +73,20 @@ test-web: secrets web-packages
 lint-web: web-packages
 	cd $(WEB) && npm run check-types && npm run check-lint && npm run check-format \
 		&& npm run check-locale
+
+# Production. Read docs/DEPLOY.md first.
+prod-secrets:
+	sh scripts/production-secrets.sh
+
+# Also installs a new version. The migrations run before the app starts.
+# The user of the database container must be able to read its two scripts.
+prod-up:
+	chmod a+r services/core/db/roles.sh apps/web/db/role.sh
+	sh scripts/prod.sh up -d --build --wait
+
+prod-backup:
+	sh scripts/backup.sh
+
+# Starts the production images on this computer, and removes them after the check.
+check-production:
+	sh scripts/check-production.sh
