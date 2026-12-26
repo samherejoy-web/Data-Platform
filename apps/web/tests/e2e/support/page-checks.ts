@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { type Page, expect } from '@playwright/test';
+import { type Locator, type Page, expect } from '@playwright/test';
 
 export const FORBIDDEN = /verif(y|ied|ies|ication)|boxyhq/i;
 
@@ -61,4 +61,14 @@ export const checkPage = async (page: Page, name: string) => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(await textsOf(page), name).not.toMatch(FORBIDDEN);
+};
+
+/** Goes to a control with only the Tab key. */
+export const tabTo = async (page: Page, target: Locator) => {
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press('Tab');
+    if (await target.evaluate((node) => node === document.activeElement))
+      return;
+  }
+  throw new Error(`The keyboard does not get to ${target}`);
 };

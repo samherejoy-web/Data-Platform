@@ -10,21 +10,25 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { countValues } from '@/lib/search/api';
 import {
   ANYWHERE,
+  ANYWHERE_OPS,
   type Entity,
+  NO_VALUE,
   type Node,
   type Op,
   type Rule,
   type SearchField,
   linesOf,
   toFilters,
+  valueFault,
 } from '@/lib/search/state';
 import { groupsOf, useOpText } from './text';
 
-const NO_VALUE: Op[] = ['known', 'unknown'];
 const ONE_VALUE: Op[] = ['before', 'after'];
 /** These kinds have no list of values with counts. */
 const NOT_COUNTED = ['email', 'phone', 'date', 'decimal'];
-const ANYWHERE_OPS: Op[] = ['contains', 'phrase'];
+
+const hasList = ({ type, visible }: SearchField) =>
+  type === 'boolean' || (visible && !NOT_COUNTED.includes(type));
 
 /** The most frequent values of one field. A click adds or removes a value. */
 const Values = ({
@@ -49,13 +53,30 @@ const Values = ({
     const timer = setTimeout(() => setStart(find.trim()), 250);
     return () => clearTimeout(timer);
   }, [find]);
+  // A yes/no field has two values, also without the counts.
+  const isYesNo = field.type === 'boolean';
   const { data, error } = useSWR(
-    ['search-values', teamId, entity, field.key, others, start],
+    // The service gives no counts for a field that is not visible.
+    field.visible && [
+      'search-values',
+      teamId,
+      entity,
+      field.key,
+      others,
+      start,
+    ],
     () => countValues(teamId, entity, toFilters(others), field.key, start),
     { keepPreviousData: true }
   );
   const canFind = !['integer', 'boolean'].includes(field.type);
   const selected = new Set(chosen);
+  const values:
+    | { value: string; count?: number; exact?: boolean }[]
+    | undefined = isYesNo
+    ? ['true', 'false'].map(
+        (value) => data?.find((item) => item.value === value) ?? { value }
+      )
+    : data;
   return (
     <div className="grid gap-2">
       {canFind && (
@@ -67,15 +88,17 @@ const Values = ({
           onChange={(event) => setFind(event.target.value)}
         />
       )}
-      {error && <p className="text-sm text-no">{t('search-no-counts')}</p>}
-      {data?.length === 0 && (
+      {error && !isYesNo && (
+        <p className="text-sm text-no">{t('search-no-counts')}</p>
+      )}
+      {values?.length === 0 && (
         <p className="text-sm text-mut">{t('search-no-values')}</p>
       )}
       <ul
         aria-label={t('search-values-of', { field: field.label })}
         className="max-h-56 overflow-y-auto"
       >
-        {data?.map(({ value, count, exact }) => (
+        {values?.map(({ value, count, exact }) => (
           <li key={value}>
             <button
               type="button"
@@ -87,15 +110,17 @@ const Values = ({
               )}
             >
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                {field.type === 'boolean'
+                {isYesNo
                   ? value === 'true'
                     ? t('search-yes')
                     : t('search-no')
                   : value}
               </span>
-              <span className="text-sm tabular-nums text-mut">
-                {`${exact ? '' : '~'}${count.toLocaleString(i18n.language)}`}
-              </span>
+              {count !== undefined && (
+                <span className="text-sm tabular-nums text-mut">
+                  {`${exact ? '' : '~'}${count.toLocaleString(i18n.language)}`}
+                </span>
+              )}
             </button>
           </li>
         ))}
@@ -130,6 +155,11 @@ const Form = ({
   const ops = key === ANYWHERE ? ANYWHERE_OPS : (field?.operators ?? []);
   const kind = field?.type === 'date' ? 'date' : 'text';
   const lines = linesOf(text);
+  const faults = {
+    number: t('search-bad-number'),
+    date: t('search-bad-date'),
+    range: t('search-bad-range'),
+  };
 
   const selectField = (next: string) => {
     const allowed =
@@ -158,8 +188,11 @@ const Form = ({
           : lines;
     if (!NO_VALUE.includes(op) && !values.some(Boolean))
       return setProblem(t('search-give-value'));
+    const fault = valueFault(field?.type, op, values);
+    if (fault) return setProblem(faults[fault]);
+    // A saved view can have "all" for each kind of field, so an edit keeps it.
     const match =
-      all && field?.type === 'keyword_list' && op !== 'between' ? 'all' : 'any';
+      all && op !== 'between' && !NO_VALUE.includes(op) ? 'all' : 'any';
     onSave({ field: key, op, values, exclude, match });
   };
 
@@ -256,7 +289,7 @@ const Form = ({
                 )}
               </Field>
             )}
-            {op === 'is' && field && !NOT_COUNTED.includes(field.type) && (
+            {op === 'is' && field && hasList(field) && (
               <Values
                 key={field.key}
                 teamId={teamId}
