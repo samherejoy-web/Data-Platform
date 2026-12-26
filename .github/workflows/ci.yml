@@ -85,6 +85,21 @@ jobs:
       # The Compose file starts PostgreSQL, Valkey and the mail catcher, with new local secrets.
       - run: make test-web
 
+  connector-test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/connector
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: mvn --batch-mode --no-transfer-progress package
+      # The tests use the classes. This step makes sure that the one jar starts too.
+      - run: java -jar target/connector.jar --help
+
   # Builds the real images, and starts them with the production files.
   production-check:
     runs-on: ubuntu-24.04
