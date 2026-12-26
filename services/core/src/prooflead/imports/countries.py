@@ -76,7 +76,7 @@ _MARKS = re.compile(r"[.,'()]")
 
 
 def country_code(text: str | None) -> str | None:
-    """None means that the country is not known. The function never guesses from a part of a text."""
+    """None means an unknown country. The function never guesses from a part of a text."""
     if not text or len(text) > 60:
         return None
     name = " ".join(_MARKS.sub("", text).lower().split())

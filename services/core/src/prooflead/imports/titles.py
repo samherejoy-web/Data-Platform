@@ -134,9 +134,9 @@ def _words(title: str) -> str | None:
                 return None
     text = _INNER_HYPHEN.sub(" ", _DOTTED.sub(lambda m: m[0].replace(".", ""), text.lower()))
     words: list[str] = []
-    for token in _TOKEN.findall(text):
-        if token[0].isalnum() or token in "&+":
-            words.append(_SHORT_FORMS.get(token, token))
+    for part in _TOKEN.findall(text):
+        if part[0].isalnum() or part in "&+":
+            words.append(_SHORT_FORMS.get(part, part))
         elif words and words[-1] != "|":
             words.append("|")
     while words and words[-1] == "|":
@@ -317,13 +317,15 @@ _OTHER_PERSON = re.compile(
 )
 _NOT_A_LEVEL = re.compile(
     r"\blead generation\b|\bhead (?:office|chef|cook|coach|nurse|teacher|cashier|clerk|constable)\b"
-    r"|\bchief of staff\b|\b(?:school|college) principal\b|\bsenior (?:living|care|citizen)\b"
+    r"|\bchief of staff\b|\bassistant professor\b|\b(?:school|college) principal\b"
+    r"|\bsenior (?:living|care|citizen)\b"
 )
 _ASSISTANT = re.compile(
     r"\b(?:assistant|secretary|ea|pa) to\b"
     r"|\b(?:executive|personal|administrative|administration|office) assistant\b(?! manager)"
     r"|\b(?:executive|personal|private) secretary\b|^ea\b"
-    rf"|\b(?:{_CHIEF}|managing director|{_CHAIR}|founder|owner)(?: officer)? (?:assistant|secretary)\b"
+    rf"|\b(?:{_CHIEF}|managing director|{_CHAIR}|founder|owner)(?: officer)?"
+    r" (?:assistant|secretary)\b"
     rf"|\bassistant (?:{_CHIEF}|{_CHAIR}|founder|owner)\b"
 )
 # A title of the past or of the future says nothing about the present level.
@@ -333,7 +335,7 @@ _NOT_NOW = re.compile(
 _ENDED = re.compile(r"(?:^|\| )(?:retired|retd|deceased)\b")
 
 _INDIA_ONLY = re.compile(
-    r"(?<!account )(?<!sales )(?<!service )\b(?:senior )?executive\b"
+    r"(?<!account )(?<!sales )(?<!service )(?<!support )\b(?:senior )?executive\b"
     r"(?! (?:officer|director|vice|chair))"
 )
 _OWNER = re.compile(

@@ -1,6 +1,7 @@
 import re
 import unicodedata
 
+import phonenumbers
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -204,9 +205,7 @@ def test_phone(raw: str, country: str | None, e164: str, line_type: str) -> None
     ["415-555-0132 x123", "4155550132 ext 123", "415 555 0132 Extn. 123", "(415)5550132#123"],
 )
 def test_extension(raw: str) -> None:
-    assert parse_phone(raw, "US") == Phone(
-        "+14155550132", "123", "fixed line or mobile", "valid"
-    )
+    assert parse_phone(raw, "US") == Phone("+14155550132", "123", "fixed line or mobile", "valid")
 
 
 @pytest.mark.parametrize("raw", ["98765 00001", "919876500001", "4155550132"])
@@ -225,7 +224,8 @@ def test_a_phone_without_a_country_is_unknown(raw: str) -> None:
         ("999-999-9999", "US"),
         ("911-555-0100", "US"),
         ("123-555-0100", "US"),
-        ("5876500001", "India"),
+        ("1234567890", "India"),
+        ("0123456789", "India"),
         ("25550123", "India"),  # a landline without its STD code
         ("9.87654E+09", "India"),
         ("call Asha", "India"),
@@ -257,8 +257,14 @@ def test_an_unknown_phone_keeps_its_digits_and_makes_no_key() -> None:
     record = clean(first_name="Asha", mobile_phone="98765 00001", company_country="India")
     assert record.person["mobile_phone"] == "9876500001"
     assert record.person["mobile_phone_format_status"] == "unknown"
-    assert record.flags == ["unknown_country:mobile_phone"]
+    assert record.flags == ["unknown_country:mobile_phone", "no_identity:company"]
     assert keys(record, "phone_name") == []
+
+
+def test_a_cell_with_two_phones_keeps_the_first() -> None:
+    record = clean(first_name="Asha", mobile_phone="+919876500001 / +919876500002")
+    assert record.person["mobile_phone"] == "+919876500001"
+    assert record.flags == ["extra_value:mobile_phone"]
 
 
 def test_the_number_of_the_company_is_shared() -> None:
@@ -414,7 +420,9 @@ def test_junk_is_refused(raw: str) -> None:
     assert record.reject == "junk"
 
 
-@pytest.mark.parametrize("raw", ["test@test.com", "xxx@xxx.com", "abc@abc.com", "noemail@a.example"])
+@pytest.mark.parametrize(
+    "raw", ["test@test.com", "xxx@xxx.com", "abc@abc.com", "noemail@a.example"]
+)
 def test_a_junk_email_is_refused(raw: str) -> None:
     assert clean(primary_email=raw).reject == "junk"
     record = clean(first_name="Asha", primary_email=raw)
@@ -436,7 +444,9 @@ def test_no_identity() -> None:
 
 
 def test_a_long_value_is_cut_with_a_flag() -> None:
-    record = clean(company_name="A" * 600, description="b " * 20_000, website="a.example/" + "c" * 3000)
+    record = clean(
+        company_name="A" * 600, description="b " * 20_000, website="a.example/" + "c" * 3000
+    )
     assert len(str(record.company["company_name"])) == 500
     assert len(str(record.company["description"])) <= 5000
     assert "website" not in record.company  # a part of a URL is a different URL
@@ -538,6 +548,23 @@ def test_clean_record_never_raises_or_repeats_a_value(values: dict[str, str]) ->
             assert value is not None and value != ""
             if TYPES[key][1] == FieldType.phone:
                 assert re.fullmatch(r"\+?[0-9]+", str(value))
+
+
+@settings(deadline=None, max_examples=300)
+@given(st.from_regex(r"\+(1|91|44|49|39)[0-9]{6,12}", fullmatch=True))
+def test_a_phone_agrees_with_the_library(raw: str) -> None:
+    number = phonenumbers.parse(raw)
+    phone = parse_phone(raw, None)
+    if phone is None:
+        same_digit = len(set(str(number.national_number))) == 1
+        assert (
+            same_digit
+            or str(number.national_number) in "01234567890"
+            or not phonenumbers.is_valid_number(number)
+        )
+    else:
+        assert phonenumbers.is_valid_number(number)
+        assert phone.e164 == phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164)
 
 
 @settings(deadline=None, max_examples=300)

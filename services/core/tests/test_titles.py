@@ -89,6 +89,8 @@ from prooflead.imports.titles import LEVELS, classify
         ("Head Office", "India", 10),
         ("Head Chef", "US", 10),
         ("Chief of Staff", "US", 10),
+        ("Assistant Professor", "India", 10),
+        ("Customer Support Executive", "US", 8),
         ("Chief Engineer", "India", 10),
         ("Back Office Executive", "India", 8),
         ("Graduate Engineer Trainee", "India", 9),
