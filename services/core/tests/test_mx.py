@@ -123,9 +123,7 @@ class Clock:
 @pytest.fixture
 async def stub() -> AsyncIterator[StubDns]:
     loop = asyncio.get_running_loop()
-    transport, protocol = await loop.create_datagram_endpoint(
-        StubDns, local_addr=("127.0.0.1", 0)
-    )
+    transport, protocol = await loop.create_datagram_endpoint(StubDns, local_addr=("127.0.0.1", 0))
     yield protocol
     transport.close()
 
@@ -147,9 +145,7 @@ def make(stub: StubDns, clock: Clock) -> Make:
 
 
 @pytest.fixture
-async def checks(
-    database: Database, database_urls: DatabaseUrls, make: Make
-) -> MailProviders:
+async def checks(database: Database, database_urls: DatabaseUrls, make: Make) -> MailProviders:
     await run_as(database_urls.superuser, "TRUNCATE core.mail_domains")
     return make(database)
 

@@ -6,6 +6,9 @@ import signal
 import uuid
 from collections.abc import Mapping
 
+import dns.asyncresolver
+
+from prooflead.checks.mx import MailProviders
 from prooflead.config import Settings
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
@@ -107,6 +110,19 @@ async def copy_records(database: Database, search: SearchClient, cipher: Contact
             await asyncio.sleep(IDLE_SECONDS)
 
 
+async def find_providers(providers: MailProviders) -> None:
+    """Keeps the email provider of each company domain."""
+    while True:
+        try:
+            found = await providers.refresh()
+        except Exception as error:
+            log.error("mail domains failed", extra={"error": type(error).__name__})
+            await asyncio.sleep(FAULT_SECONDS)
+            continue
+        if not found:
+            await asyncio.sleep(IDLE_SECONDS)
+
+
 async def work(queue: Queue) -> None:
     while True:
         try:
@@ -131,7 +147,11 @@ async def main() -> None:
     search = None
     if settings.opensearch_url:
         search = SearchClient(settings.opensearch_url, settings.opensearch_prefix)
-    jobs = [work(make_queue(database, S3Storage(settings), cipher, search))]
+    providers = MailProviders(database, dns.asyncresolver.Resolver())
+    jobs = [
+        work(make_queue(database, S3Storage(settings), cipher, search)),
+        find_providers(providers),
+    ]
     if search is not None:
         jobs.append(copy_records(database, search, cipher))
     task = asyncio.gather(*jobs)

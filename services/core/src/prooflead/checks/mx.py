@@ -53,8 +53,8 @@ GATEWAYS = frozenset({Provider.proofpoint, Provider.mimecast, Provider.barracuda
 # The end of the name of a mail server.
 _ENDS = {
     Provider.google: "google.com googlemail.com",
-    Provider.microsoft: "mail.protection.outlook.com mx.microsoft mail.protection.partner.outlook.cn"
-    " mail.protection.office365.us",
+    Provider.microsoft: "mail.protection.outlook.com mx.microsoft"
+    " mail.protection.partner.outlook.cn mail.protection.office365.us",
     Provider.zoho: "zoho.com zoho.in zoho.eu zoho.com.au zoho.jp zoho.sa zoho.uk zoho.com.cn"
     " zohocloud.ca zohomail.com",
     Provider.yahoo: "yahoodns.net yahoo.com",
@@ -204,9 +204,9 @@ class MailProviders:
 
     async def _apply(self, limit: int = 100) -> None:
         """Copies the changed providers to the companies."""
-        waiting = "SELECT domain FROM core.mail_domains WHERE NOT applied"
         async with self._database.session(WORKER) as session:
-            if await session.scalar(text(f"{waiting} LIMIT 1")) is None:
+            query = text("SELECT 1 FROM core.mail_domains WHERE NOT applied LIMIT 1")
+            if await session.scalar(query) is None:
                 return
         while True:
             async with self._database.session(WORKER) as session:
@@ -215,7 +215,8 @@ class MailProviders:
                     await session.scalars(
                         text(
                             "UPDATE core.mail_domains SET applied = true WHERE domain IN"
-                            f" ({waiting} LIMIT :limit FOR UPDATE) RETURNING domain"
+                            " (SELECT domain FROM core.mail_domains WHERE NOT applied"
+                            " LIMIT :limit FOR UPDATE) RETURNING domain"
                         ),
                         {"limit": limit},
                     )

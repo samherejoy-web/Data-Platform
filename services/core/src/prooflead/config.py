@@ -68,6 +68,18 @@ class Settings(BaseSettings):
     model_name: str = ""
     model_key: SecretStr = SecretStr("")
 
+    # The Reacher server that checks email addresses. Without it, each status is Unknown.
+    reacher_url: str = ""
+    reacher_key: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def need_a_reacher_url(self) -> Self:
+        given = self.reacher_url or self.reacher_key.get_secret_value()
+        parts = urlsplit(self.reacher_url)
+        if given and not (parts.scheme in ("http", "https") and parts.hostname):
+            raise ValueError("Set PL_REACHER_URL to an http or https address")
+        return self
+
     @model_validator(mode="after")
     def need_a_model_name(self) -> Self:
         if self.model_key.get_secret_value() and not self.model_name:

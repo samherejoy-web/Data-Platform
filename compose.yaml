@@ -129,6 +129,9 @@ services:
       PL_TOKEN_PUBLIC_KEY: ${PL_TOKEN_PUBLIC_KEY:-}
       PL_DATA_KEYS: ${PL_DATA_KEYS:-}
       PL_HASH_KEY: ${PL_HASH_KEY:-}
+      # Without a Reacher server, the status of each email check is Unknown.
+      PL_REACHER_URL: ${PL_REACHER_URL:-}
+      PL_REACHER_KEY: ${PL_REACHER_KEY:-}
     depends_on:
       postgres: {condition: service_healthy}
       storage: {condition: service_healthy}
