@@ -559,7 +559,11 @@ async def test_an_account_session_can_reveal_and_export(database: Database, cloc
     async with database.session(MEMBER) as session:
         await release(session, held)
         assert await balance(session, "a") == service.Balance(FREE, 0, FREE, None)
-        assert (await ledger(session))[-1] == ("expire", -4, FREE)
+        # First the credit that the hold does not need, and then the rest of the hold.
+        assert (await ledger(session))[-2:] == [
+            ("expire", -1, FREE + 3),
+            ("expire", -3, FREE),
+        ]
 
 
 _LEDGER = (
