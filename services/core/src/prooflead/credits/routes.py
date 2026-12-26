@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +12,10 @@ from prooflead.credits import changes, service
 from prooflead.credits.models import (
     ChangeIn,
     ChangeOut,
+    ChangePage,
     CreditsOut,
+    HoldPage,
+    HoldRelease,
     LedgerPage,
     LedgerRow,
     LimitIn,
@@ -39,11 +42,17 @@ _need_superadmin = require_staff(StaffRole.superadmin)
 Superadmin = Annotated[AccessContext, Depends(_need_superadmin)]
 SuperadminSession = Annotated[AsyncSession, session_for(_need_superadmin)]
 
+Before = Annotated[int | None, Query(ge=1, le=2**63 - 1)]
+Limit = Annotated[int, Query(ge=1, le=100)]
+ChangeId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+
 # Staff who are also a member of an account see all rows, so the account is in the query.
 _PAGE = text(
     "SELECT id, kind, source, credits, balance_after, user_id, created_at,"
     " CASE WHEN kind IN ('grant', 'give_back') THEN ends_at END AS ends_at"
     " FROM core.credit_ledger WHERE account_id = :account"
+    # A free grant of 0 is only a mark.
+    " AND credits <> 0"
     " AND id < coalesce(CAST(:before AS bigint), 9223372036854775807)"
     " ORDER BY id DESC LIMIT :rows"
 )
@@ -63,8 +72,8 @@ async def read_credits(ctx: Member, session: MemberSession) -> CreditsOut:
 async def read_ledger(
     ctx: Payer,
     session: PayerSession,
-    before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    before: Before = None,
+    limit: Limit = 50,
 ) -> LedgerPage:
     """The newest rows first. `next_before` gives the next page."""
     values = {"account": ctx.account_id, "before": before, "rows": limit + 1}
@@ -88,15 +97,43 @@ async def add_change(
 
 
 @router.get("/admin/credit-changes")
-async def read_changes(session: FinanceSession) -> list[ChangeOut]:
-    return await changes.list_changes(session)
+async def read_changes(
+    ctx: Finance,
+    session: FinanceSession,
+    before: Before = None,
+    waiting: bool = False,
+    limit: Limit = 50,
+) -> ChangePage:
+    """The newest changes first. `next_before` gives the next page."""
+    await changes.stop_delays(session, ctx)
+    rows = await changes.list_changes(session, before, waiting, limit + 1)
+    more = len(rows) > limit
+    return ChangePage(rows=rows[:limit], next_before=rows[limit - 1].id if more else None)
 
 
 @router.post("/admin/credit-changes/{change_id}/approve")
-async def approve(change_id: uuid.UUID, ctx: Superadmin, session: SuperadminSession) -> ChangeOut:
+async def approve(change_id: ChangeId, ctx: Superadmin, session: SuperadminSession) -> ChangeOut:
     return await changes.approve_change(session, ctx, change_id)
 
 
 @router.post("/admin/credit-changes/{change_id}/cancel")
-async def cancel(change_id: uuid.UUID, ctx: Finance, session: FinanceSession) -> ChangeOut:
+async def cancel(change_id: ChangeId, ctx: Finance, session: FinanceSession) -> ChangeOut:
     return await changes.cancel_change(session, ctx, change_id)
+
+
+@router.get("/admin/credit-holds")
+async def read_old_holds(
+    session: FinanceSession, after: uuid.UUID | None = None, limit: Limit = 50
+) -> HoldPage:
+    """The holds that are open for more than 24 hours. An export probably left them."""
+    rows = await service.list_old_holds(session, after, limit + 1)
+    more = len(rows) > limit
+    return HoldPage(rows=rows[:limit], next_after=rows[limit - 1].id if more else None)
+
+
+@router.post("/admin/credit-holds/{hold_id}/release", status_code=204)
+async def release_hold(
+    hold_id: uuid.UUID, body: HoldRelease, ctx: Finance, session: FinanceSession
+) -> Response:
+    await service.release_old_hold(session, ctx, hold_id, body.reason)
+    return Response(status_code=204)

@@ -525,7 +525,7 @@ async def test_staff_release_an_old_hold(
     async with database.session(MEMBER) as session:
         held = await hold(session, "a", 20, "h", "user-1")
     path, body = f"{HOLDS}/{held}/release", {"reason": "The export stopped"}
-    assert client.get(HOLDS, headers=staff()).json() == {"rows": [], "next_before": None}
+    assert client.get(HOLDS, headers=staff()).json() == {"rows": [], "next_after": None}
     # An export can still use this hold.
     assert code(client.post(path, json=body, headers=staff())) == (409, "hold_in_use")
 

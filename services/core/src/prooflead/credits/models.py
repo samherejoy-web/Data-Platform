@@ -85,7 +85,7 @@ class ChangeIn(BaseModel):
 class ChangeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: uuid.UUID
+    id: int
     account_id: str
     credits: int
     ends_at: datetime | None
@@ -102,3 +102,30 @@ class ChangeOut(BaseModel):
         return self.model_dump(
             mode="json", include={"id", "credits", "ends_at", "status", "apply_after"}
         )
+
+
+class ChangePage(BaseModel):
+    rows: list[ChangeOut]
+    next_before: int | None
+
+
+class HoldOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    account_id: str
+    user_id: str
+    credits: int
+    used: int
+    created_at: datetime
+
+
+class HoldPage(BaseModel):
+    rows: list[HoldOut]
+    next_after: uuid.UUID | None
+
+
+class HoldRelease(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Reason

@@ -101,16 +101,17 @@ async def create_version(
     session: AsyncSession, ctx: AccessContext, body: PlanVersionCreate
 ) -> PlanVersion:
     await session.execute(_LOCK)
-    # now() is the same in the whole transaction, so "now" is not in the past.
-    now = (await session.execute(select(func.now()))).scalar_one()
+    # The time after the lock. So a version that waited starts after the version before it.
+    now = (await session.execute(select(func.clock_timestamp()))).scalar_one()
     if body.starts_at is not None and body.starts_at < now:
         raise _fault("starts_at", "The start time is in the past.")
     await _check_keys(session, body.catalog, body.starts_at or now)
     version = PlanVersion(
-        catalog=body.catalog.model_dump(), created_by=ctx.user_id, reason=body.reason
+        catalog=body.catalog.model_dump(),
+        created_by=ctx.user_id,
+        reason=body.reason,
+        starts_at=body.starts_at or now,
     )
-    if body.starts_at is not None:
-        version.starts_at = body.starts_at
     session.add(version)
     await session.flush()
     await record(
@@ -127,6 +128,16 @@ async def create_version(
 
 def _already_started() -> ApiError:
     return ApiError(409, "already_started", "This plan version has started.")
+
+
+async def list_versions(
+    session: AsyncSession, before: int | None, rows: int
+) -> list[PlanVersionOut]:
+    """The newest versions first."""
+    query = select(PlanVersion).order_by(PlanVersion.id.desc()).limit(rows)
+    if before is not None:
+        query = query.where(PlanVersion.id < before)
+    return [PlanVersionOut.model_validate(version) for version in await session.scalars(query)]
 
 
 async def delete_version(session: AsyncSession, ctx: AccessContext, version_id: int) -> None:

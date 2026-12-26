@@ -2,9 +2,8 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import StringConstraints
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.auth import current, require_staff, session_for
@@ -13,15 +12,16 @@ from prooflead.plans.models import (
     AccountOut,
     AccountPatch,
     Catalog,
-    PlanVersion,
     PlanVersionCreate,
     PlanVersionOut,
+    PlanVersionPage,
 )
 from prooflead.plans.service import (
     active_catalog,
     change_account,
     create_version,
     delete_version,
+    list_versions,
 )
 
 router = APIRouter(prefix="/v1")
@@ -43,11 +43,14 @@ async def read_plans(session: UserSession) -> Catalog:
 
 
 @router.get("/admin/plans")
-async def list_versions(session: FinanceSession) -> list[PlanVersionOut]:
-    versions = await session.scalars(
-        select(PlanVersion).order_by(PlanVersion.starts_at.desc(), PlanVersion.id.desc())
-    )
-    return [PlanVersionOut.model_validate(version) for version in versions]
+async def read_versions(
+    session: FinanceSession,
+    before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> PlanVersionPage:
+    rows = await list_versions(session, before, limit + 1)
+    more = len(rows) > limit
+    return PlanVersionPage(rows=rows[:limit], next_before=rows[limit - 1].id if more else None)
 
 
 @router.post("/admin/plans", status_code=201)
