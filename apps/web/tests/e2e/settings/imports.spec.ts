@@ -1,6 +1,6 @@
 /* The import of a file with the real core service, its worker and the real storage. */
 import { type Page, expect } from '@playwright/test';
-import { checkPage, seriousIssues } from '../support/page-checks';
+import { checkPage, seriousIssues, tabTo } from '../support/page-checks';
 import {
   core,
   origin,
@@ -411,8 +411,36 @@ test('the upload stops when the person goes back', async ({ page }) => {
   await expect.poll(() => sent).toContain('/parts/1');
   await page.goBack();
   await expect(page).toHaveURL(/\/admin$/);
+  // The address changes before the page does.
+  await expect(dialog).toHaveCount(0);
   release();
   await page.waitForTimeout(500);
   expect(sent).not.toContain('/complete');
   await expect(page).toHaveURL(/\/admin$/);
+});
+
+test('a person can upload a file with only the keyboard', async ({ page }) => {
+  await fakeUpload(page);
+  await page.route(`${BATCH}/parts/1`, (route) =>
+    route.fulfill({ status: 204 })
+  );
+  await page.route(`${BATCH}/complete`, (route) =>
+    route.fulfill({ json: batchOf({ status: 'profiling' }) })
+  );
+  await signIn(page, 'operations');
+  await page.goto('/admin/imports');
+  await tabTo(page, page.getByRole('button', { name: 'New import' }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'New import' });
+  // The dialog of the computer selects the file, and a test cannot use its keys.
+  await dialog.getByLabel('File').setInputFiles({
+    name: 'large.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(people),
+  });
+  await tabTo(page, dialog.getByLabel('Source name'));
+  await page.keyboard.type('Test partner');
+  await tabTo(page, dialog.getByRole('button', { name: 'Upload' }));
+  await page.keyboard.press('Enter');
+  await status(page, 'Reads the file');
 });

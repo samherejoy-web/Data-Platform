@@ -1,8 +1,8 @@
 /* The search page with the real core service, its worker and a real OpenSearch. */
-import { type Locator, type Page, expect } from '@playwright/test';
+import { type Page, expect } from '@playwright/test';
 import { prisma } from '@/lib/prisma';
 import { clearSearch } from '../support/real-core';
-import { checkPage, seriousIssues } from './support/page-checks';
+import { checkPage, seriousIssues, tabTo } from './support/page-checks';
 import {
   core,
   ids,
@@ -562,20 +562,12 @@ test('the dialog of a filter names a wrong value', async ({ page }) => {
 test('a person can search with only the keyboard', async ({ page }) => {
   await openPage(page);
   const bodies = watchSearches(page);
-  const tabTo = async (target: Locator) => {
-    for (let i = 0; i < 60; i++) {
-      await page.keyboard.press('Tab');
-      if (await target.evaluate((node) => node === document.activeElement))
-        return;
-    }
-    throw new Error(`The keyboard does not get to ${target}`);
-  };
   const add = page.getByRole('button', { name: 'Add filter' });
-  await tabTo(page.getByLabel('Describe who you want'));
+  await tabTo(page, page.getByLabel('Describe who you want'));
   await page.keyboard.type('CTOs in Pune');
   await page.keyboard.press('Enter');
   const show = page.getByRole('button', { name: 'Show results' });
-  await tabTo(show);
+  await tabTo(page, show);
   // The filters of a sentence do not start a search.
   expect(bodies).toHaveLength(0);
   await page.keyboard.press('Enter');
@@ -591,20 +583,23 @@ test('a person can search with only the keyboard', async ({ page }) => {
   await expect(dialog).toBeVisible();
   const field = dialog.getByLabel('Field', { exact: true });
   if (!(await field.evaluate((node) => node === document.activeElement)))
-    await tabTo(field);
+    await tabTo(page, field);
   await page.keyboard.type('City');
-  await tabTo(dialog.getByLabel('Values', { exact: true }));
+  await tabTo(page, dialog.getByLabel('Values', { exact: true }));
   await page.keyboard.type('Mumbai');
-  await tabTo(dialog.getByRole('button', { name: 'Apply' }));
+  await tabTo(page, dialog.getByRole('button', { name: 'Apply' }));
   await page.keyboard.press('Enter');
   await total(page, '0 people');
 
   // The focus stays near the filters when its button goes away.
-  await tabTo(filters(page).getByRole('button', { name: /^Remove.*Mumbai/ }));
+  await tabTo(
+    page,
+    filters(page).getByRole('button', { name: /^Remove.*Mumbai/ })
+  );
   await page.keyboard.press('Enter');
   await expect(add).toBeFocused();
   await total(page, '5 people');
-  await tabTo(page.getByRole('button', { name: 'Clear all' }));
+  await tabTo(page, page.getByRole('button', { name: 'Clear all' }));
   await page.keyboard.press('Enter');
   await expect(add).toBeFocused();
   await total(page, '30 people');
