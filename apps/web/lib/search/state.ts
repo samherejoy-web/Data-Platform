@@ -178,7 +178,9 @@ export const safeUrl = (value: unknown, host?: string) => {
   if (typeof value !== 'string' || !value.trim()) return null;
   const text = value.trim();
   try {
-    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+    const url = new URL(
+      /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`
+    );
     const good =
       ['http:', 'https:'].includes(url.protocol) &&
       !url.username &&
@@ -203,7 +205,13 @@ export const initials = (name: string) =>
 
 // Saved views
 
-export const toView = ({ entity, filters, columns, sort, size }: SearchState) => ({
+export const toView = ({
+  entity,
+  filters,
+  columns,
+  sort,
+  size,
+}: SearchState) => ({
   filters: {
     form: 1,
     entity,
@@ -257,7 +265,11 @@ export const fromView = (
     }
     const { pinned, width } = layout.get(key) ?? {};
     return [
-      { key, pinned: pinned === true, width: width in WIDTHS ? width : 'normal' },
+      {
+        key,
+        pinned: pinned === true,
+        width: width in WIDTHS ? width : 'normal',
+      },
     ];
   });
   const sort = list(view.filters.sort).filter(
