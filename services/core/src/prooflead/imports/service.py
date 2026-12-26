@@ -259,7 +259,9 @@ class ImportService:
             },
         )
 
-    async def _step(self, batch: Batch, status: Status, job: str, reason: str | None = None) -> None:
+    async def _step(
+        self, batch: Batch, status: Status, job: str, reason: str | None = None
+    ) -> None:
         before = {"status": batch.status}
         batch.status = status
         batch.error_code = None

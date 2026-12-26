@@ -145,9 +145,7 @@ async def test_the_last_failure_tells_the_owner_of_the_job(
         told.append(job.id)
 
     first = await add(jobs_database)
-    queue = Queue(
-        jobs_database, {"test": bad}, max_attempts=2, retry_seconds=0, gave_up=gave_up
-    )
+    queue = Queue(jobs_database, {"test": bad}, max_attempts=2, retry_seconds=0, gave_up=gave_up)
     await queue.run_one()
     assert told == []
     await queue.run_one()

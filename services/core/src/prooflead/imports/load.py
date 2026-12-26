@@ -173,9 +173,7 @@ class _Matcher:
             record = self._moved[record]
         return record
 
-    def _differ(
-        self, one: dict[str, set[bytes]], record: uuid.UUID, linked_by: str
-    ) -> bool:
+    def _differ(self, one: dict[str, set[bytes]], record: uuid.UUID, linked_by: str) -> bool:
         other = self._singles.get(record, {})
         return any(
             kind in one and kind in other and not one[kind] & other[kind]
@@ -420,9 +418,7 @@ def _fold(sources: Sequence[_Values], contacts: frozenset[str]) -> dict[str, Any
             old = result.get(name)
             if isinstance(value, list) and isinstance(old, list):
                 result[name] = list(dict.fromkeys([*old, *value]))
-            elif old is None or (
-                winners[name].rank == source.rank and _longer(value, old)
-            ):
+            elif old is None or (winners[name].rank == source.rank and _longer(value, old)):
                 result[name], winners[name] = value, source
     # A value that describes another value comes from the same source, or it is empty.
     for name in list(result):
@@ -559,9 +555,7 @@ async def _write_records(
     )
 
 
-async def _delete_records(
-    session: AsyncSession, entity: Entity, ids: Sequence[uuid.UUID]
-) -> None:
+async def _delete_records(session: AsyncSession, entity: Entity, ids: Sequence[uuid.UUID]) -> None:
     values = {"ids": list(ids)}
     for statement in (
         "DELETE FROM core.record_keys WHERE record_id = ANY(CAST(:ids AS uuid[]))",
@@ -659,8 +653,7 @@ async def write_chunk(
     )
     await _save_decision(session, Entity.company, batch.id, chosen)
     companies = {
-        row.number: company
-        for (row, _), company in zip(with_company, chosen.records, strict=True)
+        row.number: company for (row, _), company in zip(with_company, chosen.records, strict=True)
     }
     await _save_values(
         session, cipher, schema, batch, Entity.company, chosen,

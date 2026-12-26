@@ -424,9 +424,7 @@ async def test_two_batches_at_one_time_make_one_record(kit: Kit) -> None:
 
     different = {row["primary_email"] for row in rows if "primary_email" in row}
     assert sum(count.created for count in counts) == len(different) == len(await kit.people())
-    assert len(await kit.companies()) == len(
-        {row["domain"] for row in rows if "domain" in row}
-    )
+    assert len(await kit.companies()) == len({row["domain"] for row in rows if "domain" in row})
 
 
 async def test_an_undo_removes_the_records_of_the_batch(kit: Kit) -> None:
