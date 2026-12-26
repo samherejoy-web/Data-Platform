@@ -4,6 +4,8 @@ Triggers fill it in the transaction of the change, so no writer can forget it.
 A row has no personal data. The worker deletes it after OpenSearch accepted the document.
 """
 
+import time
+
 from alembic import op
 
 revision = "0008"
@@ -20,7 +22,6 @@ _NOISE = "'{changed_at,updated_date,company_updated_date}'::text[]"
 def upgrade() -> None:
     op.execute("""
         CREATE TABLE core.index_queue (
-            -- It is also the version of the document, so an old copy never replaces a new one.
             id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
             entity text NOT NULL CHECK (entity IN ('person', 'company')),
             record_id uuid NOT NULL,
@@ -30,6 +31,10 @@ def upgrade() -> None:
             CHECK (people_after IS NULL OR entity = 'company')
         )
     """)
+    # The version of a document. The first number is the time, so that a new database never starts
+    # below the numbers of an old index.
+    op.execute(f"CREATE SEQUENCE core.index_version START WITH {time.time_ns() // 1000}")
+    op.execute("GRANT USAGE ON SEQUENCE core.index_version TO pl_app")
     op.execute("ALTER TABLE core.index_queue ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE core.index_queue FORCE ROW LEVEL SECURITY")
     op.execute(f"CREATE POLICY staff_all ON core.index_queue USING ({_STAFF})")
@@ -73,3 +78,4 @@ def downgrade() -> None:
             op.execute(f"DROP TRIGGER queue_{event} ON core.{table}")
         op.execute(f"DROP FUNCTION core.queue_{table}()")
     op.execute("DROP TABLE core.index_queue")
+    op.execute("DROP SEQUENCE core.index_version")
