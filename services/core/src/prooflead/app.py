@@ -24,6 +24,7 @@ from prooflead.logging import RequestMiddleware, configure_logging
 from prooflead.rates import routes as rates
 from prooflead.search import routes as search
 from prooflead.search.client import SearchClient
+from prooflead.search.sentence import Model
 from prooflead.search.service import Snapshots
 from prooflead.storage import S3Storage
 from prooflead.views import routes as views
@@ -71,11 +72,16 @@ def create_app(settings: Settings) -> FastAPI:
     storage = S3Storage(settings)
     client = SearchClient(settings.opensearch_url, timeout=10) if settings.opensearch_url else None
 
+    model_key = settings.model_key.get_secret_value()
+    model_http = httpx2.AsyncClient(trust_env=False) if model_key else None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
         if client is not None:
             await client.close()
+        if model_http is not None:
+            await model_http.aclose()
         await engine.dispose()
         await database.dispose()
 
@@ -86,6 +92,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.cipher = settings.cipher()
     app.state.search = client
     app.state.snapshots = Snapshots(client) if client else None
+    app.state.model_http = model_http
+    app.state.model = Model(settings.model_url, model_key, settings.model_name)
     # The last middleware runs first. So each refusal gets a request ID and a log line.
     app.add_middleware(TokenMiddleware, key=load_public_key(settings.token_public_key))
     app.add_middleware(RequestMiddleware)

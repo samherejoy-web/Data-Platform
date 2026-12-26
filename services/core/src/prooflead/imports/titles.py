@@ -272,6 +272,13 @@ def _department_table() -> dict[str, _Department]:
 
 
 _BY_WORDS = _department_table()
+
+
+def department_words() -> dict[str, tuple[str, str | None]]:
+    """The department and the sub-department for each word."""
+    return {word: (entry.name, entry.sub) for word, entry in _BY_WORDS.items()}
+
+
 _DEPARTMENT = re.compile(
     r"\b(?:" + "|".join(sorted(map(re.escape, _BY_WORDS), key=len, reverse=True)) + r")\b"
 )

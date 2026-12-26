@@ -38,7 +38,10 @@ def load_public_key(pem: str) -> Ed25519PublicKey | None:
 
 class Settings(BaseSettings):
     # hide_input_in_errors keeps secret values out of start-up errors.
-    model_config = SettingsConfigDict(env_prefix="PL_", hide_input_in_errors=True)
+    # Some fields start with "model_". Pydantic keeps this start for itself by default.
+    model_config = SettingsConfigDict(
+        env_prefix="PL_", hide_input_in_errors=True, protected_namespaces=()
+    )
 
     env: Literal["local", "test", "staging", "production"]
     # URLs can hold a password, so repr does not show them.
@@ -57,6 +60,17 @@ class Settings(BaseSettings):
     data_keys: SecretStr = SecretStr("")
     # Makes the hashes that find duplicates. A change here makes all stored hashes useless.
     hash_key: SecretStr = SecretStr("")
+
+    # The model that changes a sentence into filters. Without a key, the rules do this work.
+    model_url: str = "https://api.groq.com/openai/v1"
+    model_name: str = ""
+    model_key: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def need_a_model_name(self) -> Self:
+        if self.model_key.get_secret_value() and not self.model_name:
+            raise ValueError("Set PL_MODEL_NAME, or remove PL_MODEL_KEY")
+        return self
 
     @model_validator(mode="after")
     def need_a_public_key(self) -> Self:

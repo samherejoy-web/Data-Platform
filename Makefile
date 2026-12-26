@@ -29,10 +29,10 @@ web-role: secrets
 	docker compose up -d --wait postgres
 	docker compose exec postgres sh /docker-entrypoint-initdb.d/web-role.sh
 
-# The tests use the local PostgreSQL and storage, so this target starts them.
+# The tests use the local PostgreSQL, storage and OpenSearch, so this target starts them.
 # They make their own databases and bucket, and remove them. They need the superuser for that.
 test-core: secrets
-	docker compose up -d --wait postgres storage
+	docker compose --profile search up -d --wait postgres storage opensearch
 	app="$(call env,PL_DATABASE_URL)"; owner="$(call env,PL_MIGRATION_DATABASE_URL)"; \
 	password="$(call env,POSTGRES_PASSWORD)"; \
 	access="$(call env,PL_S3_ACCESS_KEY)"; secret="$(call env,PL_S3_SECRET_KEY)"; \

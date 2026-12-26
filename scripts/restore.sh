@@ -14,6 +14,9 @@ prod() { sh scripts/prod.sh "$@"; }
 prod up -d --wait postgres
 prod exec -T postgres pg_restore --list < "$folder/database.dump" > /dev/null
 prod stop proxy web core worker storage
+# The index is newer than the backup. The worker makes a new one from the restored records.
+prod up -d --wait opensearch
+prod exec -T opensearch curl -fsS -X DELETE 'http://127.0.0.1:9200/people*,companies*' > /dev/null
 prod exec -T postgres pg_restore -U prooflead -d postgres --clean --if-exists --create \
   --exit-on-error < "$folder/database.dump"
 prod run --rm --no-deps -T --entrypoint sh storage -c \

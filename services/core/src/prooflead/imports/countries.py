@@ -84,3 +84,13 @@ def country_code(text: str | None) -> str | None:
     if code in SUPPORTED_REGIONS:
         return code
     return _CODES.get(name)
+
+
+def country_names() -> dict[str, str]:
+    """The ISO code for each name that files use."""
+    return dict(_CODES)
+
+
+def names_of(code: str) -> list[str]:
+    """The names and the code of a country, because a record keeps the text of its source."""
+    return [*(name for name, found in _CODES.items() if found == code), code]

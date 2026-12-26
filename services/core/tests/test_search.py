@@ -21,6 +21,7 @@ from prooflead.app import create_app
 from prooflead.config import Settings
 from prooflead.search import service
 from prooflead.search.client import SearchClient
+from prooflead.search.sentence import Model
 from prooflead.search.service import Snapshots, mask
 
 kit = test_load.kit
@@ -335,3 +336,32 @@ async def test_searches_share_a_snapshot(
     found.append(await api.rows({}))
     assert time.monotonic() - start < 20
     assert found[-1]["cursor"] in {item["cursor"] for item in found[:-1]}
+
+
+async def test_a_sentence_gives_filters(index: Index, api: Api) -> None:
+    await load(index, ASHA, RAVI)
+    answer = await api.call("POST", f"{URL}/sentence", {"sentence": "CTOs in Kochi, purple"})
+    found = answer.json()
+    assert (answer.status_code, found["rest"], found["by"]) == (200, ["purple"], "rules")
+    rows = await api.rows({"filters": found["filters"], "columns": ["full_name"]})
+    assert [row["values"]["full_name"] for row in rows["rows"]] == ["Ravi Nair"]
+    assert (await api.call("POST", f"{URL}/sentence", {"sentence": " "})).status_code == 422
+    assert (await api.call("POST", f"{URL}/sentence", {"sentence": "x" * 501})).status_code == 422
+
+
+async def test_the_rules_take_over_from_the_model(index: Index, api: Api) -> None:
+    content = json.dumps({"filters": {"all": [rule("city", "is", "Agra")]}})
+    replies = [
+        httpx2.Response(500),
+        httpx2.Response(200, json={"choices": [{"message": {"content": content}}]}),
+    ]
+    api.app.state.model_http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda _: replies.pop(0))
+    )
+    api.app.state.model = Model("https://model.example", "k", "n")
+    seen = [
+        (await api.call("POST", f"{URL}/sentence", {"sentence": "CTOs"})).json() for _ in range(2)
+    ]
+    await api.app.state.model_http.aclose()
+    assert [item["by"] for item in seen] == ["rules", "model"]
+    assert seen[1]["filters"]["all"][0]["values"] == ["Agra"]

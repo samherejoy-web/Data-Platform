@@ -15,6 +15,7 @@ from prooflead.errors import ApiError
 from prooflead.fields.models import Entity
 from prooflead.search.client import SearchDown, SearchRefused
 from prooflead.search.filters import Group, rules
+from prooflead.search.sentence import Parsed, SentenceBody, ask_model, parse
 from prooflead.search.service import (
     CountsBody,
     Search,
@@ -75,6 +76,21 @@ async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
 @router.get("/fields")
 async def list_fields(entity: Entity, session: Session) -> list[SearchField]:
     return [field_out(field) for field in await usable_fields(session, entity)]
+
+
+@router.post("/sentence")
+async def read_sentence(
+    entity: Entity, body: SentenceBody, request: Request, ctx: Context
+) -> Parsed:
+    """The filters of a sentence. It does not search, so that the customer can change them first."""
+    state = request.app.state
+    # The model can need some seconds, so no transaction stays open for it.
+    async with state.database.session(ctx) as session:
+        fields = await usable_fields(session, entity)
+    found = None
+    if state.model_http is not None:
+        found = await ask_model(state.model_http, state.model, body.sentence, fields)
+    return found or parse(body.sentence, fields, entity)
 
 
 @router.post("")

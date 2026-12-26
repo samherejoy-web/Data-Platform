@@ -1,5 +1,5 @@
 // Usage: node stack-check.mjs [WEB_URL] [MAIL_URL]. Signs up, confirms, signs in and calls the core service.
-// With STAFF_COMMAND, it also gives the new person a staff role, and imports and undoes a file.
+// With STAFF_COMMAND, it also gives the new person a staff role, and imports, finds and undoes a file.
 import { execSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 const web = process.argv[2] ?? 'http://localhost:3000';
@@ -83,8 +83,23 @@ const importFile = async () => {
   await step('dry-run'); await until('ready', 'failed');
   await step('start'); now = await until('done', 'failed');
   check('import counts', now?.status === 'done' && now.counts.created === 2 && now.counts.merged === 1, JSON.stringify(now?.counts));
+  // The worker copies the records to the search. An undo removes them there too.
+  const found = async (wanted) => {
+    const filters = { all: [{ field: 'import_batch', op: 'is', values: [r.json?.id ?? now.id] }] };
+    let answer;
+    for (let i = 0; i < 60; i++) {
+      answer = await call('/api/core/v1/search/person', { method: 'POST', headers: { 'x-account-id': team.id }, body: { filters, columns: ['full_name', 'primary_email'] } });
+      if (answer.json?.total === wanted) break; await new Promise((d) => setTimeout(d, 1000));
+    }
+    return answer;
+  };
+  let search = await found(2);
+  check('the search finds the records', search.json?.rows?.length === 2, `${search.status} ${search.text.slice(0, 200)}`);
+  check('the search hides the emails', search.status === 200 && !search.text.includes(id), 'an email is visible');
   await step('undo', { reason: 'The check is complete' }); now = await until('undone', 'failed');
   check('import undone', now?.status === 'undone', now?.status);
+  search = await found(0);
+  check('the search does not find them after the undo', search.json?.total === 0, search.text.slice(0, 200));
 };
 if (process.env.STAFF_COMMAND) await importFile();
 process.exit(failed ? 1 : 0);

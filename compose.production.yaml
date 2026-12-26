@@ -50,16 +50,30 @@ services:
   migrate:
     logging: *logging
 
+  # The index of the search. The worker can make it again from the database at any time.
+  opensearch:
+    <<: *service
+    profiles: !reset []
+    ports: !reset []
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-1g} -Xmx${OPENSEARCH_HEAP:-1g}
+    # Two times the heap, because the files of the index also need memory.
+    mem_limit: ${OPENSEARCH_MEMORY:-2g}
+
   core:
     <<: *service
     ports: !reset []
     environment:
       PL_ENV: production
+      PL_OPENSEARCH_URL: http://opensearch:9200
+    depends_on:
+      opensearch: {condition: service_healthy}
 
   worker:
     <<: *service
     environment:
       PL_ENV: production
+      PL_OPENSEARCH_URL: http://opensearch:9200
 
   # Production sends real mail, so the mail catcher does not start.
   mail:
