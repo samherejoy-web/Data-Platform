@@ -131,10 +131,12 @@ export const Search = ({ teamId }: { teamId: string }) => {
         startSearch(found.state);
         setMissing(found.missing);
         setDraft(null);
+        // An open dialog has the number of a filter that is not there now.
+        setEditing(null);
         setView(next);
         setAddress(next.id);
       } catch (problem) {
-        toast.error(textOf(problem));
+        if (turn.current === mine) toast.error(textOf(problem));
       }
     },
     [teamId, setAddress, startSearch]

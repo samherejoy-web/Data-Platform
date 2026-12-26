@@ -103,7 +103,7 @@ export const startState = (entity: Entity): SearchState => ({
 });
 
 const WHOLE = /^-?\d{1,18}$/;
-const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const DECIMAL = /^-?\d{1,18}(\.\d{1,18})?$/;
 const isDay = (value: string) => {
   const day = new Date(`${value}T00:00:00Z`);
   return (
