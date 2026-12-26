@@ -43,8 +43,8 @@ r = await call('/api/brand'); check('brand from the core service', r.json?.data?
 r = await call(`/teams/${team?.slug}/settings`); check('team page', r.status === 200, r.status);
 
 // Codes of an authenticator app: RFC 6238 with SHA-1, 6 digits and 30 seconds.
-const codeOf = (address) => {
-  const bits = [...new URL(address).searchParams.get('secret')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+const codeOf = (key) => {
+  const bits = [...key].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
   const secret = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
   const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
   const digest = createHmac('sha1', secret).update(counter).digest();
@@ -56,9 +56,10 @@ const importFile = async () => {
   r = await call('/api/auth/login', { method: 'POST', body: { email, password } });
   cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
   r = await call('/api/staff/second-factor/start', { method: 'POST', body: { password } });
-  const address = Object.values(r.json?.data ?? {}).find((value) => String(value).startsWith('otpauth:'));
-  check('second factor starts', !!address, r.status);
-  r = await call('/api/staff/second-factor/confirm', { method: 'POST', body: { code: codeOf(address) } });
+  const key = r.json?.data?.secret;
+  check('second factor starts', !!key, r.status);
+  if (!key) return;
+  r = await call('/api/staff/second-factor/confirm', { method: 'POST', body: { code: codeOf(key) } });
   check('second factor confirmed', r.status === 200, `${r.status} ${r.text}`);
   // The confirmation can change the session.
   const changed = r.headers.getSetCookie().map((c) => c.split(';')[0]); if (changed.length) cookie = changed.join('; ');
