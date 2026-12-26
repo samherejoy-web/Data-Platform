@@ -81,7 +81,7 @@ The zip file has `manifest.json` and the parts `NAME/00001.csv.gz`. Each part is
 |---|---|
 | Number | `1250.5`, without an exponent and without zeros at the end |
 | Date, or a date with the time 00:00 | `2026-12-24` |
-| Date with a time | `2026-12-24T09:30:00` |
+| Date with a time | `2026-12-24 09:30:00` |
 | Yes/No, bit | `true` or `false` |
 | Access hyperlink | only the address |
 | Empty value | empty |

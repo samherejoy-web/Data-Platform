@@ -197,7 +197,7 @@ class SqlServerTest {
                 List.of(values, empty)));
         Run run = run("dbo.T");
         assertEquals(0, run.code(), run.output());
-        assertEquals(List.of(List.of("1", "true", "2026-12-24", "2026-12-24T09:30:00", "2026-12-24T09:30:00+05:30",
+        assertEquals(List.of(List.of("1", "true", "2026-12-24", "2026-12-24 09:30:00", "2026-12-24 09:30:00+05:30",
                 "1250.5", "0.1", "9876543210", "6F9619FF-8B86-D011-B42D-00C04FC964FF", "Zoë, \"1\"\nb"),
                 List.of("2", "", "", "", "", "", "", "", "", "")), ZipFiles.rows(out, "dbo.T"));
         assertTrue(run.output().contains("photo") && run.output().contains("place"), run.output());

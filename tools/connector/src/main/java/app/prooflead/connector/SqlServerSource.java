@@ -12,7 +12,6 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -270,7 +269,7 @@ final class SqlServerSource implements Source {
             }
             case "datetimeoffset" -> {
                 OffsetDateTime value = row.getObject(position, OffsetDateTime.class);
-                yield value == null ? null : DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value);
+                yield value == null ? null : Values.dateTime(value);
             }
             default -> row.getString(position);
         };

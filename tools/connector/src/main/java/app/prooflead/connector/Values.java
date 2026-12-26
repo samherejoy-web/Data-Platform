@@ -3,10 +3,17 @@ package app.prooflead.connector;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.util.Locale;
 
-/** The text form of each value. Access and SQL Server give the same form. */
+/** The text form of each value. It is the same form as in {@code imports/readers.py} on the server. */
 final class Values {
+    private static final DateTimeFormatter DATE_TIME = new DateTimeFormatterBuilder()
+            .append(DateTimeFormatter.ISO_LOCAL_DATE).appendLiteral(' ').append(DateTimeFormatter.ISO_LOCAL_TIME)
+            .toFormatter(Locale.ROOT);
+
     private Values() {}
 
     /** No exponent, and no zeros after the last digit. So a phone number in a number column stays complete. */
@@ -26,6 +33,10 @@ final class Values {
     static String dateTime(LocalDateTime value) {
         return value.toLocalTime().equals(LocalTime.MIDNIGHT)
                 ? value.toLocalDate().toString()
-                : DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(value);
+                : DATE_TIME.format(value);
+    }
+
+    static String dateTime(OffsetDateTime value) {
+        return DATE_TIME.format(value) + DateTimeFormatter.ofPattern("xxx", Locale.ROOT).format(value);
     }
 }

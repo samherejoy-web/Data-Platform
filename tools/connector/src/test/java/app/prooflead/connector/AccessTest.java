@@ -69,7 +69,7 @@ class AccessTest {
                 List.of("ID", "Full Name", "Notes", "Joined", "Salary", "Rate", "Phone", "Active", "Site"),
                 List.of("1", "Zoë Müller", "line 1\r\nline \"2\", end", "2026-12-24", "1250.5", "0.125",
                         "2025550143", "true", "https://www.linkedin.com/in/zoe"),
-                List.of("2", "अनिता शर्मा 😀", "", "2026-01-02T03:04:05", "-3", "1000", "1.5", "false",
+                List.of("2", "अनिता शर्मा 😀", "", "2026-01-02 03:04:05", "-3", "1000", "1.5", "false",
                         "plain.example"),
                 List.of("3", "", "", "", "", "", "", "false", "")), ZipFiles.parse(text));
         assertEquals("{\"format\": 1, \"tables\": [{\"name\": \"People\", \"parts\": [\"People/00001.csv.gz\"], "
