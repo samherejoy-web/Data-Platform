@@ -216,6 +216,20 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
     )
 
 
+async def clear_records(urls: DatabaseUrls) -> None:
+    """Empties the tables of the records. Only the tests that use them need this.
+
+    These tables have many partitions, so TRUNCATE is slow. A DELETE of few rows is fast.
+    """
+    await run_as(
+        urls.superuser,
+        "DELETE FROM core.company_closure",
+        "DELETE FROM core.record_keys",
+        "DELETE FROM core.people",
+        "DELETE FROM core.companies",
+    )
+
+
 @pytest.fixture
 def database_urls(migrated_database: DatabaseUrls) -> DatabaseUrls:
     """The migrated database without the rows of an earlier test."""

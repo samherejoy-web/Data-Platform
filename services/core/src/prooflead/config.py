@@ -1,5 +1,6 @@
 """Settings from environment variables with the prefix PL_."""
 
+import re
 from typing import Literal, Self
 from urllib.parse import unquote, urlsplit
 
@@ -8,6 +9,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from prooflead.crypto import ContactCipher, read_keys
 
 # The secrets in .env.example. They are public, so only local and test can use them.
 EXAMPLE_SECRETS = frozenset(
@@ -50,6 +53,10 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr
     # Checks the tokens of the web app. Without it, no token passes.
     token_public_key: str = ""
+    # The keys for contact values, for example "1:HEX". The highest number is for new values.
+    data_keys: SecretStr = SecretStr("")
+    # Makes the hashes that find duplicates. A change here makes all stored hashes useless.
+    hash_key: SecretStr = SecretStr("")
 
     @model_validator(mode="after")
     def need_a_public_key(self) -> Self:
@@ -58,6 +65,29 @@ class Settings(BaseSettings):
         if needed and load_public_key(self.token_public_key) is None:
             raise ValueError("Set PL_TOKEN_PUBLIC_KEY to an Ed25519 public key in PEM format")
         return self
+
+    @model_validator(mode="after")
+    def need_contact_keys(self) -> Self:
+        # Local work and tests can have no keys. Then the import does not work.
+        given = self.data_keys.get_secret_value() or self.hash_key.get_secret_value()
+        if self.env in ("local", "test") and not given:
+            return self
+        try:
+            read_keys(self.data_keys.get_secret_value())
+        except ValueError as error:
+            raise ValueError(f"PL_DATA_KEYS: {error}") from None
+        if not re.fullmatch("[0-9a-fA-F]{64}", self.hash_key.get_secret_value()):
+            raise ValueError("Set PL_HASH_KEY to 64 hexadecimal digits")
+        return self
+
+    def cipher(self) -> ContactCipher | None:
+        """None if the settings have no keys. This is possible only for local work and tests."""
+        if not self.hash_key.get_secret_value():
+            return None
+        return ContactCipher(
+            read_keys(self.data_keys.get_secret_value()),
+            bytes.fromhex(self.hash_key.get_secret_value()),
+        )
 
     @model_validator(mode="after")
     def reject_public_secrets(self) -> Self:

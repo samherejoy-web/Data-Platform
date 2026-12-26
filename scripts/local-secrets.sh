@@ -33,6 +33,12 @@ one_line() { awk '{ printf "%s%s", separator, $0; separator = "\\n" }'; }
 [ -n "$(value NEXTAUTH_SECRET)" ] ||
   put NEXTAUTH_SECRET "$(openssl rand -base64 32)"
 
+[ -n "$(value PL_DATA_KEYS)" ] ||
+  put PL_DATA_KEYS "1:$(openssl rand -hex 32)"
+
+[ -n "$(value PL_HASH_KEY)" ] ||
+  put PL_HASH_KEY "$(openssl rand -hex 32)"
+
 [ -n "$(value PL_TOTP_KEY)" ] ||
   put PL_TOTP_KEY "$(openssl rand -hex 32)"
 
