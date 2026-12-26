@@ -326,7 +326,7 @@ async def hold(session: AsyncSession, account: str, credits: int, key: str, user
     _check_amount(credits)
     now = await lock_account(session, account)
     digest = request_hash(credits=credits, user=user)
-    values = {"account": account, "key": key}
+    values: dict[str, Any] = {"account": account, "key": key}
     if row := (await session.execute(_REPLAY_HOLD, values)).one_or_none():
         if row.request_hash != digest:
             raise key_reused()

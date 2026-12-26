@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead import worker
 from prooflead.credits import service
 from prooflead.credits.changes import run_due
 from prooflead.credits.models import Source
@@ -508,3 +509,24 @@ async def test_the_worker_ends_the_lots_of_all_accounts(database: Database, cloc
     count = text("SELECT count(*), sum(credits) FROM core.credit_ledger WHERE kind = 'expire'")
     async with database.session(FINANCE) as session:
         assert tuple((await session.execute(count)).one()) == (5, -50)
+
+
+async def test_the_worker_continues_after_a_fault(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    third = asyncio.Event()
+
+    async def fail(database: Database) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            third.set()
+        raise RuntimeError
+
+    monkeypatch.setattr(worker, "run_due", fail)
+    monkeypatch.setattr(worker, "CREDIT_SECONDS", 0)
+    task = asyncio.create_task(worker.settle_credits(database))
+    async with asyncio.timeout(5):
+        await third.wait()
+    task.cancel()

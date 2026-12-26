@@ -95,7 +95,7 @@ async def _audit(
         ctx,
         f"credits.{action}",
         f"account:{after.account_id}",
-        before and before.audit(),
+        before.audit() if before else None,
         after.audit(),
         after.reason,
     )
