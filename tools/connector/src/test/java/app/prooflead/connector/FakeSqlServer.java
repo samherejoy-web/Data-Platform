@@ -10,6 +10,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -133,7 +134,7 @@ final class FakeSqlServer implements Driver {
     }
 
     private static List<Object> row(Object... values) {
-        return new ArrayList<>(java.util.Arrays.asList(values));
+        return new ArrayList<>(Arrays.asList(values));
     }
 
     private List<List<Object>> data(String sql, List<Object> values) throws SQLException {
@@ -158,8 +159,7 @@ final class FakeSqlServer implements Driver {
         }
         List<Integer> selected = names(matcher.group(2)).stream().map(all::indexOf).toList();
         int top = matcher.group(1) == null ? Integer.MAX_VALUE : Integer.parseInt(matcher.group(1));
-        return rows.stream().limit(top).map(row -> selected.stream().map(row::get).toList()).map(List::copyOf)
-                .toList();
+        return rows.stream().limit(top).map(row -> selected.stream().map(row::get).toList()).toList();
     }
 
     private static int compare(Object left, Object right) {

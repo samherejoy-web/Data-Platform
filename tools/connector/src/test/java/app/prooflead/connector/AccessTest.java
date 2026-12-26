@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,7 +28,7 @@ class AccessTest {
 
     private Path people(FileFormat format, String name) throws IOException {
         Path file = dir.resolve(name);
-        try (Database db = new DatabaseBuilder(file).withFileFormat(format).create()) {
+        try (Database db = DatabaseBuilder.newDatabase(file).withFileFormat(format).create()) {
             Table table = new TableBuilder("People")
                     .addColumn(new ColumnBuilder("ID", DataType.LONG))
                     .addColumn(new ColumnBuilder("Full Name", DataType.TEXT))
@@ -93,7 +94,7 @@ class AccessTest {
     @Test
     void aLinkedTableIsSkippedWithAMessage() throws IOException {
         Path file = people(FileFormat.V2010, "a.accdb");
-        try (Database db = new DatabaseBuilder(file).open()) {
+        try (Database db = DatabaseBuilder.newDatabase(file).open()) {
             db.createLinkedTable("Far", dir.resolve("absent.accdb").toString(), "People");
         }
         Path zip = dir.resolve("a.zip");
@@ -143,8 +144,8 @@ class AccessTest {
     @Test
     void onlyTheSelectedTablesAreRead() throws IOException {
         Path file = dir.resolve("a.accdb");
-        try (Database db = new DatabaseBuilder(file).withFileFormat(FileFormat.V2010).create()) {
-            for (String name : List.of("One", "Two", "Three")) {
+        try (Database db = DatabaseBuilder.newDatabase(file).withFileFormat(FileFormat.V2010).create()) {
+            for (String name : List.of("One", "Two", "Three", "~TMPCLP1")) {
                 new TableBuilder(name).addColumn(new ColumnBuilder("A", DataType.TEXT)).toTable(db);
             }
         }
@@ -153,6 +154,11 @@ class AccessTest {
                 "--table", "three", "--table", "One").code());
         assertEquals(List.of("manifest.json", "Three/00001.csv.gz", "One/00001.csv.gz"), ZipFiles.names(zip));
         assertEquals("A\r\n", ZipFiles.text(zip, "One/00001.csv.gz"));
+
+        Path all = dir.resolve("all.zip");
+        assertEquals(0, Run.of(null, 100, "access", file.toString(), "--out", all.toString()).code());
+        assertEquals(Set.of("manifest.json", "One/00001.csv.gz", "Two/00001.csv.gz", "Three/00001.csv.gz"),
+                Set.copyOf(ZipFiles.names(all)));
 
         Run run = Run.of(null, 100, "access", file.toString(), "--out", dir.resolve("b.zip").toString(),
                 "--table", "Four");

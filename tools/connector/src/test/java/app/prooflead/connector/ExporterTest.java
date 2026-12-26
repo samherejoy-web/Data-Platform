@@ -212,7 +212,7 @@ class ExporterTest {
     @Test
     void anAccessFileContinuesAtTheCorrectRow() throws Exception {
         Path file = dir.resolve("a.accdb");
-        try (Database db = new DatabaseBuilder(file).withFileFormat(FileFormat.V2010).create()) {
+        try (Database db = DatabaseBuilder.newDatabase(file).withFileFormat(FileFormat.V2010).create()) {
             Table table = new TableBuilder("T").addColumn(new ColumnBuilder("A", DataType.LONG)).toTable(db);
             for (int i = 0; i < 50; i++) {
                 table.addRow(i);
