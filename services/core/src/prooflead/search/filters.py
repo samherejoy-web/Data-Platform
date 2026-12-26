@@ -122,15 +122,21 @@ def operators(field: FieldDef) -> tuple[Op, ...]:
 # The index splits a text into words. Each Chinese or Japanese character is one word there, and
 # also most symbols. This count is never too low.
 _WORD = re.compile(r"[\u2e80-\u30ff\u31c0-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]|\w|\S")
-_LETTERS = re.compile(r"[^\W\u2e80-\u30ff\u31c0-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]+")
+# The vowel signs of the scripts of India and South-East Asia are a part of their word.
+_LETTERS = re.compile(
+    r"(?:[^\W\u2e80-\u30ff\u31c0-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]"
+    r"|[\u0300-\u036f\u0900-\u0963\u0966-\u0eff])+"
+)
 
 
 def _clauses(rule: Rule) -> int:
     """The number of parts that the rule makes in the query."""
+    extra = int(rule.exclude) + int(rule.op == Op.unknown)
     if rule.op not in (Op.contains, Op.phrase):
-        return max(len(rule.values), 1) if rule.match == "all" or rule.op != Op.is_ else 1
+        one = rule.op == Op.is_ and rule.match == "any"
+        return extra + (1 if one else max(len(rule.values), 1))
     words = sum(len(_WORD.findall(_LETTERS.sub("a", value))) for value in rule.values)
-    return words * (len(ANYWHERE_FIELDS) if rule.field == ANYWHERE else 1)
+    return extra + words * (len(ANYWHERE_FIELDS) if rule.field == ANYWHERE else 1)
 
 
 def _whole(value: str) -> bool:
@@ -221,7 +227,7 @@ def problems(
             return {place: f"There can be {MAX_VALUES} values."}
         if parts > MAX_ALL_PARTS:
             return {place: f"There can be {MAX_ALL_PARTS} text values."}
-        if sum(_clauses(rule) for rule in found) > MAX_CLAUSES:
+        if _groups(tree) + sum(_clauses(rule) for rule in found) > MAX_CLAUSES:
             return {place: "The filters have too many words. Remove some words."}
     if level > MAX_LEVELS:
         return {place: f"There can be {MAX_LEVELS} levels."}

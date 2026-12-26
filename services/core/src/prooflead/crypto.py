@@ -39,6 +39,10 @@ class ContactCipher:
         nonce = os.urandom(_NONCE_BYTES)
         return header + nonce + self._ciphers[self._current].encrypt(nonce, value.encode(), header)
 
+    def is_current(self, data: bytes) -> bool:
+        """False if an older key made this value."""
+        return data[1:_HEADER_BYTES] == self._current.to_bytes(2)
+
     def open(self, data: bytes) -> str:
         header, rest = data[:_HEADER_BYTES], data[_HEADER_BYTES:]
         if len(header) != _HEADER_BYTES or header[0] != _VERSION:

@@ -64,3 +64,12 @@ def test_a_bad_key_line_is_an_error_without_the_value(line: str) -> None:
     with pytest.raises(ValueError, match="number:64 hexadecimal digits") as raised:
         read_keys(line)
     assert "zz" not in str(raised.value)
+
+
+def test_a_value_of_an_old_key_is_not_current() -> None:
+    old = ContactCipher({1: bytes(32)}, bytes(32))
+    new = ContactCipher({1: bytes(32), 2: bytes(range(32))}, bytes(32))
+    sealed = old.seal("x")
+    assert old.is_current(sealed)
+    assert not new.is_current(sealed)
+    assert new.is_current(new.seal("x"))

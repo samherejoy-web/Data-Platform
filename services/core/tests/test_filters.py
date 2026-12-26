@@ -114,6 +114,15 @@ def test_the_number_of_words() -> None:
     assert check(rule("title", "is", *["a b c d"] * 5000)) == {}
 
 
+def test_an_excluded_filter_is_one_more_part() -> None:
+    many = [rule("title", "contains", "a b c d e", exclude=True) for _ in range(180)]
+    assert list(check(*many)) == ["filters"]
+
+
+def test_a_hindi_word_is_one_word() -> None:
+    assert check(rule("anywhere", "contains", "\u0915\u0940\u092e\u0924 " * 85)) == {}
+
+
 def test_the_number_of_groups() -> None:
     assert check(*[{"any": []}] * 100) == {}
     assert list(check(*[{"any": []}] * 101)) == ["filters"]

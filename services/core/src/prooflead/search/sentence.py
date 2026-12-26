@@ -490,14 +490,25 @@ Fields: """
 
 
 _EMAIL = re.compile(r"[^\s,;<>()]+@[^\s,;<>()]+")
-_PHONE = re.compile(
-    r"\+\d[\d\s().-]{6,}\d|(?<!\d)\(?\d{3,5}\)?[\s.-]\d{3}[\s.-]?\d{2,5}(?!\d)|\b\d{10,}\b"
-)
+_DIGITS = re.compile(r"(?<![\w.])[+(]?\d[\d ().-]*\d")
+_AMOUNT = re.compile(r"\d+(?:-\d+)?|\d{1,3}(?: \d{3})+")
+_BEFORE_AMOUNT = re.compile(r"\b(?:revenue|turnover|funding|sales|raised)\b\D{0,25}$", re.I)
+_AFTER_AMOUNT = re.compile(r"\s*(?:employees|people|staff|workers|persons)\b", re.I)
 
 
 def _without_contacts(sentence: str) -> str:
     """An email address or a phone number must not go to a different company."""
-    return _PHONE.sub("[phone]", _EMAIL.sub("[email]", sentence))
+
+    def phone(match: re.Match[str]) -> str:
+        digits = sum(char.isdigit() for char in match[0])
+        if match[0][0] == "+":
+            return "[phone]" if digits >= 8 else match[0]
+        text, start, end = match.string, match.start(), match.end()
+        near = _BEFORE_AMOUNT.search(text[:start]) or _AFTER_AMOUNT.match(text[end:])
+        amount = near and _AMOUNT.fullmatch(match[0])
+        return "[phone]" if 10 <= digits and not amount else match[0]
+
+    return _DIGITS.sub(phone, _EMAIL.sub("[email]", sentence))
 
 
 async def ask_model(

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { StaffRole, Role as TeamRole } from '@prisma/client';
 import { SignJWT, importPKCS8 } from 'jose';
+import { prisma } from '@/lib/prisma';
 
 const LIFETIME_SECONDS = 60;
 
@@ -20,6 +21,15 @@ export const checkSigningKey = async () => {
   await (key ??= loadKey());
 };
 
+// True if there is no second superadmin who could approve a change. The core service then permits
+// a delay in place of the second person. Read it for each token, because it can change.
+const isSoleSuperadmin = async (staff: StaffRole | null, mfa: boolean) =>
+  staff === 'superadmin' &&
+  mfa &&
+  (await prisma.staffMember.count({
+    where: { role: 'superadmin', disabledAt: null },
+  })) === 1;
+
 // Signs one token for one call to the core service. Never send it to the browser.
 export const mintCoreToken = async (input: {
   userId: string;
@@ -36,6 +46,7 @@ export const mintCoreToken = async (input: {
     role: input.role?.toLowerCase() ?? null,
     staff: input.staff,
     mfa: input.mfa,
+    sole: await isSoleSuperadmin(input.staff, input.mfa),
   })
     .setProtectedHeader({ alg: 'EdDSA' })
     .setIssuer('prooflead-web')

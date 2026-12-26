@@ -118,6 +118,11 @@ class PlanVersionOut(BaseModel):
     created_at: datetime
 
 
+class PlanVersionPage(BaseModel):
+    rows: list[PlanVersionOut]
+    next_before: int | None
+
+
 class AccountStatus(StrEnum):
     pending = "pending"
     approved = "approved"
