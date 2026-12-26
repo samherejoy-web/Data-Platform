@@ -32,7 +32,7 @@ files.forEach((file) => {
     return;
   }
   // Only staff see these pages, and their texts are in English.
-  if (file.parentPath.endsWith(path.join('components', 'admin'))) {
+  if (path.join(file.parentPath, '/').includes('components/admin/')) {
     return;
   }
 
