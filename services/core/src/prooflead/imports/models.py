@@ -145,8 +145,19 @@ class ColumnOut(BaseModel):
     choices: list[str]
 
 
+class FieldOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    key: str
+    label: str
+    entity: str
+    type: str
+
+
 class BatchDetail(BatchOut):
     columns: list[ColumnOut]
+    # The fields that a column can fill. The list is empty before the server read the file.
+    fields: list[FieldOut]
     mapping: list[MapItem]
     # The place, for example "column 3", and the problem.
     problems: dict[str, str]

@@ -56,6 +56,14 @@ export const uploadAsset = (file: File): Promise<{ key: string }> =>
     body: file,
   });
 
+/** Sends one part of a file. The body is the part itself. */
+export const uploadPart = (path: string, part: Blob): Promise<undefined> =>
+  send(`${CORE}${path}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: part,
+  });
+
 /** Calls a staff route of the web app. */
 export const staffData = async <T>(path: string): Promise<T> =>
   (await send(`/api/staff${path}`)).data;

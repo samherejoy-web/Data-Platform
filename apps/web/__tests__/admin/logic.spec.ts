@@ -13,8 +13,11 @@ import { RequestError } from '@/lib/admin/request';
 
 describe('the navigation', () => {
   it.each([
-    ['superadmin', ['Overview', 'Fields', 'Rates', 'Brand', 'Audit']],
-    ['operations', ['Overview', 'Fields']],
+    [
+      'superadmin',
+      ['Overview', 'Fields', 'Imports', 'Rates', 'Brand', 'Audit'],
+    ],
+    ['operations', ['Overview', 'Fields', 'Imports']],
     ['finance', ['Overview', 'Rates']],
     ['compliance', ['Overview', 'Audit']],
     ['support', ['Overview']],

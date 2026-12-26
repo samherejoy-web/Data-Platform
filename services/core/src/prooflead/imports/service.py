@@ -36,6 +36,7 @@ from prooflead.imports.models import (
     BatchDetail,
     BatchOut,
     ColumnOut,
+    FieldOut,
     Status,
 )
 from prooflead.imports.readers import BadFile, open_tables
@@ -148,14 +149,16 @@ class ImportService:
     async def detail(self, batch_id: uuid.UUID) -> BatchDetail:
         batch = await self._get(batch_id)
         examples = self._examples(batch)
+        fields = await map_fields(self._session) if batch.columns else []
         return BatchDetail(
             **BatchOut.model_validate(batch).model_dump(),
             columns=[
                 ColumnOut(**column, examples=examples.get(str(column["position"]), []))
                 for column in batch.columns
             ],
+            fields=[FieldOut.model_validate(field) for field in fields],
             mapping=self._mapping(batch),
-            problems=await self._problems(batch),
+            problems=self._problems(batch, fields),
             dry_run_current=batch.dry_version == batch.mapping_version,
         )
 
@@ -228,14 +231,14 @@ class ImportService:
     def _mapping(batch: Batch) -> list[MapItem]:
         return [MapItem.model_validate(item) for item in batch.mapping]
 
-    async def _problems(self, batch: Batch) -> dict[str, str]:
+    def _problems(self, batch: Batch, fields: Sequence[MapField]) -> dict[str, str]:
         if not batch.columns:
             return {}
         headers = [column["header"] for column in batch.columns]
-        return problems(self._mapping(batch), headers, await map_fields(self._session))
+        return problems(self._mapping(batch), headers, fields)
 
     async def _refuse_problems(self, batch: Batch) -> None:
-        if found := await self._problems(batch):
+        if found := self._problems(batch, await map_fields(self._session)):
             message = "Correct the mapping first."
             raise ApiError(422, "mapping_problems", message, found)
 

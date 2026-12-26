@@ -8,6 +8,7 @@ import type { BrandOverview } from '@/lib/admin/brand';
 import { useCore } from '@/lib/admin/data';
 import type { FieldRow } from '@/lib/admin/fields';
 import { showNumber, showTime } from '@/lib/admin/format';
+import type { Batch } from '@/lib/admin/imports';
 import { type RateVersion, stateOfVersions } from '@/lib/admin/rates';
 import { AdminPage } from './AdminPage';
 
@@ -29,6 +30,16 @@ const states: Record<string, ReactNode> = {
     <State<FieldRow[]>
       path="/fields"
       text={(fields) => `${showNumber(fields.length)} active fields`}
+    />
+  ),
+  '/admin/imports': (
+    <State<Batch[]>
+      path="/imports"
+      text={(batches) =>
+        batches.length
+          ? `Last import: ${showTime(batches[0].created_at)}`
+          : 'No imports yet'
+      }
     />
   ),
   '/admin/rates': (

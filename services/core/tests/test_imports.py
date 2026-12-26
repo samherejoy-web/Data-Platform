@@ -378,3 +378,20 @@ def test_the_list_shows_no_examples(
 
     assert [batch["status"] for batch in batches] == ["mapping"]
     assert "asha" not in json.dumps(batches)
+
+
+def test_the_detail_lists_the_fields_that_a_file_can_fill(
+    api: TestClient, profiled: Callable[..., dict[str, Any]]
+) -> None:
+    assert read(api, create(api))["fields"] == []
+
+    fields = {field["key"]: field for field in profiled()["fields"]}
+
+    assert fields["first_name"] == {
+        "key": "first_name",
+        "label": "First name",
+        "entity": "person",
+        "type": "keyword",
+    }
+    # The system writes this field.
+    assert "source_name" not in fields
