@@ -14,6 +14,7 @@ import {
   startState,
   toFilters,
   toView,
+  valueFault,
 } from '@/lib/search/state';
 
 const field = (key: string, more: Partial<SearchField> = {}): SearchField => ({
@@ -168,5 +169,58 @@ describe('a saved view', () => {
     expect(
       fromView({ filters: broken, columns: ['city'] }, fields).state.columns
     ).toEqual([column('city')]);
+  });
+
+  it('drops the filters that are not complete, and gives the others a full form', () => {
+    const tree = {
+      all: [
+        { field: 'city', op: 'known' },
+        { field: 'city', op: 'is' },
+        { field: 'city', op: 'is', values: 'Pune' },
+        { field: 'city', op: 'starts_with', values: ['P'] },
+        { field: 7, op: 'is', values: ['x'] },
+        null,
+        { all: 'x' },
+        { any: [city, { field: 'city', op: 'is', values: [null] }] },
+      ],
+    };
+    const sort = [{ field: 'city', more: 1 }];
+    const { state: found, missing } = fromView(
+      { filters: { tree, sort } as never, columns: ['city'] },
+      fields
+    );
+    expect(found.filters).toEqual([{ ...city, op: 'known', values: [] }]);
+    // The person sees that the search does not use some filters.
+    expect(missing).toEqual(['city', '?']);
+    expect(found.sort).toEqual([{ field: 'city', descending: false }]);
+    for (const bad of [null, [], 'x', 3])
+      expect(
+        fromView({ filters: { tree: bad }, columns: ['city'] }, fields).state
+          .filters
+      ).toEqual([]);
+  });
+});
+
+describe('the values of a filter', () => {
+  it('must have the form of the field', () => {
+    expect(valueFault('integer', 'is', ['200', '-3'])).toBeNull();
+    expect(valueFault('integer', 'is', ['200', '1,000'])).toBe('number');
+    expect(valueFault('integer', 'is', ['1.5'])).toBe('number');
+    expect(valueFault('decimal', 'between', ['1.5', ''])).toBeNull();
+    expect(valueFault('decimal', 'is', ['1e'])).toBe('number');
+    expect(valueFault('date', 'is', ['2026-12-26'])).toBeNull();
+    expect(valueFault('date', 'is', ['26/12/2026'])).toBe('date');
+    expect(valueFault('date', 'is', ['2026-02-30'])).toBe('date');
+    expect(valueFault('text', 'is', ['1,000'])).toBeNull();
+    expect(valueFault(undefined, 'contains', ['1,000'])).toBeNull();
+  });
+
+  it('must be a range from low to high', () => {
+    expect(valueFault('integer', 'between', ['1000', '200'])).toBe('range');
+    expect(valueFault('integer', 'between', ['200', '1000'])).toBeNull();
+    expect(valueFault('integer', 'between', ['', '200'])).toBeNull();
+    expect(valueFault('date', 'between', ['2026-02-01', '2026-01-01'])).toBe(
+      'range'
+    );
   });
 });

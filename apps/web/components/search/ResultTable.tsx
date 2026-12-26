@@ -1,7 +1,7 @@
 import { GlobeAltIcon } from '@heroicons/react/24/outline';
 import cn from 'classnames';
 import { useTranslation } from 'next-i18next';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { PageState } from '@/components/ui/page-state';
 import type { SearchRow } from '@/lib/search/api';
 import {
@@ -50,6 +50,8 @@ const IconLink = ({
 /** The width on the screen. On a phone, a wide first column leaves room for the others. */
 const widthOf = ({ width, pinned }: ShownColumn) =>
   pinned ? `min(${WIDTHS[width]}px, 46vw)` : `${WIDTHS[width]}px`;
+/** The largest part of the area for the columns that stay in place. */
+const PINNED_SHARE = 0.6;
 const sum = (parts: string[]) => `calc(${['0px', ...parts].join(' + ')})`;
 
 export const ResultTable = ({
@@ -77,6 +79,23 @@ export const ResultTable = ({
   const known = new Map(fields.map((field) => [field.key, field]));
   const shown = inOrder(columns).filter(({ key }) => known.get(key)?.visible);
   const widths = shown.map(widthOf);
+  const area = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(Infinity);
+  useEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setRoom(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // The other columns need a part of the area. The first pinned column always stays in place.
+  const isFixed = (index: number) =>
+    shown[index].pinned &&
+    (index === 0 ||
+      shown
+        .slice(0, index + 1)
+        .reduce((total, { width }) => total + WIDTHS[width], 0) <=
+        room * PINNED_SHARE);
   const isNumber = (key: string) =>
     ['integer', 'decimal'].includes(known.get(key)?.type ?? '');
 
@@ -176,6 +195,7 @@ export const ResultTable = ({
       )}
       {/* The keyboard can scroll this area, so it can have the focus. */}
       <div
+        ref={area}
         role="region"
         aria-label={t('search-scroll-area')}
         aria-busy={loading}
@@ -190,7 +210,8 @@ export const ResultTable = ({
           <thead>
             <tr>
               {shown.map((column, index) => {
-                const { key, pinned } = column;
+                const { key } = column;
+                const pinned = isFixed(index);
                 const field = known.get(key) as SearchField;
                 const present = sort[0]?.field === key ? sort[0] : null;
                 return (
@@ -242,32 +263,35 @@ export const ResultTable = ({
           <tbody>
             {rows.map((row) => (
               <tr key={row.id} className="group">
-                {shown.map(({ key, pinned }, index) => (
-                  <td
-                    key={key}
-                    style={{
-                      left: pinned ? sum(widths.slice(0, index)) : undefined,
-                    }}
-                    className={cn(
-                      'truncate border-t border-ln px-3.5 group-hover:bg-p1',
-                      compact ? 'h-8' : 'h-11',
-                      isNumber(key) && 'text-right tabular-nums',
-                      pinned && 'sticky z-[1] border-r bg-bg',
-                      pinned && index > 0 && 'max-sm:static'
-                    )}
-                  >
-                    {contentOf(key, row)}
-                    {index === 0 && row.matched.length > 0 && !compact && (
-                      <span className="block truncate text-[13px] text-mut">
-                        {t('search-found-in', {
-                          fields: row.matched
-                            .map((item) => known.get(item)?.label ?? item)
-                            .join(', '),
-                        })}
-                      </span>
-                    )}
-                  </td>
-                ))}
+                {shown.map(({ key }, index) => {
+                  const pinned = isFixed(index);
+                  return (
+                    <td
+                      key={key}
+                      style={{
+                        left: pinned ? sum(widths.slice(0, index)) : undefined,
+                      }}
+                      className={cn(
+                        'truncate border-t border-ln px-3.5 group-hover:bg-p1',
+                        compact ? 'h-8' : 'h-11',
+                        isNumber(key) && 'text-right tabular-nums',
+                        pinned && 'sticky z-[1] border-r bg-bg',
+                        pinned && index > 0 && 'max-sm:static'
+                      )}
+                    >
+                      {contentOf(key, row)}
+                      {index === 0 && row.matched.length > 0 && !compact && (
+                        <span className="block truncate text-[13px] text-mut">
+                          {t('search-found-in', {
+                            fields: row.matched
+                              .map((item) => known.get(item)?.label ?? item)
+                              .join(', '),
+                          })}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
