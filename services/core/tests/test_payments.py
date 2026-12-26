@@ -31,6 +31,7 @@ from payment_events import (
     stripe_session,
 )
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from prooflead import worker
 from prooflead.app import create_app
@@ -38,6 +39,7 @@ from prooflead.config import Settings
 from prooflead.credits import service as credits
 from prooflead.db import AccessContext, Database, Role
 from prooflead.jobs import WORKER
+from prooflead.logging import JsonFormatter
 from prooflead.payments.service import add_months, run_due, stop_due
 
 FREE = 25
@@ -293,12 +295,12 @@ def test_an_old_checkout_needs_a_new_key(shop: Shop, clock: Clock) -> None:
 
 
 async def test_many_checkouts_at_the_same_time(shop: Shop, database_urls: DatabaseUrls) -> None:
+    body = {"pack": "pack_1000", "country": "US", "return_path": RETURN}
+
     def send(number: int) -> Any:
         return shop.client.post(
             "/v1/payments/checkout",
-            json={
-                "pack": "pack_1000", "country": "US", "return_path": RETURN, "key": f"k{number % 2}",
-            },
+            json=body | {"key": f"k{number % 2}"},
             headers=shop.headers(),
         )  # fmt: skip
 
@@ -849,25 +851,49 @@ def test_a_dispute_and_a_refund_take_one_time(shop: Shop) -> None:
 
 
 async def test_no_payment_data_is_stored_or_logged(
-    shop: Shop, database_urls: DatabaseUrls, capsys: pytest.CaptureFixture[str]
+    shop: Shop, database_urls: DatabaseUrls, caplog: pytest.LogCaptureFixture
 ) -> None:
     order = shop.buy(plan="starter")["order"]
     assert ok(shop.invoice(order, "in_1"))
     assert ok(shop.invoice(order, "in_9", 1))
     shop.pack()
-    rows = ""
-    for table in ("payments", "payment_orders", "payment_events", "audit_log", "jobs"):
-        rows += str(await one(database_urls, f"SELECT t::text FROM core.{table} t"))  # noqa: S608
-    logs = capsys.readouterr().out
+
+    async def rows(table: str) -> str:
+        return str(await one(database_urls, f"SELECT t::text FROM core.{table} t"))  # noqa: S608
+
+    stored = ""
+    for table in ("billing_accounts", "payments", "payment_orders", "payment_events", "jobs"):
+        stored += await rows(table)
+    assert "in_1" in stored
+    audit = await rows("audit_log")
+    assert "payment.plan" in audit
+    logs = "\n".join(JsonFormatter().format(record) for record in caplog.records)
     assert "payment event not counted" in logs
     for private in (EMAIL, CONTACT, *KEYS.values()):
         if private != KEYS["app_url"]:
-            assert private not in rows + logs
-    audit = str(await one(database_urls, "SELECT t::text FROM core.audit_log t"))
-    for private in ("in_1", "2900", "cus_1", "stripe"):
-        assert private not in audit + logs.replace('"provider": "stripe"', "").replace(
-            "webhooks/", ""
-        ).replace("payments/stripe.py", "")
+            assert private not in stored + audit + logs
+    for private in ("in_1", "in_9", "cus_", "2900", order):
+        assert private not in audit + logs
+
+
+async def test_a_customer_session_only_reads(shop: Shop, database: Database) -> None:
+    """An order gives credits, so a customer must not write its price or its end."""
+    shop.pack()
+    owner = AccessContext("user-1", "a", Role.owner, None, False)
+    for change in (
+        "INSERT INTO core.billing_accounts (account_id, country) VALUES ('a', 'US')"
+        " ON CONFLICT (account_id) DO UPDATE SET country = 'IN'",
+        "INSERT INTO core.payments (account_id, order_id, provider, payment_ref, amount, currency,"
+        " paid_at, period_start) SELECT account_id, id, provider, 'x', 1, 'USD', now(), now()"
+        " FROM core.payment_orders",
+    ):
+        with pytest.raises(DBAPIError, match="row-level security"):
+            async with database.session(owner) as session:
+                await session.execute(text(change))
+    async with database.session(owner) as session:
+        seen = await session.scalar(text("SELECT count(*) FROM core.payment_orders"))
+        change = "UPDATE core.payment_orders SET access_until = now() RETURNING id"
+        assert (seen, (await session.execute(text(change))).all()) == (1, [])
 
 
 async def test_an_account_sees_only_its_payments(shop: Shop, database: Database) -> None:

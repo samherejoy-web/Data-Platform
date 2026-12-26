@@ -66,6 +66,7 @@ services:
     environment:
       PL_ENV: production
       PL_OPENSEARCH_URL: http://opensearch:9200
+      PL_APP_URL: https://${SITE_DOMAIN}
     depends_on:
       opensearch: {condition: service_healthy}
 
@@ -74,6 +75,7 @@ services:
     environment:
       PL_ENV: production
       PL_OPENSEARCH_URL: http://opensearch:9200
+      PL_APP_URL: https://${SITE_DOMAIN}
 
   # Production sends real mail, so the mail catcher does not start.
   mail:

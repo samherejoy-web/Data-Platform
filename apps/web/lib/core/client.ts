@@ -89,16 +89,12 @@ const readAnswer = async (response: Response) => {
   return Buffer.concat(chunks);
 };
 
-// Calls the core service for this caller. The body is complete when this returns.
-export const callCore = async (
-  caller: Caller,
+// The body is complete when this returns.
+const send = async (
   path: string,
-  init: RequestInit = {}
+  headers: Headers,
+  init: RequestInit
 ): Promise<{ response: Response; body: Buffer }> => {
-  const headers = new Headers(init.headers);
-  headers.delete('x-account-id');
-  const token = await mintCoreToken(caller);
-  headers.set('authorization', `Bearer ${token}`);
   try {
     const response = await fetch(`${process.env.PL_CORE_URL}${path}`, {
       ...init,
@@ -118,6 +114,23 @@ export const callCore = async (
     );
   }
 };
+
+// Calls the core service for this caller.
+export const callCore = async (
+  caller: Caller,
+  path: string,
+  init: RequestInit = {}
+) => {
+  const headers = new Headers(init.headers);
+  headers.delete('x-account-id');
+  const token = await mintCoreToken(caller);
+  headers.set('authorization', `Bearer ${token}`);
+  return send(path, headers, init);
+};
+
+// Sends a signed event of a payment provider. It has no token, because it is for no user.
+export const callWebhook = (path: string, headers: Headers, body?: Buffer) =>
+  send(path, headers, { method: 'POST', body: body as BodyInit | undefined });
 
 // For server code. The account comes from the header x-account-id of `init`, or of `req`.
 export const coreFetch = async <T>(

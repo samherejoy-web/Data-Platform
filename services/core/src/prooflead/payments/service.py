@@ -4,8 +4,8 @@ An event only stores a fact. `settle` then calculates what the account must have
 So the order and the number of the events do not matter.
 
 The order of the locks is: the events, the account, then the audit log. No call to a provider runs
-inside a transaction. Only a worker session changes credits. A session of the customer makes
-orders and cancels a plan.
+inside a transaction. A session of the customer can only read these tables, because an order gives
+credits. The routes check the role, and then each write uses a worker session.
 """
 
 import asyncio
@@ -62,8 +62,6 @@ RENEWAL_TIME = timedelta(hours=6)
 RETRY_TIME = timedelta(hours=1)
 
 _LOCK_EVENTS = text("SELECT pg_advisory_xact_lock(hashtext('payments'))")
-# The lock of the credit service. This statement changes no credits.
-_LOCK_ACCOUNT = text("SELECT pg_advisory_xact_lock(hashtext('credits'), hashtext(:account))")
 
 _STATUS = text("SELECT status FROM core.account_settings WHERE account_id = :account")
 _BILLING = text("SELECT * FROM core.billing_accounts WHERE account_id = :account")
@@ -241,12 +239,6 @@ def add_months(start: datetime, months: int) -> datetime:
     return start.replace(year=year, month=month + 1, day=day)
 
 
-async def _lock_account(session: AsyncSession, account: str) -> datetime:
-    """The account lock for a session of the customer, which must not add or end credits."""
-    await session.execute(_LOCK_ACCOUNT, {"account": account})
-    return await credits.clock(session)
-
-
 # Checkout
 
 
@@ -290,7 +282,7 @@ async def _reserve(
 ) -> Row[Any]:
     """The stored order of this request. A new order pins the versions of the price."""
     account = str(ctx.account_id)
-    now = await _lock_account(session, account)
+    now = await credits.lock_account(session, account)
     if await session.scalar(_STATUS, {"account": account}) == "suspended":
         raise ApiError(403, "account_suspended", "This account is suspended.")
     digest = credits.request_hash(**body.model_dump(mode="json"))
@@ -335,18 +327,18 @@ async def _reserve(
 class _Customer:
     """The Stripe customer of the account."""
 
-    def __init__(self, database: Database, ctx: AccessContext) -> None:
-        self._database, self._ctx = database, ctx
+    def __init__(self, database: Database, account: str) -> None:
+        self._database, self._account = database, account
 
     async def get(self) -> str | None:
-        async with self._database.session(self._ctx) as session:
-            row = (await session.execute(_BILLING, {"account": self._ctx.account_id})).one()
+        async with self._database.session(WORKER) as session:
+            row = (await session.execute(_BILLING, {"account": self._account})).one()
             found: str | None = row.stripe_customer
             return found
 
     async def put(self, ref: str) -> str:
-        async with self._database.session(self._ctx) as session:
-            values = {"account": self._ctx.account_id, "ref": ref}
+        async with self._database.session(WORKER) as session:
+            values = {"account": self._account, "ref": ref}
             return str((await session.execute(_SAVE_CUSTOMER, values)).scalar_one())
 
 
@@ -387,11 +379,9 @@ def _answer(order: Row[Any], providers: Providers) -> CheckoutOut:
     return out
 
 
-async def _open(
-    database: Database, providers: Providers, ctx: AccessContext, row: Row[Any]
-) -> Opened:
-    async with database.session(ctx) as session:
-        billing = (await session.execute(_BILLING, {"account": ctx.account_id})).one()
+async def _open(database: Database, providers: Providers, row: Row[Any]) -> Opened:
+    async with database.session(WORKER) as session:
+        billing = (await session.execute(_BILLING, {"account": row.account_id})).one()
     order = Order(
         id=str(row.id),
         billing_id=str(billing.id),
@@ -405,7 +395,7 @@ async def _open(
     )
     name = ProviderName(row.provider)
     store = (
-        _Customer(database, ctx)
+        _Customer(database, row.account_id)
         if name == ProviderName.stripe
         else _Plan(database, row, providers.razorpay_key)
     )
@@ -420,17 +410,17 @@ async def checkout(
     database: Database, providers: Providers, ctx: AccessContext, body: CheckoutIn
 ) -> CheckoutOut:
     """Stores the order, asks the provider for a checkout, and stores its references."""
-    async with database.session(ctx) as session:
+    async with database.session(WORKER) as session:
         order = await _reserve(session, providers, ctx, body)
     if order.provider_ref is None:
-        opened = await _open(database, providers, ctx, order)
+        opened = await _open(database, providers, order)
         values = {
             "id": order.id,
             "ref": opened.provider_ref,
             "url": opened.url,
             "subscription": opened.subscription_ref,
         }
-        async with database.session(ctx) as session:
+        async with database.session(WORKER) as session:
             await session.execute(_SAVE_OPENED, values)
             order = (await session.execute(_FIND_ORDER, {"id": order.id})).one()
     return _answer(order, providers)
@@ -468,6 +458,8 @@ async def _apply(
         order = await _order_of(session, provider, fact)
         if order is None:
             return "unmatched"
+        if not await _save_subscription(session, order, fact):
+            return "refused"
         now = await credits.lock_account(session, order.account_id)
         await session.execute(_SAVE_END, {"id": order.id, "at": fact.at, "now": now})
         await settle(session, order.account_id)
@@ -791,16 +783,17 @@ async def overview(session: AsyncSession, account: str) -> PaymentsOut:
     )
 
 
-async def cancel(session: AsyncSession, ctx: AccessContext) -> PaymentsOut:
+async def cancel(database: Database, ctx: AccessContext) -> PaymentsOut:
     """Stops the renewal. The customer keeps the paid period. The worker tells the provider."""
     account = str(ctx.account_id)
-    values = {"account": account, "now": await _lock_account(session, account)}
-    changed = (await session.execute(_CANCEL, values)).all()
-    found = await overview(session, account)
-    if not found.plans:
-        raise ApiError(404, "not_found", "There is no active plan.")
-    if changed:
-        await session.execute(_SETTLE_NOW, values)
-        before, after = {"renews": True}, {"renews": False}
-        await record(session, ctx, "payment.cancel", f"account:{account}", before, after)
-    return found
+    async with database.session(WORKER) as session:
+        values = {"account": account, "now": await credits.lock_account(session, account)}
+        changed = (await session.execute(_CANCEL, values)).all()
+        found = await overview(session, account)
+        if not found.plans:
+            raise ApiError(404, "not_found", "There is no active plan.")
+        if changed:
+            await session.execute(_SETTLE_NOW, values)
+            before, after = {"renews": True}, {"renews": False}
+            await record(session, ctx, "payment.cancel", f"account:{account}", before, after)
+        return found

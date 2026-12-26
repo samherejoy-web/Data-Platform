@@ -18,7 +18,6 @@ router = APIRouter(prefix="/v1")
 
 _need_payer = require_account(Role.owner, Role.billing)
 Payer = Annotated[AccessContext, Depends(_need_payer)]
-PayerSession = Annotated[AsyncSession, session_for(_need_payer)]
 _need_reader = require_account(Role.owner, Role.admin, Role.billing)
 Reader = Annotated[AccessContext, Depends(_need_reader)]
 ReaderSession = Annotated[AsyncSession, session_for(_need_reader)]
@@ -37,8 +36,8 @@ async def read_payments(ctx: Reader, session: ReaderSession) -> PaymentsOut:
 
 
 @router.post("/payments/cancel")
-async def cancel(ctx: Payer, session: PayerSession) -> PaymentsOut:
-    return await service.cancel(session, ctx)
+async def cancel(ctx: Payer, request: Request) -> PaymentsOut:
+    return await service.cancel(request.app.state.database, ctx)
 
 
 async def _raw_body(request: Request) -> bytes:

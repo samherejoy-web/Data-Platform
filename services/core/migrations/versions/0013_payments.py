@@ -145,22 +145,15 @@ def upgrade() -> None:
         )
     """)
     op.execute("CREATE INDEX payment_lots_account ON core.payment_lots (account_id)")
-    # A session of the customer makes orders. Only a staff or worker session makes payments,
-    # because a payment gives credits.
-    _secure(
-        "billing_accounts",
-        "SELECT, INSERT, UPDATE",
-        f"own_rows ON core.billing_accounts USING ({_ACCOUNT})",
-        f"staff_all ON core.billing_accounts USING ({_STAFF})",
-    )
-    _secure(
-        "payment_orders",
-        "SELECT, INSERT, UPDATE (provider_ref, checkout_url, subscription_ref, paid_until,"
-        " access_until, cancelled_at, stopped_at)",
-        f"own_rows ON core.payment_orders USING ({_ACCOUNT})",
-        f"staff_all ON core.payment_orders USING ({_STAFF})",
-    )
+    # A session of the customer only reads. An order and a payment give credits, so only a staff or
+    # worker session writes them.
     for table, rights in (
+        ("billing_accounts", "SELECT, INSERT, UPDATE"),
+        (
+            "payment_orders",
+            "SELECT, INSERT, UPDATE (provider_ref, checkout_url, subscription_ref, paid_until,"
+            " access_until, cancelled_at, stopped_at)",
+        ),
         ("payments", "SELECT, INSERT, UPDATE (reversed, credits_taken)"),
         ("payment_lots", "SELECT, INSERT"),
     ):

@@ -28,14 +28,16 @@ def stamp(at: datetime) -> int:
     return int(at.timestamp())
 
 
-def sign_stripe(body: bytes, secret: str = "whsec_1", age: int = 0) -> dict[str, str]:
+def sign_stripe(body: bytes, secret: str = "whsec_1", age: int = 0) -> dict[str, str]:  # noqa: S107
     at = int(time.time()) - age
     digest = hmac.new(secret.encode(), f"{at}.".encode() + body, hashlib.sha256).hexdigest()
     return {"stripe-signature": f"t={at},v1={'0' * 64},v1={digest},v0=abc"}
 
 
 def sign_razorpay(
-    body: bytes, secret: str = "rzp_hook_1", event: str | None = None
+    body: bytes,
+    secret: str = "rzp_hook_1",  # noqa: S107
+    event: str | None = None,
 ) -> dict[str, str]:
     return {
         "x-razorpay-signature": hmac.new(secret.encode(), body, hashlib.sha256).hexdigest(),

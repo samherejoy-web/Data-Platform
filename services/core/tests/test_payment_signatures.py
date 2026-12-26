@@ -182,7 +182,8 @@ def test_razorpay_events() -> None:
     for kind in ("subscription.cancelled", "subscription.completed"):
         assert read_razorpay(kind, subscription=plan) == Ended("sub_1", NOW, None, "o1")
     refund = {
-        "id": "rfnd_1", "payment_id": "pay_1", "amount": 5, "currency": "INR", "status": "processed",
+        "id": "rfnd_1", "payment_id": "pay_1", "amount": 5, "currency": "INR",
+        "status": "processed",
     }  # fmt: skip
     active = Reversed("rfnd_1", "pay_1", 5, "INR", True)
     assert read_razorpay("refund.processed", refund=refund) == active
