@@ -1,5 +1,6 @@
 """Runs a search. OpenSearch finds the IDs, and PostgreSQL gives the values of the page."""
 
+import asyncio
 import base64
 import hmac
 import json
@@ -7,8 +8,9 @@ import re
 import time
 import unicodedata
 import uuid
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 import phonenumbers
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -18,17 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database
 from prooflead.errors import ApiError
-from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType, Storage
+from prooflead.fields.models import Entity, FieldDef, FieldType, Storage, is_hidden
 from prooflead.jobs import WORKER
 from prooflead.search.client import SearchClient, SearchRefused
 from prooflead.search.copy import active_fields, alias
-from prooflead.search.filters import OPERATORS, Group, Op, Rule, can_filter, problems
+from prooflead.search.filters import Group, Op, Rule, can_filter, operators, problems
 from prooflead.search.query import MATCHED, to_query
 
 RESULT_LIMIT = 10_000
 # All searches in this time use one snapshot, because a server can keep only some hundreds.
 SNAPSHOT_SECONDS = 20
 SNAPSHOT_LIFE = "10m"
+# The server can keep only some hundreds of snapshots, so nobody can use one for a longer time.
+CURSOR_SECONDS = 15 * 60
 COUNT_VALUES = 50
 HIDDEN = "•••"
 _DEFAULT_SORT = {
@@ -113,6 +117,10 @@ class SearchField(BaseModel):
     operators: list[Op]
 
 
+def _expired() -> ApiError:
+    return ApiError(410, "search_expired", "Run the search again.")
+
+
 def _invalid(faults: dict[str, str]) -> ApiError:
     return ApiError(422, "invalid_request", "The request is not valid.", faults)
 
@@ -139,9 +147,9 @@ def field_out(field: FieldDef) -> SearchField:
         entity=Entity(field.entity),
         type=FieldType(field.type),
         group=field.group_name,
-        sortable=field.sortable,
+        sortable=field.sortable and not is_hidden(field.key, field.type),
         visible=field.visible,
-        operators=list(OPERATORS[field.type]) if can_filter(field) else [],
+        operators=list(operators(field)) if can_filter(field) else [],
     )
 
 
@@ -173,26 +181,37 @@ async def _visible(
     return {row["id"]: dict(row) for row in rows.mappings()}
 
 
+class Snapshot(NamedTuple):
+    made: int
+    name: str
+
+
 class Snapshots:
     """A shared point in time for each index."""
 
     def __init__(self, client: SearchClient) -> None:
         self._client = client
-        self._found: dict[Entity, tuple[float, str]] = {}
+        self._found: dict[Entity, Snapshot] = {}
+        self._locks: defaultdict[Entity, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def get(self, entity: Entity) -> str:
-        made, name = self._found.get(entity, (0.0, ""))
-        if name and time.monotonic() - made < SNAPSHOT_SECONDS:
-            return name
-        index = alias(self._client, entity)
-        answer = await self._client.request(
-            "POST", f"/{index}/_search/point_in_time?keep_alive={SNAPSHOT_LIFE}"
-        )
-        self._found[entity] = (time.monotonic(), str(answer["pit_id"]))
-        return self._found[entity][1]
+    async def get(self, entity: Entity) -> Snapshot:
+        # Without the lock, all searches that wait make their own snapshot.
+        async with self._locks[entity]:
+            found = self._found.get(entity)
+            if found and time.time() - found.made < SNAPSHOT_SECONDS:
+                return found
+            index = alias(self._client, entity)
+            answer = await self._client.request(
+                "POST", f"/{index}/_search/point_in_time?keep_alive={SNAPSHOT_LIFE}"
+            )
+            self._found[entity] = Snapshot(int(time.time()), str(answer["pit_id"]))
+            return self._found[entity]
 
-    def forget(self, entity: Entity) -> None:
-        self._found.pop(entity, None)
+    def forget(self, entity: Entity, name: str) -> None:
+        """The next search makes a new snapshot, if `name` is the present one."""
+        found = self._found.get(entity)
+        if found and found.name == name:
+            del self._found[entity]
 
 
 def _folded(value: str) -> str:
@@ -240,7 +259,7 @@ class Search:
             if key not in self._keys or not self._keys[key].visible:
                 faults[f"columns.{number}"] = "This field is not a column."
         for number, sort in enumerate(body.sort):
-            if sort.field not in self._keys or not self._keys[sort.field].sortable:
+            if sort.field not in self._keys or not self._can_sort(sort.field):
                 faults[f"sort.{number}.field"] = "This field cannot sort."
         if body.page * body.size > RESULT_LIMIT:
             faults["page"] = f"Only the first {RESULT_LIMIT:,} results have pages. Add a filter."
@@ -249,7 +268,6 @@ class Search:
         given = self._open(body.cursor) if body.cursor else None
         snapshot = given or await self._snapshots.get(self._entity)
         query = {
-            "pit": {"id": snapshot, "keep_alive": SNAPSHOT_LIFE},
             "query": to_query(body.filters, self._fields),
             "sort": self._sort(body.sort),
             "from": (body.page - 1) * body.size,
@@ -258,13 +276,16 @@ class Search:
             "_source": False,
         }
         try:
-            found = (await self._client.request("POST", "/_search", query))["hits"]
+            found = await self._hits(query, snapshot)
         except SearchRefused as error:
             if error.status != 404:
                 raise
-            # OpenSearch started again, or the page was open for a long time.
-            self._snapshots.forget(self._entity)
-            raise ApiError(410, "search_expired", "Run the search again.") from None
+            # OpenSearch started again, a rebuild removed the index, or the page is old.
+            self._snapshots.forget(self._entity, snapshot.name)
+            if given:
+                raise _expired() from None
+            snapshot = await self._snapshots.get(self._entity)
+            found = await self._hits(query, snapshot)
         return SearchResult(
             rows=await self._values(found["hits"], body.columns),
             total=found["total"]["value"],
@@ -272,11 +293,19 @@ class Search:
             cursor=self._seal(snapshot),
         )
 
+    async def _hits(self, query: dict[str, Any], snapshot: Snapshot) -> dict[str, Any]:
+        body = query | {"pit": {"id": snapshot.name, "keep_alive": SNAPSHOT_LIFE}}
+        found: dict[str, Any] = (await self._client.request("POST", "/_search", body))["hits"]
+        return found
+
+    def _can_sort(self, key: str) -> bool:
+        return self._keys[key].sortable and not is_hidden(key, self._keys[key].type)
+
     def _sort(self, wanted: Sequence[Sort]) -> list[dict[str, Any]]:
         chosen = [(sort.field, sort.descending) for sort in wanted] or [
             (key, down)
             for key, down in _DEFAULT_SORT[self._entity]
-            if key in self._keys and self._keys[key].sortable
+            if key in self._keys and self._can_sort(key)
         ]
         kinds = {FieldType.integer: "long", FieldType.decimal: "double", FieldType.date: "date"}
         result: list[dict[str, Any]] = [
@@ -347,25 +376,25 @@ class Search:
             if contacts.get(key):
                 values[key] = mask(field.type, str(contacts[key]))
                 continue
-            if field.type in CONTACT_TYPES:
-                continue
             value = row.get(key) if field.storage == Storage.column else None
             value = row["attributes"].get(key) if value is None else value
             if value is not None:
-                hidden = key.endswith("_phone_extension")
-                values[key] = HIDDEN if hidden else value
+                values[key] = HIDDEN if is_hidden(key, field.type) else value
         return values
 
-    def _seal(self, snapshot: str) -> str:
-        mark = self._mark(snapshot)
-        return f"{base64.urlsafe_b64encode(mark).decode()}.{snapshot}"
+    def _seal(self, snapshot: Snapshot) -> str:
+        text = f"{snapshot.made}.{snapshot.name}"
+        return f"{base64.urlsafe_b64encode(self._mark(text)).decode()}.{text}"
 
-    def _open(self, cursor: str) -> str:
-        mark, _, snapshot = cursor.partition(".")
-        good = base64.urlsafe_b64encode(self._mark(snapshot)).decode()
+    def _open(self, cursor: str) -> Snapshot:
+        mark, _, text = cursor.partition(".")
+        good = base64.urlsafe_b64encode(self._mark(text)).decode()
         if not hmac.compare_digest(mark.encode(), good.encode()):
             raise ApiError(400, "invalid_cursor", "Run the search again.")
-        return snapshot
+        made, _, name = text.partition(".")
+        if time.time() - int(made) > CURSOR_SECONDS:
+            raise _expired()
+        return Snapshot(int(made), name)
 
     def _mark(self, snapshot: str) -> bytes:
         value = json.dumps([self._ctx.account_id, str(self._entity), snapshot])
@@ -386,7 +415,9 @@ class Search:
             if (
                 field is None
                 or not field.filterable
-                or field.type in CONTACT_TYPES | {FieldType.date, FieldType.decimal}
+                or not field.visible
+                or is_hidden(field.key, field.type)
+                or field.type in (FieldType.date, FieldType.decimal)
             ):
                 faults[f"fields.{number}.field"] = "This field has no list of values."
         if faults:

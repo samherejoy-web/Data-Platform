@@ -41,11 +41,13 @@ def _unavailable() -> ApiError:
     return ApiError(503, "search_unavailable", "The search does not answer. Try again.")
 
 
-async def _search(entity: Entity, request: Request, ctx: Context, session: Session) -> Search:
+async def _search(entity: Entity, request: Request, ctx: Context) -> Search:
     state = request.app.state
     if state.search is None or state.cipher is None:
         raise _unavailable()
-    fields = await usable_fields(session, entity)
+    # The session ends here. A request that waits for OpenSearch must not keep a connection.
+    async with state.database.session(ctx) as session:
+        fields = await usable_fields(session, entity)
     return Search(state.database, state.search, state.snapshots, state.cipher, ctx, entity, fields)
 
 

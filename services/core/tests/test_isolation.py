@@ -241,6 +241,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "import_parts",
         "import_rejects",
         "import_templates",
+        "index_queue",
         "jobs",
         "people",
         "rate_versions",

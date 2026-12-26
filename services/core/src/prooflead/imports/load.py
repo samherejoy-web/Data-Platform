@@ -565,6 +565,12 @@ async def _rebuild(
                 },
             )
         )
+    table = _TABLES[entity]
+    present = await session.execute(
+        text(f"SELECT id, contacts FROM core.{table} WHERE id = ANY(CAST(:ids AS uuid[]))"),  # noqa: S608 - a fixed name
+        {"ids": members},
+    )
+    stored: dict[uuid.UUID, bytes | None] = {row.id: row.contacts for row in present}
     companies = await _roots(
         session, {s.company_id for group in found.values() for s in group if s.company_id}
     )
@@ -578,7 +584,11 @@ async def _rebuild(
             sources = everything if member == root else found[member]
             columns = schema.columns[entity]
             values, company = _fold(sources, frozenset(contacts))
-            sealed = _seal(cipher, {n: values.pop(n) for n in list(values) if n in contacts})
+            hidden = {n: values.pop(n) for n in list(values) if n in contacts}
+            sealed = stored.get(member)
+            if hidden != _open(cipher, sealed):
+                # Equal values keep their bytes. New bytes would send the record to the index.
+                sealed = _seal(cipher, hidden)
             record: dict[str, Any] = dict.fromkeys(columns)
             if sources:
                 record |= max(sources, key=lambda source: source.rank).meta

@@ -29,6 +29,10 @@ _FIRST = uuid.UUID(int=0)
 _TABLES = {Entity.person: "people", Entity.company: "companies"}
 # One copy at a time. The lock ends with the transaction.
 _ONE_COPY = text("SELECT pg_try_advisory_xact_lock(7266008)")
+_WAIT_FOR_COPY = text("SELECT pg_advisory_xact_lock(7266008)")
+# The version comes from the time of the read. The ID of a queue row is not good for this, because
+# a transaction with a low ID can commit after one with a high ID.
+_VERSION = text("SELECT nextval('core.index_version')")
 _ONE_REBUILD = text("SELECT pg_advisory_xact_lock(7266009, hashtext(:entity))")
 _NEXT = "_next"
 
@@ -137,17 +141,18 @@ async def _write(
                 lines.append({"delete": action})
     if not lines:
         return
-    refused = 0
+    refused = []
     for result in await client.bulk(lines):
         status = result["status"]
-        if status == 429 or status >= 500:
+        # 403: the server is read-only, for example because its disk is full.
+        if status in (403, 429) or status >= 500:
             raise SearchDown(str(status))
         # 404: there is nothing to delete. 409: the index has a newer document.
         if status >= 400 and status not in (404, 409):
-            refused += 1
+            refused.append(result["_id"])
     if refused:
         # A second try gives the same result, so these records must not stop the queue.
-        log.error("documents refused", extra={"count": refused})
+        log.error("documents refused", extra={"count": len(refused), "records": refused[:20]})
 
 
 async def _new_fields(
@@ -228,6 +233,7 @@ async def copy_some(
     async with database.session(WORKER) as session:
         if not await session.scalar(_ONE_COPY):
             return 0
+        version = int(await session.scalar(_VERSION) or 0)
         fields = await active_fields(session)
         for entity in Entity:
             metas |= await _new_fields(session, client, entity, fields)
@@ -244,8 +250,7 @@ async def copy_some(
             mine = [row for row in rows if row.entity == entity]
             if not mine:
                 continue
-            # The rows are in order, so the highest number stays.
-            versions = {row.record_id: row.id for row in mine}
+            versions = dict.fromkeys((row.record_id for row in mine), version)
             # The order is important. A rebuild that starts after this line sees the new records.
             targets = await _targets(client, entity)
             documents = await _documents(session, cipher, fields, entity, versions)
@@ -280,9 +285,12 @@ async def rebuild_index(
     name = alias(client, entity)
     async with database.session(WORKER) as lock:
         await lock.execute(_ONE_REBUILD, {"entity": str(entity)})
-        for left in await _indexes(client, name + _NEXT):
-            # An earlier rebuild stopped before its end.
-            await client.request("DELETE", f"/{left}")
+        async with database.session(WORKER) as session:
+            # A copy that runs now can still write to this index. OpenSearch would make it again.
+            await session.execute(_WAIT_FOR_COPY)
+            for left in await _indexes(client, name + _NEXT):
+                # An earlier rebuild stopped before its end.
+                await client.request("DELETE", f"/{left}")
         async with database.session(WORKER) as session:
             fields = await active_fields(session)
         new = f"{name}_v{FORMAT}_{datetime.now(UTC):%Y%m%d%H%M%S%f}"
@@ -307,6 +315,8 @@ async def rebuild_index(
                 await _write(client, [new], dict.fromkeys(documents, 0), documents)
             after = ids[-1]
         await client.request("POST", f"/{new}/_refresh")
+        # From here to the end, no copy can write to the old index and miss the new one.
+        await lock.execute(_WAIT_FOR_COPY)
         old = await _indexes(client, name)
         actions: list[dict[str, Any]] = [
             {"remove": {"index": new, "alias": name + _NEXT}},

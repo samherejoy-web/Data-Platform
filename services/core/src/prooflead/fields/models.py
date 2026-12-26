@@ -43,6 +43,11 @@ class FieldType(StrEnum):
 CONTACT_TYPES = frozenset({FieldType.email, FieldType.phone})
 
 
+def is_hidden(key: str, field_type: str) -> bool:
+    """True if a customer sees only a mask. The search index never holds such a value."""
+    return field_type in CONTACT_TYPES or key.endswith("_phone_extension")
+
+
 class FieldStatus(StrEnum):
     active = "active"
     archived = "archived"

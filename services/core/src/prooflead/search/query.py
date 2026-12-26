@@ -6,7 +6,7 @@ A value of a customer is only a value here. No part of the query language comes 
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from prooflead.fields.models import CONTACT_TYPES, FieldDef, FieldType
+from prooflead.fields.models import FieldDef, FieldType, is_hidden
 from prooflead.search.filters import ANYWHERE, ANYWHERE_FIELDS, TREE, Group, Op, Rule
 
 Query = dict[str, Any]
@@ -62,7 +62,7 @@ def _rule(rule: Rule, fields: Mapping[str, FieldDef]) -> Query:
         return {"term": {"known": name}}
     if rule.op == Op.unknown:
         return {"bool": {"must_not": [{"term": {"known": name}}]}}
-    if kind in CONTACT_TYPES:
+    if is_hidden(name, kind):
         raise ValueError("a contact field has no value in the index")
     if rule.op == Op.between:
         low, high = values
