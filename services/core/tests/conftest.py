@@ -290,3 +290,8 @@ def bucket() -> Iterator[dict[str, str]]:
     for page in store.list():
         store.delete([item["path"] for item in page])
     change_bucket("DELETE")
+
+
+def search_url() -> str:
+    """The OpenSearch for the tests. Each test uses its own index names there."""
+    return os.environ.get("PL_TEST_OPENSEARCH_URL", "http://127.0.0.1:9200")

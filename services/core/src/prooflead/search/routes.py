@@ -1,0 +1,100 @@
+"""The search routes. Each member of an account can use them."""
+
+import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from prooflead.auth import require_account, session_for
+from prooflead.db import AccessContext
+from prooflead.errors import ApiError
+from prooflead.fields.models import Entity
+from prooflead.search.client import SearchDown, SearchRefused
+from prooflead.search.filters import Group, rules
+from prooflead.search.service import (
+    CountsBody,
+    Search,
+    SearchBody,
+    SearchField,
+    SearchResult,
+    TotalBody,
+    ValueCount,
+    field_out,
+    usable_fields,
+)
+
+log = logging.getLogger("prooflead.search")
+
+router = APIRouter(prefix="/v1/search/{entity}")
+
+_need_account = require_account()
+Context = Annotated[AccessContext, Depends(_need_account)]
+Session = Annotated[AsyncSession, session_for(_need_account)]
+
+
+def _unavailable() -> ApiError:
+    return ApiError(503, "search_unavailable", "The search does not answer. Try again.")
+
+
+async def _search(entity: Entity, request: Request, ctx: Context, session: Session) -> Search:
+    state = request.app.state
+    if state.search is None or state.cipher is None:
+        raise _unavailable()
+    fields = await usable_fields(session, entity)
+    return Search(state.database, state.search, state.snapshots, state.cipher, ctx, entity, fields)
+
+
+Found = Annotated[Search, Depends(_search)]
+
+
+@asynccontextmanager
+async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
+    """Logs the time and the numbers. The filters can hold names, so they are not in the log."""
+    start = time.monotonic()
+    result: dict[str, int] = {}
+    try:
+        yield result
+    except (SearchDown, SearchRefused) as error:
+        log.error("search failed", extra={"kind": kind, "error": str(error)})
+        raise _unavailable() from None
+    log.info(
+        "search",
+        extra={
+            "kind": kind,
+            "milliseconds": round((time.monotonic() - start) * 1000),
+            "filters": sum(1 for _ in rules(filters)),
+            **result,
+        },
+    )
+
+
+@router.get("/fields")
+async def list_fields(entity: Entity, session: Session) -> list[SearchField]:
+    return [field_out(field) for field in await usable_fields(session, entity)]
+
+
+@router.post("")
+async def find(body: SearchBody, search: Found) -> SearchResult:
+    async with _measured("rows", body.filters) as size:
+        result = await search.rows(body)
+        size["found"] = result.total
+    return result
+
+
+@router.post("/total")
+async def total(body: TotalBody, search: Found) -> dict[str, int]:
+    async with _measured("total", body.filters) as size:
+        size["found"] = await search.total(body)
+    return {"total": size["found"]}
+
+
+@router.post("/counts")
+async def counts(body: CountsBody, search: Found) -> dict[str, list[ValueCount]]:
+    async with _measured("counts", body.filters) as size:
+        result = await search.counts(body)
+        size["found"] = len(result)
+    return result

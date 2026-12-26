@@ -155,12 +155,22 @@ Plan = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
 Reason = Annotated[str, AfterValidator(clean_text), StringConstraints(min_length=5, max_length=500)]
 
 
+# The search index uses these names itself.
+RESERVED_KEYS = frozenset({"id", "known", "company_id", "company_tree", "anywhere"})
+
+
+def _not_reserved(value: str) -> str:
+    if value in RESERVED_KEYS:
+        raise ValueError("this key is reserved")
+    return value
+
+
 class FieldCreate(BaseModel):
     """A new field from staff. Its values go in the attributes column."""
 
     model_config = ConfigDict(extra="forbid")
 
-    key: Key
+    key: Annotated[Key, AfterValidator(_not_reserved)]
     label: Label
     entity: Entity
     type: FieldType

@@ -22,6 +22,9 @@ from prooflead.fields import routes as fields
 from prooflead.imports import routes as imports
 from prooflead.logging import RequestMiddleware, configure_logging
 from prooflead.rates import routes as rates
+from prooflead.search import routes as search
+from prooflead.search.client import SearchClient
+from prooflead.search.service import Snapshots
 from prooflead.storage import S3Storage
 from prooflead.views import routes as views
 
@@ -66,10 +69,13 @@ def create_app(settings: Settings) -> FastAPI:
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     database = Database(settings.database_url)
     storage = S3Storage(settings)
+    client = SearchClient(settings.opensearch_url, timeout=10) if settings.opensearch_url else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
+        if client is not None:
+            await client.close()
         await engine.dispose()
         await database.dispose()
 
@@ -78,6 +84,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.database = database
     app.state.storage = storage
     app.state.cipher = settings.cipher()
+    app.state.search = client
+    app.state.snapshots = Snapshots(client) if client else None
     # The last middleware runs first. So each refusal gets a request ID and a log line.
     app.add_middleware(TokenMiddleware, key=load_public_key(settings.token_public_key))
     app.add_middleware(RequestMiddleware)
@@ -88,6 +96,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(fields.router)
     app.include_router(rates.router)
     app.include_router(imports.router)
+    app.include_router(search.router)
     app.include_router(audit_routes.router)
 
     @app.get("/health/live")

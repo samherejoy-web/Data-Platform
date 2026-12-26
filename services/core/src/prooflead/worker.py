@@ -9,17 +9,21 @@ from collections.abc import Mapping
 from prooflead.config import Settings
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
+from prooflead.fields.models import Entity
 from prooflead.imports import service
 from prooflead.imports.load import run_batch, undo_batch
 from prooflead.imports.models import Status
-from prooflead.jobs import Handler, Job, Queue
+from prooflead.jobs import WORKER, Handler, Job, Queue, enqueue
 from prooflead.logging import configure_logging
+from prooflead.search.client import SearchClient
+from prooflead.search.copy import copy_some, needs_rebuild, rebuild_index
 from prooflead.storage import S3Storage, Storage
 
 log = logging.getLogger("prooflead.worker")
 
 IDLE_SECONDS = 1
 FAULT_SECONDS = 5
+REBUILD = "search_rebuild"
 # The status of a batch while its job runs.
 STEPS = {
     service.PROFILE: Status.profiling,
@@ -33,7 +37,9 @@ def _batch(job: Job) -> uuid.UUID:
     return uuid.UUID(job.payload["batch"])
 
 
-def handlers(database: Database, storage: Storage, cipher: ContactCipher) -> Mapping[str, Handler]:
+def handlers(
+    database: Database, storage: Storage, cipher: ContactCipher, search: SearchClient | None = None
+) -> Mapping[str, Handler]:
     async def profile(job: Job) -> None:
         await service.profile_upload(database, storage, cipher, _batch(job))
 
@@ -49,20 +55,56 @@ def handlers(database: Database, storage: Storage, cipher: ContactCipher) -> Map
     async def undo(job: Job) -> None:
         await undo_batch(database, cipher, _batch(job))
 
-    return {
+    found: dict[str, Handler] = {
         service.PROFILE: profile,
         service.DRY_RUN: dry_run,
         service.RUN: run,
         service.UNDO: undo,
     }
+    if search is not None:
+
+        async def rebuild(job: Job) -> None:
+            await rebuild_index(database, search, cipher, Entity(job.payload["entity"]))
+
+        found[REBUILD] = rebuild
+    return found
 
 
-def make_queue(database: Database, storage: Storage, cipher: ContactCipher) -> Queue:
+def make_queue(
+    database: Database, storage: Storage, cipher: ContactCipher, search: SearchClient | None = None
+) -> Queue:
     async def gave_up(job: Job) -> None:
-        # Without this, the page shows a step that never ends.
-        await service.fail(database, _batch(job), "internal_error", STEPS[job.kind])
+        if job.kind in STEPS:
+            # Without this, the page shows a step that never ends.
+            await service.fail(database, _batch(job), "internal_error", STEPS[job.kind])
 
-    return Queue(database, handlers(database, storage, cipher), gave_up=gave_up)
+    return Queue(database, handlers(database, storage, cipher, search), gave_up=gave_up)
+
+
+async def queue_rebuilds(database: Database, search: SearchClient) -> None:
+    """Queues a new index if there is none, or if it has an old form."""
+    for entity in Entity:
+        if await needs_rebuild(search, entity):
+            async with database.session(WORKER) as session:
+                await enqueue(session, REBUILD, {"entity": str(entity)}, unique=str(entity))
+
+
+async def copy_records(database: Database, search: SearchClient, cipher: ContactCipher) -> None:
+    """Keeps the search index equal to the records."""
+    checked = False
+    while True:
+        try:
+            if not checked:
+                await queue_rebuilds(database, search)
+                checked = True
+            found = await copy_some(database, search, cipher)
+        except Exception as error:
+            log.error("copy to search failed", extra={"error": type(error).__name__})
+            checked = False
+            await asyncio.sleep(FAULT_SECONDS)
+            continue
+        if not found:
+            await asyncio.sleep(IDLE_SECONDS)
 
 
 async def work(queue: Queue) -> None:
@@ -85,7 +127,12 @@ async def main() -> None:
     if cipher is None:
         raise SystemExit("Set PL_DATA_KEYS and PL_HASH_KEY. Run: make secrets")
     database = Database(settings.database_url)
-    task = asyncio.create_task(work(make_queue(database, S3Storage(settings), cipher)))
+    # Without OpenSearch, the changed records stay in their queue.
+    search = SearchClient(settings.opensearch_url) if settings.opensearch_url else None
+    jobs = [work(make_queue(database, S3Storage(settings), cipher, search))]
+    if search is not None:
+        jobs.append(copy_records(database, search, cipher))
+    task = asyncio.gather(*jobs)
     for name in (signal.SIGTERM, signal.SIGINT):
         # The queue gives the open job back, so a different worker can take it at once.
         asyncio.get_running_loop().add_signal_handler(name, task.cancel)
@@ -94,6 +141,8 @@ async def main() -> None:
     except asyncio.CancelledError:
         pass
     finally:
+        if search is not None:
+            await search.close()
         await database.dispose()
 
 

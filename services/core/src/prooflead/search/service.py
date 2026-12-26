@@ -1,0 +1,459 @@
+"""Runs a search. OpenSearch finds the IDs, and PostgreSQL gives the values of the page."""
+
+import base64
+import hmac
+import json
+import re
+import time
+import unicodedata
+import uuid
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Any, Literal
+
+import phonenumbers
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from prooflead.crypto import ContactCipher
+from prooflead.db import AccessContext, Database
+from prooflead.errors import ApiError
+from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType, Storage
+from prooflead.jobs import WORKER
+from prooflead.search.client import SearchClient, SearchRefused
+from prooflead.search.copy import active_fields, alias
+from prooflead.search.filters import OPERATORS, Group, Op, Rule, can_filter, problems
+from prooflead.search.query import MATCHED, to_query
+
+RESULT_LIMIT = 10_000
+# All searches in this time use one snapshot, because a server can keep only some hundreds.
+SNAPSHOT_SECONDS = 20
+SNAPSHOT_LIFE = "10m"
+COUNT_VALUES = 50
+HIDDEN = "•••"
+_DEFAULT_SORT = {
+    Entity.person: (("seniority_rank", False), ("full_name", False)),
+    Entity.company: (("employee_count", True), ("company_name", False)),
+}
+_TABLES = {Entity.person: "people", Entity.company: "companies"}
+
+FieldKey = Annotated[str, StringConstraints(max_length=100)]
+
+
+class Sort(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: FieldKey
+    descending: bool = False
+
+
+class SearchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filters: Group = Group()
+    columns: list[FieldKey] = Field(default=[], max_length=100)
+    sort: list[Sort] = Field(default=[], max_length=3)
+    size: Literal[25, 50, 100] = 25
+    page: int = Field(default=1, ge=1, le=RESULT_LIMIT)
+    # From the first page. It keeps the rows at their places while an import runs.
+    cursor: Annotated[str, StringConstraints(max_length=10_000)] | None = None
+
+
+class SearchRow(BaseModel):
+    id: uuid.UUID
+    company_id: uuid.UUID | None
+    values: dict[str, Any]
+    # The fields in which a word search found the words.
+    matched: list[str]
+
+
+class SearchResult(BaseModel):
+    rows: list[SearchRow]
+    total: int
+    exact: bool
+    cursor: str
+
+
+class CountField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: FieldKey
+    starts_with: Annotated[str, StringConstraints(max_length=100)] = ""
+
+
+class CountsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filters: Group = Group()
+    fields: list[CountField] = Field(min_length=1, max_length=10)
+
+
+class ValueCount(BaseModel):
+    value: str
+    count: int
+    exact: bool
+
+
+class TotalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filters: Group = Group()
+
+
+class SearchField(BaseModel):
+    """A field that the account can use."""
+
+    key: str
+    label: str
+    entity: Entity
+    type: FieldType
+    group: str
+    sortable: bool
+    visible: bool
+    operators: list[Op]
+
+
+def _invalid(faults: dict[str, str]) -> ApiError:
+    return ApiError(422, "invalid_request", "The request is not valid.", faults)
+
+
+async def usable_fields(session: AsyncSession, entity: Entity) -> list[FieldDef]:
+    """The fields that the account of the session can use. A person has the company fields too."""
+    plan = await session.scalar(text("SELECT plan FROM core.account_settings")) or "free"
+    return sorted(
+        (
+            field
+            for field in await active_fields(session)
+            if (field.entity == entity or entity == Entity.person)
+            # The order of the plans comes with release 4. Until then, the plan must be the same.
+            and field.min_plan in (None, "free", plan)
+        ),
+        key=lambda field: (field.entity != entity, field.position, field.key),
+    )
+
+
+def field_out(field: FieldDef) -> SearchField:
+    return SearchField(
+        key=field.key,
+        label=field.label,
+        entity=Entity(field.entity),
+        type=FieldType(field.type),
+        group=field.group_name,
+        sortable=field.sortable,
+        visible=field.visible,
+        operators=list(OPERATORS[field.type]) if can_filter(field) else [],
+    )
+
+
+def mask(kind: str, value: str) -> str:
+    """A form that shows no contact value. Its length does not show the real length."""
+    if kind == FieldType.email:
+        name, _, domain = value.rpartition("@")
+        return f"{name[:1]}{HIDDEN}@{domain}" if name else HIDDEN
+    try:
+        return f"+{phonenumbers.parse(value).country_code} {HIDDEN}"
+    except phonenumbers.NumberParseException:
+        return HIDDEN
+
+
+async def _visible(
+    session: AsyncSession, entity: Entity, ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, Mapping[str, Any]]:
+    """The records that a customer can get. Release 5 adds the suppression list here.
+
+    An error here must stop the search, so no caller can catch it.
+    """
+    rows = await session.execute(
+        text(
+            f"SELECT * FROM core.{_TABLES[entity]}"  # noqa: S608 - a fixed name
+            " WHERE id = ANY(CAST(:ids AS uuid[])) AND status = 'active'"
+        ),
+        {"ids": list(ids)},
+    )
+    return {row["id"]: dict(row) for row in rows.mappings()}
+
+
+class Snapshots:
+    """A shared point in time for each index."""
+
+    def __init__(self, client: SearchClient) -> None:
+        self._client = client
+        self._found: dict[Entity, tuple[float, str]] = {}
+
+    async def get(self, entity: Entity) -> str:
+        made, name = self._found.get(entity, (0.0, ""))
+        if name and time.monotonic() - made < SNAPSHOT_SECONDS:
+            return name
+        index = alias(self._client, entity)
+        answer = await self._client.request(
+            "POST", f"/{index}/_search/point_in_time?keep_alive={SNAPSHOT_LIFE}"
+        )
+        self._found[entity] = (time.monotonic(), str(answer["pit_id"]))
+        return self._found[entity][1]
+
+    def forget(self, entity: Entity) -> None:
+        self._found.pop(entity, None)
+
+
+def _folded(value: str) -> str:
+    marks = unicodedata.normalize("NFKD", value)
+    return "".join(char for char in marks if not unicodedata.combining(char)).lower()
+
+
+def _literal(value: str) -> str:
+    """The value as a pattern of Lucene that finds only the value."""
+    return re.sub(r"([^\w\s])", r"\\\1", value)
+
+
+def _rounded(count: int) -> int:
+    if count <= RESULT_LIMIT:
+        return count
+    unit = int(10 ** (len(str(count)) - 2))
+    return count // unit * unit
+
+
+class Search:
+    """The search of one account."""
+
+    def __init__(
+        self,
+        database: Database,
+        client: SearchClient,
+        snapshots: Snapshots,
+        cipher: ContactCipher,
+        ctx: AccessContext,
+        entity: Entity,
+        fields: Sequence[FieldDef],
+    ) -> None:
+        self._database = database
+        self._client = client
+        self._snapshots = snapshots
+        self._cipher = cipher
+        self._ctx = ctx
+        self._entity = entity
+        self._fields = fields
+        self._keys = {field.key: field for field in fields}
+
+    async def rows(self, body: SearchBody) -> SearchResult:
+        faults = problems(body.filters, self._fields)
+        for number, key in enumerate(body.columns):
+            if key not in self._keys or not self._keys[key].visible:
+                faults[f"columns.{number}"] = "This field is not a column."
+        for number, sort in enumerate(body.sort):
+            if sort.field not in self._keys or not self._keys[sort.field].sortable:
+                faults[f"sort.{number}.field"] = "This field cannot sort."
+        if body.page * body.size > RESULT_LIMIT:
+            faults["page"] = f"Only the first {RESULT_LIMIT:,} results have pages. Add a filter."
+        if faults:
+            raise _invalid(faults)
+        given = self._open(body.cursor) if body.cursor else None
+        snapshot = given or await self._snapshots.get(self._entity)
+        query = {
+            "pit": {"id": snapshot, "keep_alive": SNAPSHOT_LIFE},
+            "query": to_query(body.filters, self._fields),
+            "sort": self._sort(body.sort),
+            "from": (body.page - 1) * body.size,
+            "size": body.size,
+            "track_total_hits": RESULT_LIMIT,
+            "_source": False,
+        }
+        try:
+            found = (await self._client.request("POST", "/_search", query))["hits"]
+        except SearchRefused as error:
+            if error.status != 404:
+                raise
+            # OpenSearch started again, or the page was open for a long time.
+            self._snapshots.forget(self._entity)
+            raise ApiError(410, "search_expired", "Run the search again.") from None
+        return SearchResult(
+            rows=await self._values(found["hits"], body.columns),
+            total=found["total"]["value"],
+            exact=found["total"]["relation"] == "eq",
+            cursor=self._seal(snapshot),
+        )
+
+    def _sort(self, wanted: Sequence[Sort]) -> list[dict[str, Any]]:
+        chosen = [(sort.field, sort.descending) for sort in wanted] or [
+            (key, down)
+            for key, down in _DEFAULT_SORT[self._entity]
+            if key in self._keys and self._keys[key].sortable
+        ]
+        kinds = {FieldType.integer: "long", FieldType.decimal: "double", FieldType.date: "date"}
+        result: list[dict[str, Any]] = [
+            {
+                key: {
+                    "order": "desc" if down else "asc",
+                    "missing": "_last",
+                    # A new field can be missing in the index for some seconds.
+                    "unmapped_type": kinds.get(FieldType(self._keys[key].type), "keyword"),
+                }
+            }
+            for key, down in dict(chosen).items()
+        ]
+        # The ID makes the order the same each time.
+        return [*result, {"id": {"order": "asc"}}]
+
+    async def _values(
+        self, hits: Sequence[dict[str, Any]], columns: Sequence[str]
+    ) -> list[SearchRow]:
+        ids = [uuid.UUID(hit["_id"]) for hit in hits]
+        async with self._database.session(WORKER) as session:
+            records = await _visible(session, self._entity, ids)
+            companies: dict[uuid.UUID, Mapping[str, Any]] = {}
+            if self._entity == Entity.person:
+                wanted = {row["company_id"] for row in records.values() if row["company_id"]}
+                companies = await _visible(session, Entity.company, list(wanted))
+        rows = []
+        for hit, key in zip(hits, ids, strict=True):
+            record = records.get(key)
+            if record is None:
+                continue  # Somebody removed it after the snapshot.
+            company = record if self._entity == Entity.company else None
+            company = company or companies.get(record.get("company_id") or uuid.UUID(int=0))
+            rows.append(
+                SearchRow(
+                    id=key,
+                    company_id=company["id"] if company else None,
+                    values=self._columns(columns, record, company),
+                    matched=sorted(
+                        {
+                            name.removeprefix(MATCHED)
+                            for name in hit.get("matched_queries", [])
+                            if name.startswith(MATCHED)
+                        }
+                    ),
+                )
+            )
+        return rows
+
+    def _columns(
+        self,
+        columns: Sequence[str],
+        record: Mapping[str, Any],
+        company: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
+        opened: dict[int, dict[str, Any]] = {}
+        values: dict[str, Any] = {}
+        for key in columns:
+            field = self._keys[key]
+            row = company if field.entity == Entity.company else record
+            if row is None:
+                continue
+            # What is encrypted stays hidden, also if it is not the value of a contact field.
+            contacts = opened.get(id(row))
+            if contacts is None:
+                sealed = row["contacts"]
+                contacts = opened[id(row)] = json.loads(self._cipher.open(sealed)) if sealed else {}
+            if contacts.get(key):
+                values[key] = mask(field.type, str(contacts[key]))
+                continue
+            if field.type in CONTACT_TYPES:
+                continue
+            value = row.get(key) if field.storage == Storage.column else None
+            value = row["attributes"].get(key) if value is None else value
+            if value is not None:
+                hidden = key.endswith("_phone_extension")
+                values[key] = HIDDEN if hidden else value
+        return values
+
+    def _seal(self, snapshot: str) -> str:
+        mark = self._mark(snapshot)
+        return f"{base64.urlsafe_b64encode(mark).decode()}.{snapshot}"
+
+    def _open(self, cursor: str) -> str:
+        mark, _, snapshot = cursor.partition(".")
+        good = base64.urlsafe_b64encode(self._mark(snapshot)).decode()
+        if not hmac.compare_digest(mark.encode(), good.encode()):
+            raise ApiError(400, "invalid_cursor", "Run the search again.")
+        return snapshot
+
+    def _mark(self, snapshot: str) -> bytes:
+        value = json.dumps([self._ctx.account_id, str(self._entity), snapshot])
+        return self._cipher.digest("search_cursor", value)
+
+    async def total(self, body: TotalBody) -> int:
+        """The exact number of records."""
+        self._check(body.filters)
+        index = alias(self._client, self._entity)
+        query = {"query": to_query(body.filters, self._fields)}
+        return int((await self._client.request("POST", f"/{index}/_count", query))["count"])
+
+    async def counts(self, body: CountsBody) -> dict[str, list[ValueCount]]:
+        """The most frequent values of each field, with the number of records."""
+        faults = problems(body.filters, self._fields)
+        for number, item in enumerate(body.fields):
+            field = self._keys.get(item.field)
+            if (
+                field is None
+                or not field.filterable
+                or field.type in CONTACT_TYPES | {FieldType.date, FieldType.decimal}
+            ):
+                faults[f"fields.{number}.field"] = "This field has no list of values."
+        if faults:
+            raise _invalid(faults)
+        parts = {item.field: self._count_query(item, body.filters) for item in body.fields}
+        index = alias(self._client, self._entity)
+        answer = await self._client.request(
+            "POST", f"/{index}/_search", {"size": 0, "track_total_hits": False, "aggs": parts}
+        )
+        return {
+            name: [
+                ValueCount(
+                    value=self._label(bucket),
+                    count=_rounded(bucket["doc_count"]),
+                    exact=bucket["doc_count"] <= RESULT_LIMIT,
+                )
+                for bucket in found["values"]["buckets"]
+            ]
+            for name, found in answer["aggregations"].items()
+        }
+
+    def _count_query(self, item: CountField, filters: Group) -> dict[str, Any]:
+        terms: dict[str, Any] = {"field": item.field, "size": COUNT_VALUES}
+        values: dict[str, Any] = {"terms": terms}
+        kind = self._keys[item.field].type
+        if kind not in (FieldType.integer, FieldType.boolean):
+            # The index joins "Pune" and "PUNE". The most frequent spelling is the label.
+            values["aggs"] = {"label": {"terms": {"field": f"{item.field}.raw", "size": 5}}}
+            if item.starts_with:
+                terms["include"] = _literal(_folded(item.starts_with)) + ".*"
+        return {
+            "filter": to_query(_without(filters, item.field), self._fields),
+            "aggs": {"values": values},
+        }
+
+    def _label(self, bucket: dict[str, Any]) -> str:
+        if "key_as_string" in bucket:
+            return str(bucket["key_as_string"])
+        key = str(bucket["key"])
+        # In a list field, the other values of the record are also in these buckets.
+        for label in bucket.get("label", {}).get("buckets", []):
+            if _folded(label["key"]) == key:
+                return str(label["key"])
+        return key
+
+    def _check(self, filters: Group) -> None:
+        if faults := problems(filters, self._fields):
+            raise _invalid(faults)
+
+
+def _without(tree: Group, key: str) -> Group:
+    """The filters without the selected values of one field.
+
+    So a customer sees how many records a second value adds.
+    """
+    if tree.any is not None:
+        return tree
+    return Group(
+        all=[
+            node
+            for node in tree.all or []
+            if not (
+                isinstance(node, Rule)
+                and node.field == key
+                and node.op == Op.is_
+                and not node.exclude
+                and node.match == "any"
+            )
+        ]
+    )
