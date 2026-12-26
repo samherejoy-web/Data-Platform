@@ -53,9 +53,11 @@ export const useFilterText = (fields: SearchField[]) => {
     }
     const { field, op, values, exclude, match } = node;
     const shown = boolean.has(field)
-      ? values.map((value) => t(value === 'true' ? 'search-yes' : 'search-no'))
+      ? values.map((value) =>
+          value === 'true' ? t('search-yes') : t('search-no')
+        )
       : values;
-    const word = t(match === 'all' ? 'search-and' : 'search-or');
+    const word = match === 'all' ? t('search-and') : t('search-or');
     let end = shown.slice(0, SHOWN).join(` ${word} `);
     if (op === 'between') {
       const [low, high] = values;

@@ -135,7 +135,7 @@ export const ResultTable = ({
           {String(item)}
         </span>
       ));
-    if (type === 'boolean') return t(value ? 'search-yes' : 'search-no');
+    if (type === 'boolean') return value ? t('search-yes') : t('search-no');
     if (type === 'url') {
       const href = safeUrl(value);
       return href ? (

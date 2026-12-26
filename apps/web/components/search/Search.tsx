@@ -2,7 +2,6 @@ import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
-import { Alert } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { PageState } from '@/components/ui/page-state';
 import { toast } from '@/components/ui/toast';
@@ -267,9 +266,9 @@ export const Search = ({ teamId }: { teamId: string }) => {
         </div>
       )}
       {missing.length > 0 && (
-        <Alert status="warning">
+        <p role="status" className="rounded-[7px] border border-warn px-3 py-2">
           {t('search-view-missing', { fields: missing.join(', ') })}
-        </Alert>
+        </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <p role="status" className="mr-auto text-lg font-semibold tabular-nums">

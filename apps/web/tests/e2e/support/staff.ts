@@ -55,7 +55,7 @@ export const staffTest = base.extend<{ blocked: string[] }>({
 });
 
 /** Makes one person for each role, and starts the core service for the tests of this file. */
-export const startAdmin = () => {
+export const startAdmin = ({ search = false } = {}) => {
   staffTest.beforeAll(async () => {
     staffTest.setTimeout(120_000);
     for (const role of Object.keys(names) as StaffRole[]) {
@@ -75,7 +75,7 @@ export const startAdmin = () => {
     service = await startCore(
       Number(process.env.E2E_CORE_PORT),
       publicKey.trim().replace(/\n/g, '\\n'),
-      { full: true }
+      { full: true, search }
     );
   });
 

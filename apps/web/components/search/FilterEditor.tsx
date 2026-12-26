@@ -88,7 +88,9 @@ const Values = ({
             >
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 {field.type === 'boolean'
-                  ? t(value === 'true' ? 'search-yes' : 'search-no')
+                  ? value === 'true'
+                    ? t('search-yes')
+                    : t('search-no')
                   : value}
               </span>
               <span className="text-sm tabular-nums text-mut">
@@ -211,13 +213,13 @@ const Form = ({
           {(op === 'between' ? [0, 1] : [0]).map((end) => (
             <Field
               key={end}
-              label={t(
+              label={
                 op !== 'between'
-                  ? 'search-date'
+                  ? t('search-date')
                   : end === 0
-                    ? 'search-from'
-                    : 'search-to'
-              )}
+                    ? t('search-from')
+                    : t('search-to')
+              }
             >
               {(props) => (
                 <Input
@@ -322,7 +324,7 @@ export const FilterEditor = ({ open, ...props }: FilterEditorProps) => {
     <Dialog
       open={open}
       onOpenChange={(next) => next || props.onClose()}
-      title={t(props.rule ? 'search-edit-filter' : 'search-add-filter')}
+      title={props.rule ? t('search-edit-filter') : t('search-add-filter')}
       closeLabel={t('close')}
     >
       {/* The dialog removes the form when it closes, so each opening starts new. */}
