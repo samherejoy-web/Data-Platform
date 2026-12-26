@@ -222,8 +222,9 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
     urls = make_database()
     config = alembic_config(urls.owner)
     tables = text(
-        "SELECT tablename FROM pg_tables WHERE schemaname = 'core'"
-        " AND tablename <> 'alembic_version' ORDER BY tablename"
+        "SELECT relname FROM pg_class WHERE relnamespace = to_regnamespace('core')"
+        " AND relkind IN ('r', 'p') AND NOT relispartition"
+        " AND relname <> 'alembic_version' ORDER BY relname"
     )
 
     command.upgrade(config, "head")
@@ -235,7 +236,12 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "account_settings",
         "audit_log",
         "brand_versions",
+        "companies",
+        "company_closure",
         "field_defs",
+        "jobs",
+        "people",
         "rate_versions",
+        "record_keys",
         "saved_views",
     ]
