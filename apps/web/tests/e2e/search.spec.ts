@@ -609,3 +609,44 @@ test('a person can search with only the keyboard', async ({ page }) => {
   await expect(add).toBeFocused();
   await total(page, '30 people');
 });
+
+test('a hidden field has no counts, and an extension has only "is known"', async ({
+  page,
+}) => {
+  await page.route('**/api/core/v1/search/person/fields', async (route) => {
+    const response = await route.fetch();
+    const fields: { key: string }[] = await response.json();
+    await route.fulfill({
+      response,
+      json: fields.map((field) =>
+        field.key === 'city'
+          ? { ...field, visible: false }
+          : field.key === 'work_phone_extension'
+            ? { ...field, operators: ['known', 'unknown'] }
+            : field
+      ),
+    });
+  });
+  let counts = 0;
+  await page.route('**/api/core/v1/search/person/counts', (route) => {
+    counts += 1;
+    return route.fallback();
+  });
+  await openPage(page);
+  const dialog = await addFilter(page, 'City');
+  await dialog.getByLabel('Values', { exact: true }).fill('Pune');
+  await page.waitForTimeout(500);
+  expect(counts).toBe(0);
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await total(page, '10 people');
+
+  await addFilter(page, 'Work direct phone extension');
+  await expect(dialog.getByLabel('Condition').locator('option')).toHaveText([
+    'is known',
+    'is not known',
+  ]);
+  await expect(dialog.getByLabel('Values', { exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await total(page, '0 people');
+  expect(counts).toBe(0);
+});
