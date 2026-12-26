@@ -63,7 +63,7 @@ services:
 
   # Runs once before core starts. Only this service gets the pl_owner password.
   migrate:
-    image: prooflead-core:0.1.0
+    image: prooflead-core:${IMAGE_TAG:-0.1.0}
     pull_policy: never
     command:
       - sh
@@ -77,7 +77,7 @@ services:
 
   core:
     build: ./services/core
-    image: prooflead-core:0.1.0
+    image: prooflead-core:${IMAGE_TAG:-0.1.0}
     environment:
       PL_ENV: ${PL_ENV:-local}
       PL_DATABASE_URL: postgresql+asyncpg://pl_app:${PL_APP_PASSWORD}@postgres:5432/prooflead
@@ -123,7 +123,7 @@ services:
 
   # Runs once before web starts.
   web-migrate:
-    image: prooflead-web:0.1.0
+    image: prooflead-web:${IMAGE_TAG:-0.1.0}
     pull_policy: never
     working_dir: /migrate
     command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
@@ -135,7 +135,7 @@ services:
 
   web:
     build: ./apps/web
-    image: prooflead-web:0.1.0
+    image: prooflead-web:${IMAGE_TAG:-0.1.0}
     environment:
       DATABASE_URL: postgresql://pl_web:${PL_WEB_PASSWORD}@postgres:5432/prooflead
       APP_URL: ${APP_URL:-http://localhost:3000}

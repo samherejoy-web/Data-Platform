@@ -1,0 +1,94 @@
+# The changes for a server on the internet. Use it with compose.yaml:
+#   docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml ...
+# "make prod-up" does this. Read docs/DEPLOY.md first.
+# Only the proxy has public ports. It gets and renews the TLS certificate.
+
+x-service: &service
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+services:
+  proxy:
+    <<: *service
+    image: caddy:2.11.9-alpine
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set it in .env.production}
+    ports:
+      - "${PROXY_BIND:-0.0.0.0}:80:80"
+      - "${PROXY_BIND:-0.0.0.0}:443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates. Keep this volume, because the certificate service limits new requests.
+      - proxy-data:/data
+    networks:
+      edge: {ipv4_address: 10.83.0.2}
+    depends_on:
+      web: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+
+  postgres:
+    <<: *service
+    ports: !reset []
+    # The largest part of the memory of the server can go here.
+    mem_limit: ${POSTGRES_MEMORY:-1g}
+
+  valkey:
+    <<: *service
+    ports: !reset []
+
+  storage:
+    <<: *service
+    ports: !reset []
+
+  migrate:
+    logging: *logging
+
+  core:
+    <<: *service
+    ports: !reset []
+    environment:
+      PL_ENV: production
+
+  # Production sends real mail, so the mail catcher does not start.
+  mail:
+    profiles: [local]
+
+  web-migrate:
+    logging: *logging
+
+  web:
+    <<: *service
+    ports: !reset []
+    networks: [default, edge]
+    environment:
+      APP_URL: https://${SITE_DOMAIN}
+      NEXTAUTH_URL: https://${SITE_DOMAIN}
+      SMTP_HOST: ${SMTP_HOST:?set it in .env.production}
+      SMTP_PORT: ${SMTP_PORT:?set it in .env.production}
+      SMTP_FROM: ${SMTP_FROM:?set it in .env.production}
+      # Only the proxy can name the address of the visitor.
+      TRUSTED_PROXIES: 10.83.0.2
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      core: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+      web-migrate: {condition: service_completed_successfully}
+
+networks:
+  # The proxy can reach only the web app. The databases are not in this network.
+  edge:
+    ipam:
+      config:
+        - subnet: 10.83.0.0/24
+          # Docker gives addresses from the second half, so the address of the proxy stays free.
+          ip_range: 10.83.0.128/25
+
+volumes:
+  proxy-data:

@@ -1,0 +1,58 @@
+#!/bin/sh
+# Starts the production files as a separate project on this computer, and examines them.
+# It uses https://localhost, a mail catcher and new secrets. At the end it removes all of them.
+# Usage: sh scripts/check-production.sh [--no-build]
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+export PROJECT=prooflead-check ENV_FILE="$work/env" IMAGE_TAG=check PROXY_BIND=127.0.0.1
+mail=prooflead-check-mail
+prod() { sh scripts/prod.sh "$@"; }
+finish() {
+  code=$?
+  [ "$code" = 0 ] || prod logs --tail 30 || true
+  docker rm -f "$mail" >/dev/null 2>&1 || true
+  prod --profile local --profile search down -v >/dev/null 2>&1 || true
+  rm -rf "${work:?}"
+  exit "$code"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+sh scripts/production-secrets.sh "$ENV_FILE" > /dev/null
+sed -i -e 's/^SITE_DOMAIN=.*/SITE_DOMAIN=localhost/' -e "s/^SMTP_HOST=.*/SMTP_HOST=$mail/" \
+  -e 's/^SMTP_PORT=.*/SMTP_PORT=1025/' -e 's/^SMTP_FROM=.*/SMTP_FROM=no-reply@company.example/' "$ENV_FILE"
+[ "${1:-}" = --no-build ] || prod build core web
+prod up -d --wait
+docker run -d --name "$mail" --network prooflead-check_default -p 127.0.0.1:18025:8025 \
+  axllent/mailpit:v1.35.1 > /dev/null
+
+# Caddy makes its own certificate authority for localhost.
+prod exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > "$work/root.crt"
+stack() { NODE_EXTRA_CA_CERTS="$work/root.crt" node scripts/stack-check.mjs https://localhost http://127.0.0.1:18025; }
+is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2, not $3"; exit 1; fi; }
+users() { prod exec -T postgres psql -U prooflead -tAc 'SELECT count(*) FROM "User"' prooflead; }
+# Writes or reads one file through the storage code of the core service.
+file() { prod exec -T core /app/.venv/bin/python -c "
+import asyncio, sys
+from prooflead.config import Settings
+from prooflead.storage import S3Storage
+store = S3Storage(Settings())
+if sys.argv[1] == 'put': asyncio.run(store.put('check', sys.argv[2].encode()))
+else: print((asyncio.run(store.get('check')) or b'').decode())" "$@"; }
+
+is "HTTP goes to HTTPS" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" "308 https://localhost/"
+is "only the proxy has public ports" "$(docker ps --filter label=com.docker.compose.project=prooflead-check --filter publish=1-65535 --format '{{.Label "com.docker.compose.service"}}')" proxy
+stack
+file put before
+before=$(users)
+folder=$(sh scripts/backup.sh "$work/backups")
+file put after
+stack > /dev/null
+is "a new account after the backup" "$(users)" "$((before + 1))"
+sh scripts/restore.sh "$folder" replace-all-data > /dev/null
+is "accounts after the restore" "$(users)" "$before"
+is "files after the restore" "$(file get)" before
+stack > /dev/null
+echo "PASS the app works after the restore"

@@ -19,6 +19,9 @@ node_modules/
 # Environment variables
 .env
 .env.new
+.env.production
+.env.production.new
+/backups/
 # Editor directories and files
 .idea
 .vscode

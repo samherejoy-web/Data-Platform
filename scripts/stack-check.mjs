@@ -1,0 +1,41 @@
+// Usage: node stack-check.mjs [WEB_URL] [MAIL_URL]. Signs up, confirms, signs in and calls the core service.
+const web = process.argv[2] ?? 'http://localhost:3000';
+const mail = process.argv[3] ?? 'http://127.0.0.1:18025';
+let failed = 0;
+const check = (name, ok, more = '') => { console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : more); if (!ok) failed++; };
+const id = Date.now().toString(36);
+const email = `check-${id}@company.example`, password = `a-long-password-${id}`;
+let cookie = '';
+const call = async (path, { method = 'GET', body, headers = {} } = {}) => {
+  const r = await fetch(web + path, { method, redirect: 'manual', body: body && JSON.stringify(body),
+    headers: { ...(body && { 'content-type': 'application/json' }), origin: web, cookie, ...headers } });
+  const text = await r.text(); let json; try { json = JSON.parse(text); } catch {}
+  return { status: r.status, text, json, headers: r.headers };
+};
+let r = await call('/api/health'); check('health', r.status === 200, r.text);
+r = await call('/auth/login'); check('login page', r.status === 200 && r.text.includes('ProofLead')); check('policy header', !!r.headers.get('content-security-policy'));
+r = await call('/api/core/v1/fields?entity=person'); check('core needs a session', r.status === 401, r.status);
+r = await call('/api/auth/join', { method: 'POST', body: { name: 'Check Person', email, password, team: `Check ${id}` } });
+check('sign up', r.status === 201, `${r.status} ${r.text}`);
+r = await call('/api/auth/login', { method: 'POST', body: { email, password } }); check('login refused before confirmation', r.status === 403, `${r.status} ${r.text}`);
+let link;
+for (let i = 0; i < 20 && !link; i++) {
+  const found = await (await fetch(`${mail}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`)).json();
+  if (found.messages?.[0]) { const m = await (await fetch(`${mail}/api/v1/message/${found.messages[0].ID}`)).json(); link = (m.HTML.match(/href="([^"]*token=[^"]*)"/) ?? [])[1]?.replaceAll('&amp;', '&'); }
+  else await new Promise((d) => setTimeout(d, 500));
+}
+check('mail with link', !!link);
+if (link) { const u = new URL(link); check('link address', u.origin === web, link); r = await call(u.pathname + u.search); check('confirm page', r.status === 200, r.status);
+  // The button of the page sends this.
+  r = await call('/api/auth/confirm-email', { method: 'POST', body: { token: u.searchParams.get('token') } });
+  check('confirm', r.status === 200 && /email-confirmed/.test(r.json?.data?.next), `${r.status} ${r.text}`); }
+r = await call('/api/auth/login', { method: 'POST', body: { email, password } }); check('sign in', r.status === 200, `${r.status} ${r.text}`);
+cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+r = await call('/api/teams'); const team = r.json?.data?.[0]; check('team', r.status === 200 && !!team, r.text);
+r = await call('/api/core/v1/fields?entity=person', { headers: { 'x-account-id': team?.id } }); console.log('core /v1/fields?entity=person', r.status, r.text.slice(0, 200)); check('core answers through the proxy', r.status === 200, r.text);
+r = await call('/api/core/v1/fields?entity=person', { headers: { 'x-account-id': crypto.randomUUID() } }); check('other account gives 403', r.status === 403, r.status);
+r = await call('/api/core/v1/admin/fields', { headers: { 'x-account-id': team?.id } }); check('admin route refused', [403, 404].includes(r.status), r.status);
+for (const page of ['', '/fields', '/audit']) { r = await call(`/admin${page}`); check(`admin page ${page || '/'} hidden`, r.status === 404, r.status); }
+r = await call('/api/brand'); check('brand from the core service', r.json?.data?.product_name === 'ProofLead', r.text);
+r = await call(`/teams/${team?.slug}/settings`); check('team page', r.status === 200, r.status);
+process.exit(failed ? 1 : 0);

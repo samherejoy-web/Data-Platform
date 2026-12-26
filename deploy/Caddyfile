@@ -1,0 +1,11 @@
+# Caddy gets a certificate for the domain and sends HTTP to HTTPS.
+# It has no access log, because an address can hold a token or personal data.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	# The largest upload is an avatar of 3 MB.
+	request_body {
+		max_size 5MB
+	}
+	# Caddy replaces X-Forwarded-For from the visitor with the real address.
+	reverse_proxy web:3000
+}

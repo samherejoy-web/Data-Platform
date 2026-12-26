@@ -85,6 +85,16 @@ jobs:
       # The Compose file starts PostgreSQL, Valkey and the mail catcher, with new local secrets.
       - run: make test-web
 
+  # Builds the real images, and starts them with the production files.
+  production-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+      - run: make check-production
+
   secret-scan:
     runs-on: ubuntu-24.04
     steps:
@@ -106,7 +116,12 @@ jobs:
         with:
           version: "0.14.0"
       - run: uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
-      - run: uvx pip-audit@2.10.1 --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+      # Pillow has no corrected version for CVE-2026-137940. The fault is in ImageMath with a TIFF
+      # image. We do not use ImageMath, and brand/images.py opens only PNG, JPEG and WebP.
+      # Remove this exception when a new Pillow version is available.
+      - run: >-
+          uvx pip-audit@2.10.1 --require-hashes --disable-pip --ignore-vuln CVE-2026-137940
+          -r "$RUNNER_TEMP/requirements.txt"
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"

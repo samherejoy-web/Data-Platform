@@ -2,16 +2,9 @@ import nodemailer from 'nodemailer';
 
 import { currentBrand } from '../brand';
 import env from '../env';
+import { smtpOptions } from './smtp';
 
-const transporter = nodemailer.createTransport({
-  host: env.smtp.host,
-  port: env.smtp.port,
-  secure: false,
-  auth: {
-    user: env.smtp.user,
-    pass: env.smtp.password,
-  },
-});
+const transporter = nodemailer.createTransport(smtpOptions(env.smtp));
 
 interface EmailData {
   to: string;
