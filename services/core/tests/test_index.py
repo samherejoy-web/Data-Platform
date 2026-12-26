@@ -91,12 +91,26 @@ async def test_a_load_makes_the_documents(index: Index) -> None:
     assert await index.copy() == 0
 
 
+async def _add_extension(index: Index) -> None:
+    async with index.database.session(WORKER) as session:
+        await session.execute(
+            text(
+                "UPDATE core.people SET attributes = attributes ||"
+                """ '{"mobile_phone_extension": "7788"}' WHERE full_name = 'Ravi Nair'"""
+            )
+        )
+
+
 async def test_no_document_has_a_contact_value(index: Index) -> None:
     await index.kit.load(ASHA, RAVI)
+    await _add_extension(index)
     await index.copy()
-    everything = json.dumps([await index.all(), await index.all("companies")])
-    for value in ("asha.rao", "ravi@", "9812345678", "98123 45678"):
+    people = await index.all()
+    everything = json.dumps([people, await index.all("companies")])
+    for value in ("asha.rao", "ravi@", "9812345678", "98123 45678", "7788"):
         assert value not in everything
+    # A customer can still ask for records that have an extension.
+    assert "mobile_phone_extension" in people["Ravi Nair"]["known"]
 
 
 async def test_a_second_load_changes_the_document(index: Index) -> None:
@@ -145,6 +159,54 @@ async def test_a_changed_company_changes_its_people(
     await index.kit.load(company | {"employee_count": "250"})
     await index.copy()
     assert [doc["employee_count"] for doc in (await index.all()).values()] == [250] * 5
+
+
+async def test_a_second_chunk_with_the_same_values_queues_nothing(index: Index) -> None:
+    batch = await index.kit.add(ASHA, ASHA, ASHA)
+    await index.kit.run(batch, chunk=1)
+    async with index.database.session(WORKER) as session:
+        rows = await session.execute(
+            text("SELECT entity, count(*) FROM core.index_queue GROUP BY entity")
+        )
+        assert {row.entity: row.count for row in rows} == {"person": 1, "company": 1}
+
+
+async def test_a_late_commit_is_not_lost(index: Index) -> None:
+    await index.kit.load(ASHA)
+    await index.copy()
+    async with index.database.session(WORKER) as late:
+        await late.execute(text("UPDATE core.people SET city = 'Mumbai'"))
+        # A different transaction queues the same record later, and commits first.
+        async with index.database.session(WORKER) as session:
+            await session.execute(
+                text(
+                    "INSERT INTO core.index_queue (entity, record_id)"
+                    " SELECT 'person', id FROM core.people"
+                )
+            )
+        await index.copy()
+        assert [doc["city"] for doc in (await index.all()).values()] == ["Pune"]
+    await index.copy()
+    assert [doc["city"] for doc in (await index.all()).values()] == ["Mumbai"]
+
+
+async def test_no_copy_runs_while_the_alias_moves(
+    index: Index, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await index.kit.load(ASHA)
+    request = index.client.request
+    seen = []
+
+    async def during(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if path == "/_aliases" or method == "DELETE":
+            seen.append(await copy_some(index.database, index.client, index.kit.cipher))
+        return await request(method, path, body)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(index.client, "request", during)
+        await rebuild_index(index.database, index.client, index.kit.cipher, Entity.person)
+    assert seen == [0]
+    assert await index.copy() > 0
 
 
 async def test_the_same_values_again_do_not_queue_a_record(index: Index) -> None:

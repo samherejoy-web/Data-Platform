@@ -1,5 +1,6 @@
 """The search routes. Each member of an account can use them."""
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -30,6 +31,9 @@ from prooflead.search.service import (
 
 log = logging.getLogger("prooflead.search")
 
+# The web app waits 8 seconds. One search can have some calls, and this is the limit for all.
+SEARCH_SECONDS = 7
+
 router = APIRouter(prefix="/v1/search/{entity}")
 
 _need_account = require_account()
@@ -41,11 +45,13 @@ def _unavailable() -> ApiError:
     return ApiError(503, "search_unavailable", "The search does not answer. Try again.")
 
 
-async def _search(entity: Entity, request: Request, ctx: Context, session: Session) -> Search:
+async def _search(entity: Entity, request: Request, ctx: Context) -> Search:
     state = request.app.state
     if state.search is None or state.cipher is None:
         raise _unavailable()
-    fields = await usable_fields(session, entity)
+    # The session ends here. A request that waits for OpenSearch must not keep a connection.
+    async with state.database.session(ctx) as session:
+        fields = await usable_fields(session, entity)
     return Search(state.database, state.search, state.snapshots, state.cipher, ctx, entity, fields)
 
 
@@ -58,9 +64,10 @@ async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
     start = time.monotonic()
     result: dict[str, int] = {}
     try:
-        yield result
-    except (SearchDown, SearchRefused) as error:
-        log.error("search failed", extra={"kind": kind, "error": str(error)})
+        async with asyncio.timeout(SEARCH_SECONDS):
+            yield result
+    except (SearchDown, SearchRefused, TimeoutError) as error:
+        log.error("search failed", extra={"kind": kind, "error": str(error) or "timeout"})
         raise _unavailable() from None
     log.info(
         "search",

@@ -1,8 +1,10 @@
 """Sentences and the filters that they make. It needs no database."""
 # ruff: noqa: E501 - one line for each sentence
 
+import asyncio
 import json
-from collections.abc import Callable
+import time
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx2
@@ -11,6 +13,7 @@ import pytest
 from prooflead.fields.models import Entity, FieldDef
 from prooflead.fields.seed import starting_fields
 from prooflead.imports.countries import country_code
+from prooflead.search import sentence
 from prooflead.search.filters import Op, Rule, problems, rules
 from prooflead.search.sentence import Model, Parsed, ask_model, parse
 
@@ -154,10 +157,12 @@ def answer(content: Any) -> httpx2.Response:
     return httpx2.Response(200, json={"choices": [{"message": {"content": text}}]})
 
 
-async def ask(handler: Callable[[httpx2.Request], httpx2.Response]) -> Parsed | None:
+async def ask(
+    handler: Callable[[httpx2.Request], httpx2.Response], words: str = "people in Pune"
+) -> Parsed | None:
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http:
         model = Model("https://model.example/v1/", "secret-key", "some-model")
-        return await ask_model(http, model, "people in Pune", FIELDS)
+        return await ask_model(http, model, words, FIELDS)
 
 
 async def test_a_good_answer_of_the_model() -> None:
@@ -201,8 +206,69 @@ async def test_a_bad_answer_of_the_model(reply: Callable[[], httpx2.Response]) -
     assert await ask(lambda _: reply()) is None
 
 
-async def test_a_slow_model() -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        raise httpx2.ReadTimeout("slow", request=request)
+async def test_a_slow_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sentence, "MODEL_SECONDS", 0.05)
 
-    assert await ask(handler) is None
+    class Slow(httpx2.AsyncByteStream):
+        """Each part comes in time, but the full answer does not."""
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for _ in range(100):
+                await asyncio.sleep(0.02)
+                yield b" "
+
+    start = time.monotonic()
+    assert await ask(lambda _: httpx2.Response(200, stream=Slow())) is None
+    assert time.monotonic() - start < 1
+
+
+async def test_the_model_gets_no_contact_values() -> None:
+    seen = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.content.decode())
+        return httpx2.Response(500)
+
+    words = "asha.rao@acme.example or +91 98123 45678 or (212) 555-0123, more than 1000000 revenue"
+    await ask(handler, words)
+    for value in ("asha.rao", "98123", "45678", "555-0123"):
+        assert value not in seen[0]
+    assert "1000000" in seen[0]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "companies with 1000-10000 employees", "500-10000 employees", "10000-50000 employees",
+        "revenue 100 000 000", "revenue over 10000000000", "revenue over 10 000 000 000",
+        "founded 2010-2020",
+    ],
+)  # fmt: skip
+def test_a_number_is_not_a_phone(words: str) -> None:
+    assert sentence._without_contacts(words) == words
+
+
+@pytest.mark.parametrize(
+    "phone",
+    [
+        "022 2345 6789",
+        "020 7946 0958",
+        "98 1234 5678",
+        "9812345678",
+        "+1 212 555 0123",
+        "(212) 555-0123",
+    ],
+)
+def test_a_phone_does_not_go_to_the_model(phone: str) -> None:
+    assert (
+        sentence._without_contacts(f"the CTO with {phone} in Pune")
+        == "the CTO with [phone] in Pune"
+    )
+
+
+def test_two_limits_make_one_range() -> None:
+    found = parse(
+        "companies with more than 50 employees and less than 200 employees", FIELDS, Entity.company
+    )
+    [one] = [rule for rule in rules(found.filters) if rule.field == "employee_count"]
+    assert one.values == ["51", "199"]

@@ -81,6 +81,9 @@ def test_a_good_rule(good: dict[str, Any]) -> None:
         (rule("employee_count", "between", "", ""), "values"),
         (rule("employee_count", "between", "500", "200"), "values"),
         (rule("growth", "is", "NaN"), "values"),
+        (rule("growth", "is", "1_000"), "values"),
+        (rule("growth", "is", " 5 "), "values"),
+        (rule("growth", "is", "1e400"), "values"),
         (rule("founder", "is", "yes"), "values"),
         (rule("job_change_date", "after", "2026-02-30"), "values"),
         (rule("job_change_date", "after", "2026-01-01", "2026-01-02"), "values"),
@@ -100,6 +103,29 @@ def test_the_number_of_values() -> None:
     many = [rule("title", "contains", *["x"] * 100) for _ in range(6)]
     assert list(check(*many)) == ["filters"]
     assert list(check(*[rule("city", "is", "x")] * 201)) == ["filters"]
+
+
+def test_the_number_of_words() -> None:
+    assert check(rule("anywhere", "contains", "word " * 90)) == {}
+    assert list(check(rule("anywhere", "contains", "word " * 95))) == ["filters"]
+    # Each of these characters is a word for the index.
+    assert list(check(rule("anywhere", "contains", "\u8edf" * 95))) == ["filters"]
+    # A long list of whole values is one part.
+    assert check(rule("title", "is", *["a b c d"] * 5000)) == {}
+
+
+def test_an_excluded_filter_is_one_more_part() -> None:
+    many = [rule("title", "contains", "a b c d e", exclude=True) for _ in range(180)]
+    assert list(check(*many)) == ["filters"]
+
+
+def test_a_hindi_word_is_one_word() -> None:
+    assert check(rule("anywhere", "contains", "\u0915\u0940\u092e\u0924 " * 85)) == {}
+
+
+def test_the_number_of_groups() -> None:
+    assert check(*[{"any": []}] * 100) == {}
+    assert list(check(*[{"any": []}] * 101)) == ["filters"]
 
 
 def test_the_number_of_levels() -> None:

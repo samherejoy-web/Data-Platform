@@ -7,10 +7,10 @@ phone number. `known` has the key of each field with a value, also of the contac
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
-from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType, Storage
+from prooflead.fields.models import Entity, FieldDef, FieldType, Storage, is_hidden
 
 # Increase this number after a change of this file. The worker then makes new indexes.
-FORMAT = 1
+FORMAT = 2
 ALIASES = {Entity.person: "people", Entity.company: "companies"}
 
 # A longer value is not in the index as one term. The text form still finds its words.
@@ -43,7 +43,7 @@ def indexed(fields: Iterable[FieldDef], entity: Entity) -> list[FieldDef]:
     return [
         field
         for field in fields
-        if field.type not in CONTACT_TYPES
+        if not is_hidden(field.key, field.type)
         and (field.filterable or field.sortable)
         and (field.entity == entity or entity == Entity.person)
     ]
@@ -124,11 +124,11 @@ def document(
     known = set(contacts)
     for field in fields:
         row = company if field.entity == Entity.company else record
-        value = None if row is None or field.type in CONTACT_TYPES else _value(field, row)
+        value = None if row is None else _value(field, row)
         if value is None:
             continue
         known.add(field.key)
-        if field.filterable or field.sortable:
+        if (field.filterable or field.sortable) and not is_hidden(field.key, field.type):
             result[field.key] = value
     active = {field.key for field in fields}
     result["known"] = sorted(known & active)

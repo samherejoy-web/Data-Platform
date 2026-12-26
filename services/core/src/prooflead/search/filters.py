@@ -7,20 +7,23 @@ import re
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, StringConstraints, Tag
 
-from prooflead.fields.models import CONTACT_TYPES, FieldDef, FieldType
+from prooflead.fields.models import FieldDef, FieldType, is_hidden
 
 MAX_LEVELS = 3
 MAX_RULES = 200
+MAX_GROUPS = 100
 MAX_VALUES = 10_000
 # Each of these values is one part of the query, so there can be only a few.
 MAX_PARTS = 100
 MAX_ALL_PARTS = 500
+# OpenSearch refuses a query with more than 1,024 parts. A word in one field is one part.
+MAX_CLAUSES = 1000
 
 # These two are not fields of the registry.
 TREE = "company_tree"  # A company and all companies below it.
@@ -103,8 +106,37 @@ def rules(tree: Group) -> Iterator[Rule]:
             yield from rules(node)
 
 
+def _groups(tree: Group) -> int:
+    nodes = [*(tree.all or []), *(tree.any or [])]
+    return sum(1 + _groups(node) for node in nodes if isinstance(node, Group))
+
+
 def can_filter(field: FieldDef) -> bool:
-    return field.filterable or field.type in CONTACT_TYPES
+    return field.filterable or is_hidden(field.key, field.type)
+
+
+def operators(field: FieldDef) -> tuple[Op, ...]:
+    return _PRESENCE if is_hidden(field.key, field.type) else OPERATORS[field.type]
+
+
+# The index splits a text into words. Each Chinese or Japanese character is one word there, and
+# also most symbols. This count is never too low.
+_WORD = re.compile(r"[\u2e80-\u30ff\u31c0-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]|\w|\S")
+# The vowel signs of the scripts of India and South-East Asia are a part of their word.
+_LETTERS = re.compile(
+    r"(?:[^\W\u2e80-\u30ff\u31c0-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]"
+    r"|[\u0300-\u036f\u0900-\u0963\u0966-\u0eff])+"
+)
+
+
+def _clauses(rule: Rule) -> int:
+    """The number of parts that the rule makes in the query."""
+    extra = int(rule.exclude) + int(rule.op == Op.unknown)
+    if rule.op not in (Op.contains, Op.phrase):
+        one = rule.op == Op.is_ and rule.match == "any"
+        return extra + (1 if one else max(len(rule.values), 1))
+    words = sum(len(_WORD.findall(_LETTERS.sub("a", value))) for value in rule.values)
+    return extra + words * (len(ANYWHERE_FIELDS) if rule.field == ANYWHERE else 1)
 
 
 def _whole(value: str) -> bool:
@@ -112,10 +144,7 @@ def _whole(value: str) -> bool:
 
 
 def _decimal(value: str) -> bool:
-    try:
-        return len(value) <= 40 and Decimal(value).is_finite()
-    except InvalidOperation:
-        return False
+    return bool(re.fullmatch(r"-?[0-9]{1,18}(\.[0-9]{1,18})?", value))
 
 
 def _day(value: str) -> bool:
@@ -151,7 +180,7 @@ def _rule_problem(rule: Rule, fields: Mapping[str, FieldDef]) -> tuple[str, str]
     elif field is None or not can_filter(field):
         return "field", "This field is not a filter."
     else:
-        kind, allowed = field.type, OPERATORS[field.type]
+        kind, allowed = field.type, operators(field)
     if rule.op not in allowed:
         return "op", "This field cannot use this operator."
     if rule.op in _PRESENCE:
@@ -192,10 +221,14 @@ def problems(
         parts = sum(len(rule.values) for rule in found if rule.op != Op.is_ or rule.match == "all")
         if len(found) > MAX_RULES:
             return {place: f"There can be {MAX_RULES} filters."}
+        if _groups(tree) > MAX_GROUPS:
+            return {place: f"There can be {MAX_GROUPS} groups."}
         if sum(len(rule.values) for rule in found) > MAX_VALUES:
             return {place: f"There can be {MAX_VALUES} values."}
         if parts > MAX_ALL_PARTS:
             return {place: f"There can be {MAX_ALL_PARTS} text values."}
+        if _groups(tree) + sum(_clauses(rule) for rule in found) > MAX_CLAUSES:
+            return {place: "The filters have too many words. Remove some words."}
     if level > MAX_LEVELS:
         return {place: f"There can be {MAX_LEVELS} levels."}
     if tree.all is not None and tree.any is not None:

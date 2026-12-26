@@ -65,9 +65,8 @@ services:
     ports: !reset []
     environment:
       PL_ENV: production
+      # The core service also starts without OpenSearch. Then only the search gives an error.
       PL_OPENSEARCH_URL: http://opensearch:9200
-    depends_on:
-      opensearch: {condition: service_healthy}
 
   worker:
     <<: *service
