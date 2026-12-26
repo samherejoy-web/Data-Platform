@@ -98,7 +98,7 @@ it.each([
   ['events', 'finance', 403],
   ['events', 'compliance', 200],
   ['names', 'support', 403],
-  ['names', 'operations', 403],
+  ['names', 'operations', 200],
   ['names', 'finance', 200],
   ['names', 'compliance', 200],
 ] as const)('%s for the role %s gives %s', async (name, role, status) => {

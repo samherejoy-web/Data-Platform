@@ -30,6 +30,7 @@ class Job:
     kind: str
     payload: dict[str, Any]
     attempt: int
+    counted_from: int = 0
     # The handler sets this when it saved a part of its work. The next fault is then the first one.
     moved: bool = False
 
@@ -51,7 +52,7 @@ _CLAIM = text(
     " WHERE id = (SELECT id FROM core.jobs WHERE kind = ANY(:kinds)"
     "   AND (status = 'queued' AND run_at <= now() OR status = 'running' AND lease_until < now())"
     "   ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)"
-    " RETURNING id, kind, payload, attempt"
+    " RETURNING id, kind, payload, attempt, counted_from"
 )
 # Each later write names the attempt and the status. A worker that lost its job changes nothing.
 _EXTEND = text(
@@ -61,6 +62,7 @@ _EXTEND = text(
 _FINISH = text(
     "UPDATE core.jobs SET status = :status, error = :error, lease_until = NULL,"
     " run_at = now() + make_interval(secs => :wait), attempt = :new_attempt,"
+    " counted_from = :counted_from,"
     " finished_at = CASE WHEN :status = 'queued' THEN NULL ELSE now() END"
     " WHERE id = :id AND attempt = :attempt AND status = 'running' RETURNING id"
 )
@@ -108,9 +110,9 @@ class Queue:
         if row is None:
             return False
         job = Job(*row)
-        if job.attempt > self._max_attempts:
+        if job.attempt - job.counted_from > self._max_attempts:
             # The earlier attempts stopped their workers, for example because of memory.
-            await self._give_up(job, "lease_expired", attempt=self._max_attempts)
+            await self._give_up(job, "lease_expired", attempt=job.attempt - 1)
             return True
         work = asyncio.ensure_future(self._handlers[job.kind](job))
         heartbeat = asyncio.create_task(self._keep(job, work))
@@ -141,11 +143,12 @@ class Queue:
         name = type(error).__name__
         log.error("job failed", extra={"job": job.id, "kind": job.kind}, exc_info=error)
         if job.moved:
-            await self._finish(job, "queued", name, wait=self._retry, attempt=1)
-        elif job.attempt >= self._max_attempts:
+            job.counted_from = job.attempt - 1
+        count = job.attempt - job.counted_from
+        if count >= self._max_attempts:
             await self._give_up(job, name)
         else:
-            await self._finish(job, "queued", name, wait=self._retry * 2 ** (job.attempt - 1))
+            await self._finish(job, "queued", name, wait=self._retry * 2 ** (count - 1))
 
     async def _give_up(self, job: Job, error: str, attempt: int | None = None) -> None:
         # This is before the last write. If it fails, the lease ends and it runs again.
@@ -187,5 +190,6 @@ class Queue:
                     "error": error,
                     "wait": wait,
                     "new_attempt": new_attempt,
+                    "counted_from": job.counted_from,
                 },
             )

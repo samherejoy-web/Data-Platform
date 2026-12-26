@@ -420,8 +420,8 @@ def test_an_import_that_stopped_can_continue(
         asyncio.run(
             run_as(
                 database_urls.superuser,
-                "UPDATE core.import_batches SET status = 'failed', checkpoint = 1,"
-                f" error_code = '{code}'",  # noqa: S608 - a fixed text
+                f"UPDATE core.import_batches SET error_code = '{code}'",  # noqa: S608
+                "UPDATE core.import_batches SET status = 'failed', checkpoint = 1",
                 "UPDATE core.jobs SET status = 'failed', lease_until = NULL",
             )
         )

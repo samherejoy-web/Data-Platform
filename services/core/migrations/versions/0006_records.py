@@ -155,7 +155,10 @@ def upgrade() -> None:
             unique_key text,
             status text NOT NULL DEFAULT 'queued'
                 CHECK (status IN ('queued', 'running', 'done', 'failed')),
+            -- It never goes back, because it is also the lock of the worker.
             attempt integer NOT NULL DEFAULT 0,
+            -- The attempts up to this number do not count, because the job made progress.
+            counted_from integer NOT NULL DEFAULT 0,
             run_at timestamptz NOT NULL DEFAULT now(),
             lease_until timestamptz,
             error text,

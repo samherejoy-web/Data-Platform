@@ -224,7 +224,7 @@ export const Imports = () => {
                 >
                   {filename}
                 </Link>
-                {table_name && (
+                {table_name && table_name !== filename && (
                   <span className="block text-[13px] text-mut">
                     {table_name}
                   </span>

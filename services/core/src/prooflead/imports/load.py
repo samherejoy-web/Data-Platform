@@ -12,7 +12,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from itertools import islice
@@ -63,6 +63,8 @@ _TITLE_VALUES = frozenset(
     "normalised_title job_specialty sub_department department job_function seniority"
     " seniority_rank management_level board_member".split()
 )
+# The phone fields that have a do-not-call field.
+_CALLED = ("mobile_phone", "work_phone")
 _TABLES = {Entity.person: "people", Entity.company: "companies"}
 
 Key = tuple[str, bytes]
@@ -151,14 +153,22 @@ def _fold(
         same = [s for s in ordered if s.values.get(leader) == result[leader]]
         same.sort(key=lambda source: source is not winners[leader])
         found = [s.values[name] for s in same if s.values.get(name) is not None]
-        if not found:
-            del result[name]
-        elif name.endswith("_do_not_call"):
-            # The person asked for this, so no other source can remove it.
-            result[name] = any(found)
-        else:
+        if found:
             result[name] = found[0]
+        else:
+            del result[name]
+    # The person asked for this, so it stays with the number in each source and each field.
+    blocked = {
+        s.values.get(phone) for s in ordered for phone in _CALLED if s.values.get(_dnc(phone))
+    }
+    for phone in _CALLED:
+        if result.get(phone) in blocked - {None}:
+            result[_dnc(phone)] = True
     return result, _company(ordered, winners.get("title"))
+
+
+def _dnc(phone: str) -> str:
+    return f"{phone}_do_not_call"
 
 
 def _company(ordered: Sequence[_Values], titled: _Values | None) -> uuid.UUID | None:
@@ -196,6 +206,19 @@ class _Item:
 
 
 @dataclass
+class _Merge:
+    """Two visible records become one, because a row has keys of a part of each record."""
+
+    loser: uuid.UUID
+    winner: uuid.UUID
+    parts: tuple[uuid.UUID, uuid.UUID]
+    # The batches that prove it: the one with both keys, and after an undo the one with the other
+    # source of the key.
+    batches: tuple[uuid.UUID, uuid.UUID | None]
+    weak: bool = False  # Only a name proves it.
+
+
+@dataclass
 class _Decision:
     records: list[uuid.UUID]  # The visible record of each row.
     # The record that keeps the values of each row. It owns a key of the row, and it can be a part
@@ -203,7 +226,7 @@ class _Decision:
     members: list[uuid.UUID]
     created: set[uuid.UUID]
     first: list[bool]  # This row made its record.
-    merges: list[tuple[uuid.UUID, uuid.UUID]]  # The loser and the winner.
+    merges: list["_Merge"]
     pairs: set[tuple[uuid.UUID, uuid.UUID]]
     new_keys: dict[Key, uuid.UUID]
 
@@ -220,6 +243,7 @@ class _Matcher:
         known: dict[Key, uuid.UUID],
         singles: dict[uuid.UUID, Singles],
         moved: dict[uuid.UUID, uuid.UUID],
+        batch_id: uuid.UUID,
     ) -> None:
         """`known` has the owner of each key, and `moved` the visible record of a part."""
         self._rank = {kind: number for number, kind in enumerate(_ORDER[entity])}
@@ -227,6 +251,7 @@ class _Matcher:
         self._known = known
         self._singles = singles
         self._moved = moved
+        self._batch = batch_id
         self.result = _Decision([], [], set(), [], [], set(), {})
 
     def _root(self, record: uuid.UUID) -> uuid.UUID:
@@ -263,7 +288,7 @@ class _Matcher:
             self.result.created.add(target)
         else:
             member = hits[target][1]
-        for record, (kind, _) in hits.items():
+        for record, (kind, owner) in hits.items():
             if record == target:
                 continue
             mine = self._singles.get(target, {})
@@ -271,7 +296,8 @@ class _Matcher:
             if self._differ(both, record, kind):
                 self._pair(record, target)
             else:
-                self._merge(record, target)
+                weak = bool(_NO_PROOF & {kind, hits[target][0]})
+                self._merge(_Merge(record, target, (owner, member), (self._batch, None), weak))
         self._learn(target, own)
         for key in keys:
             self._claim(key, member)
@@ -290,10 +316,10 @@ class _Matcher:
             self._known[key] = self.result.new_keys[key] = member
         return self._known[key]
 
-    def _merge(self, loser: uuid.UUID, winner: uuid.UUID) -> None:
-        self._moved[loser] = winner
-        self.result.merges.append((loser, winner))
-        self._learn(winner, self._singles.get(loser, {}))
+    def _merge(self, merge: _Merge) -> None:
+        self._moved[merge.loser] = merge.winner
+        self.result.merges.append(merge)
+        self._learn(merge.winner, self._singles.get(merge.loser, {}))
 
 
 _FIND_KEYS = text(
@@ -332,9 +358,28 @@ _ADD_KEYS = text(
 
 
 _ADD_MERGES = text(
-    "INSERT INTO core.record_merges (loser_id, winner_id, entity, batch_id)"
-    " VALUES (:loser, :winner, :entity, :batch)"
+    "INSERT INTO core.record_merges (loser_id, winner_id, entity, batch_id, other_batch_id,"
+    " loser_part, winner_part, weak)"
+    " VALUES (:loser, :winner, :entity, :batch, :other, :loser_part, :winner_part, :weak)"
 )
+
+
+async def _add_merges(session: AsyncSession, entity: Entity, merges: Sequence[_Merge]) -> None:
+    if merges:
+        values = [
+            {
+                "loser": merge.loser,
+                "winner": merge.winner,
+                "entity": str(entity),
+                "batch": merge.batches[0],
+                "other": merge.batches[1],
+                "loser_part": merge.parts[0],
+                "winner_part": merge.parts[1],
+                "weak": merge.weak,
+            }
+            for merge in merges
+        ]
+        await session.execute(_ADD_MERGES, values)
 
 
 async def _roots(session: AsyncSession, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
@@ -351,7 +396,9 @@ async def _members(
     return found
 
 
-async def _match(session: AsyncSession, entity: Entity, items: Sequence[_Item]) -> _Decision:
+async def _match(
+    session: AsyncSession, entity: Entity, batch_id: uuid.UUID, items: Sequence[_Item]
+) -> _Decision:
     wanted = {key for item in items for key in item.keys}
     wanted |= {(_SOFT, item.soft) for item in items if item.soft is not None}
     values = {"kinds": [kind for kind, _ in wanted], "digests": [digest for _, digest in wanted]}
@@ -368,7 +415,7 @@ async def _match(session: AsyncSession, entity: Entity, items: Sequence[_Item]) 
         for kind, digest in row.keys:
             singles[owner[row.record_id]][kind].add(bytes.fromhex(digest))
     moved = {member: root for member, root in owner.items() if member != root}
-    matcher = _Matcher(entity, known, dict(singles), moved)
+    matcher = _Matcher(entity, known, dict(singles), moved, batch_id)
     for item in items:
         matcher.add(item)
     return matcher.result
@@ -389,14 +436,7 @@ async def _save_decision(
                 "batches": [batch_id] * count,
             },
         )
-    if decision.merges:
-        await session.execute(
-            _ADD_MERGES,
-            [
-                {"loser": loser, "winner": winner, "entity": str(entity), "batch": batch_id}
-                for loser, winner in decision.merges
-            ],
-        )
+    await _add_merges(session, entity, decision.merges)
     if decision.pairs:
         await session.execute(
             text(
@@ -684,7 +724,7 @@ async def write_chunk(
         )
     with_company = [(row, clean) for row, clean in good if row.company_keys]
     chosen = await _match(
-        session, Entity.company, [_Item(row.company_keys) for row, _ in with_company]
+        session, Entity.company, batch.id, [_Item(row.company_keys) for row, _ in with_company]
     )
     await _save_decision(session, Entity.company, batch.id, chosen)
     companies = {
@@ -703,7 +743,7 @@ async def write_chunk(
         _Item(row.person_keys, _soft_key(cipher, clean, companies.get(row.number, no_company)[0]))
         for row, clean in with_person
     ]
-    decided = await _match(session, Entity.person, people)
+    decided = await _match(session, Entity.person, batch.id, people)
     await _save_decision(session, Entity.person, batch.id, decided)
     await _save_values(
         session, cipher, schema, batch, Entity.person, decided,
@@ -744,7 +784,7 @@ async def _save_values(
         sources[member].rows.append(_Values(plain, company))
         sources[member].keys.update(keys)
     await _save_sources(session, cipher, schema, batch, entity, sources)
-    losers = [loser for loser, _ in decision.merges]
+    losers = [merge.loser for merge in decision.merges]
     await _rebuild(session, cipher, schema, entity, [*sources, *losers])
     if entity == Entity.company and losers:
         # The company of a person is always a visible one, so one statement is sufficient.
@@ -960,88 +1000,84 @@ async def _undo_merges(
         rows = (
             await session.execute(
                 text(
-                    "SELECT loser_id, winner_id, entity FROM core.record_merges"
-                    " WHERE batch_id = :batch ORDER BY loser_id LIMIT :limit"
+                    "SELECT loser_id, entity FROM core.record_merges"
+                    " WHERE batch_id = :batch OR other_batch_id = :batch"
+                    " ORDER BY loser_id LIMIT :limit"
                 ),
                 {"batch": batch_id, "limit": UNDO_RECORDS},
             )
         ).all()
         for entity in Entity:
-            mine = [row for row in rows if row.entity == entity]
+            mine = [row.loser_id for row in rows if row.entity == entity]
             if not mine:
                 continue
-            tops = set((await _roots(session, (row.loser_id for row in mine))).values())
+            tops = set((await _roots(session, mine)).values())
             before = {
                 member: root
                 for root, members in (await _members(session, tops)).items()
                 for member in members
             }
-            await session.execute(
-                text("DELETE FROM core.record_merges WHERE loser_id = ANY(CAST(:ids AS uuid[]))"),
-                {"ids": [row.loser_id for row in mine]},
-            )
-            await _merge_again(session, entity, batch_id, before)
+            after = await _group_again(session, entity, batch_id, before)
             await _rebuild(session, cipher, schema, entity, before)
             if entity == Entity.company:
-                after = await _roots(session, before)
                 moved = [member for member, root in before.items() if after[member] != root]
                 await _rebuild_people_of(session, cipher, schema, moved)
     return len(rows)
 
 
-async def _merge_again(
+async def _group_again(
     session: AsyncSession, entity: Entity, batch_id: uuid.UUID, before: dict[uuid.UUID, uuid.UUID]
-) -> None:
-    """Keeps a merge that a different batch also proves, because it has keys of both records.
+) -> dict[uuid.UUID, uuid.UUID]:
+    """Makes the merges of these records again from the proofs that remain without the batch.
 
-    `before` has the visible record of each part before the undo.
+    `before` has the visible record of each part, and the result has the new one. A group never
+    becomes larger, because two records can have the same key and still be different.
     """
     values = {"ids": list(before)}
-    sources = [
-        row for row in await session.execute(_FIND_OWN_KEYS, values) if row.batch_id != batch_id
-    ]
-    if not sources:
-        return
-    # The later batch is the one that found both records, so its undo must look here again.
-    order = "SELECT id FROM core.import_batches WHERE id = ANY(CAST(:ids AS uuid[]))"
-    order += " ORDER BY created_at, id"
-    batches = list(
-        await session.scalars(text(order), {"ids": list({row.batch_id for row in sources})})
+    old = await session.execute(
+        text(
+            "DELETE FROM core.record_merges WHERE loser_id = ANY(CAST(:ids AS uuid[]))"
+            " RETURNING loser_part, winner_part, batch_id, other_batch_id, weak"
+        ),
+        values,
     )
-    age = {batch: number for number, batch in enumerate(batches)}
-    sources.sort(key=lambda row: (age[row.batch_id], row.record_id))
-    top = await _roots(session, before)
-
-    def root(record: uuid.UUID) -> uuid.UUID:
-        record = top.get(record, record)
-        while top.get(record, record) != record:
-            record = top[record]
-        return record
-
-    holders: dict[tuple[uuid.UUID, str, str], uuid.UUID] = {}
-    merges = []
-    for row in sources:
+    # A name does not prove a merge later. So a merge by a name stays until its batch goes away.
+    proofs = [
+        _Merge(row.loser_part, row.winner_part, (row.loser_part, row.winner_part),
+               (row.batch_id, row.other_batch_id), weak=True)
+        for row in old
+        if row.weak and batch_id not in (row.batch_id, row.other_batch_id)
+    ]  # fmt: skip
+    first: dict[tuple[uuid.UUID, str, str], Any] = {}
+    for row in await session.execute(_FIND_OWN_KEYS, values):
+        if row.batch_id == batch_id:
+            continue
         for kind, digest in row.keys:
             if kind in _NO_PROOF:
                 continue
-            visible = before[row.record_id]
-            one = root(holders.setdefault((visible, kind, digest), row.record_id))
-            other = root(row.record_id)
-            if one == other:
-                continue
-            winner = visible if visible in (one, other) else min(one, other)
-            loser = other if winner == one else one
-            top[loser] = winner
-            merges.append(
-                {
-                    "loser": loser,
-                    "winner": winner,
-                    "entity": str(entity),
-                    "batch": row.batch_id,
-                }
-            )
-    if merges:
-        await session.execute(_ADD_MERGES, merges)
+            holder = first.setdefault((before[row.record_id], kind, digest), row)
+            if holder.record_id != row.record_id:
+                parts = (row.record_id, holder.record_id)
+                proofs.append(_Merge(*parts, parts, (row.batch_id, holder.batch_id)))
+
+    top = {member: member for member in before}
+
+    def root(record: uuid.UUID) -> uuid.UUID:
+        while top[record] != record:
+            record = top[record]
+        return record
+
+    merges = []
+    for proof in proofs:
+        one, other = (root(part) for part in proof.parts)
+        if one == other:
+            continue
+        winner = before[one] if before[one] in (one, other) else min(one, other)
+        loser = other if winner == one else one
+        top[loser] = winner
+        merges.append(replace(proof, loser=loser, winner=winner))
+    await _add_merges(session, entity, merges)
+    return {member: root(member) for member in before}
 
 
 async def _undo_sources(

@@ -40,6 +40,7 @@ HEADERS = {
     "Email status": "primary_email_status",
     "Mobile": "mobile_phone",
     "Mobile DND": "mobile_phone_do_not_call",
+    "Work phone": "work_phone",
 }
 BY_KEY = {key: header for header, key in HEADERS.items()}
 ASHA = {
@@ -683,3 +684,53 @@ async def test_a_second_import_of_rows_without_a_strong_key_creates_nothing(kit:
 
     assert (counts.created, counts.merged) == (0, 2)
     assert (len(await kit.people()), await kit.pairs()) == (2, 0)
+
+
+# The findings of the second review.
+
+
+def someone(number: int, **more: str) -> dict[str, str]:
+    return {"full_name": f"Person{number} Rao"} | more
+
+
+async def test_an_undo_of_a_wrong_merge_separates_only_the_wrong_person(kit: Kit) -> None:
+    one, two = "one@acme.example", "two@acme.example"
+    await kit.load(
+        someone(1, primary_email=one),
+        someone(2, primary_email=two),
+        someone(3, person_linkedin_url=f"{PROFILE}three"),
+    )
+    wrong = await kit.load(someone(1, primary_email=one, secondary_email=two))
+    await kit.load(someone(3, primary_email=two, person_linkedin_url=f"{PROFILE}three"))
+    assert len(await kit.people()) == 1
+
+    await kit.undo(wrong)
+
+    people = await kit.people()
+    assert len(people) == 2
+    [alone] = [person for person in people if person["primary_email"] == one]
+    assert alone["person_linkedin_url"] is None
+
+
+@pytest.mark.parametrize("wait", [True, False], ids=["created-first", "created-last"])
+async def test_a_merge_ends_with_its_last_proof(kit: Kit, wait: bool) -> None:
+    both = ASHA | {"person_linkedin_url": f"{PROFILE}asha"}
+    early = await kit.add(both) if wait else None
+    await kit.load(ASHA, {"full_name": "A Rao", "person_linkedin_url": f"{PROFILE}asha"})
+    bridge = await kit.load(both)
+    late = early or await kit.add(both)
+    await kit.run(late)
+
+    await kit.undo(bridge)
+    assert len(await kit.people()) == 1
+
+    await kit.undo(late)
+    assert len(await kit.people()) == 2
+
+
+async def test_do_not_call_follows_the_number_to_a_different_field(kit: Kit) -> None:
+    await kit.load(ASHA | {"mobile_phone": MOBILE, "mobile_phone_do_not_call": "yes"})
+    await kit.load(ASHA | {"work_phone": MOBILE})
+
+    [person] = await kit.people()
+    assert person["work_phone_do_not_call"] is True

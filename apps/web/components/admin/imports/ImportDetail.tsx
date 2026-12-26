@@ -309,7 +309,7 @@ export const ImportDetail = ({ id }: { id: string }) => {
     <AdminPage
       title={data.filename}
       description={[
-        data.table_name,
+        data.table_name !== data.filename && data.table_name,
         data.source_name,
         kind,
         data.source_date,

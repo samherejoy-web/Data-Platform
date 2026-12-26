@@ -243,4 +243,12 @@ async def test_progress_gives_all_attempts_back(jobs_database: Database) -> None
     for _ in range(4):
         await queue.run_one()
 
-    assert await rows(jobs_database) == [("queued", 1, "RuntimeError")]
+    assert await rows(jobs_database) == [("queued", 4, "RuntimeError")]
+
+    # The number of the attempt is also the lock, so it never goes back. Only the count does.
+    async def bad(job: Job) -> None:
+        raise RuntimeError
+
+    queue = Queue(jobs_database, {"test": bad}, max_attempts=2, retry_seconds=0)
+    await queue.run_one()
+    assert (await rows(jobs_database))[0][0] == "failed"

@@ -78,6 +78,8 @@ test('a file goes through mapping, dry run, import and undo', async ({
   expect(faults).toBeLessThan(0);
   await status(page, 'Needs a mapping');
 
+  await expect(page.getByRole('main')).toContainText('Omar Operations');
+
   // Header, example, suggestion and score of a column.
   await expect(row(page, 'First Name')).toContainText('Asha');
   await expect(row(page, 'First Name')).toContainText(

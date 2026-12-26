@@ -129,12 +129,19 @@ def upgrade() -> None:
             loser_id uuid PRIMARY KEY,
             winner_id uuid NOT NULL,
             entity text NOT NULL CHECK (entity IN ('person', 'company')),
+            -- The two records that a row or a key connects. They can be parts of the two above.
+            loser_part uuid NOT NULL,
+            winner_part uuid NOT NULL,
+            -- The batches that prove the merge. The undo of each one makes the group again.
             batch_id uuid NOT NULL,
+            other_batch_id uuid,
+            weak boolean NOT NULL,
             CHECK (loser_id <> winner_id)
         )
     """)
     op.execute("CREATE INDEX record_merges_winner ON core.record_merges (winner_id)")
     op.execute("CREATE INDEX record_merges_batch ON core.record_merges (batch_id)")
+    op.execute("CREATE INDEX record_merges_other_batch ON core.record_merges (other_batch_id)")
     for table in ("import_parts", "import_rejects", "review_pairs", "record_sources"):
         _staff_only(table, "SELECT, INSERT, UPDATE, DELETE")
     _staff_only("record_merges", "SELECT, INSERT, UPDATE, DELETE")
