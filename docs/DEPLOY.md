@@ -1,8 +1,8 @@
 # Deploy ProofLead on one server
 
-This guide installs release 1 on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
+This guide installs releases 1 and 2 on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
 
-Release 1 has login, teams, staff access, the field registry, credit rates and the brand. It has no import, search or export of contacts. The Kubernetes setup for 100 million records is a part of release 7.
+They have login, teams, staff access, the field registry, credit rates, the brand and the import of files. They have no search or export of contacts. The Kubernetes setup for 100 million records is a part of release 7.
 
 ## 1. Prepare the server
 
@@ -23,6 +23,7 @@ Open only these ports in the firewall: 80 and 443 for all addresses, and 22 for 
 3. Set `SITE_DOMAIN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM` in `.env.production`.
 4. If a value contains `$` or `#`, put the value between single quotation marks.
 5. Copy `.env.production` to a password manager. If you lose `PL_TOTP_KEY`, all staff need a reset of the second factor.
+   If you lose `PL_DATA_KEYS`, nobody can read the emails and phone numbers. If you lose `PL_HASH_KEY`, an import cannot find duplicates.
 6. Run `make prod-up`. This builds the images, runs the migrations and starts the app.
 7. Open `https://YOUR_DOMAIN/api/health`. The answer shows the version of the app.
 
@@ -74,10 +75,20 @@ To go back, get the old version with Git, and restore the backup. Do not start o
 ## 6. Examine the system
 
 - State of all services: `sh scripts/prod.sh ps`
-- Logs: `sh scripts/prod.sh logs --tail 100 web core`
+- Logs: `sh scripts/prod.sh logs --tail 100 web core worker`
 - Monitor `https://YOUR_DOMAIN/api/health` from a different computer. It answers 200 only when the web app can use its database.
 
 `make check-production` tests the images, the backup and the restore on a computer that is not the production server. It uses ports 80 and 443.
+
+## 7. Import files
+
+1. Sign in as `superadmin` or `operations`, and open `/admin/imports`.
+2. Upload a CSV, Excel or Parquet file. For Access and SQL Server, use the connector first. Its guide is `tools/connector/README.md`.
+3. Select a field for each column, and do a dry run.
+4. Start the import. To delete its values later, use "Undo the import".
+
+The `worker` service reads the files. It needs free disk space for one copy of the file.
+The uploaded files stay in the storage, because a later step can read them again. They hold personal data.
 
 ## Known limits
 

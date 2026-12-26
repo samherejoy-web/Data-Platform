@@ -30,6 +30,7 @@ docker run -d --name "$mail" --network prooflead-check_default -p 127.0.0.1:1802
 
 # Caddy makes its own certificate authority for localhost.
 prod exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > "$work/root.crt"
+export STAFF_COMMAND="sh scripts/prod.sh exec -T -e STAFF_NAME=Check web node scripts/staff-grant.mts"
 stack() { NODE_EXTRA_CA_CERTS="$work/root.crt" node scripts/stack-check.mjs https://localhost http://127.0.0.1:18025; }
 is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2, not $3"; exit 1; fi; }
 users() { prod exec -T postgres psql -U prooflead -tAc 'SELECT count(*) FROM "User"' prooflead; }

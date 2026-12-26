@@ -13,7 +13,7 @@ prod() { sh scripts/prod.sh "$@"; }
 (cd "$folder" && sha256sum -c SHA256SUMS)
 prod up -d --wait postgres
 prod exec -T postgres pg_restore --list < "$folder/database.dump" > /dev/null
-prod stop proxy web core storage
+prod stop proxy web core worker storage
 prod exec -T postgres pg_restore -U prooflead -d postgres --clean --if-exists --create \
   --exit-on-error < "$folder/database.dump"
 prod run --rm --no-deps -T --entrypoint sh storage -c \
