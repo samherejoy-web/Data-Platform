@@ -2,9 +2,227 @@
   "master": {
     "tasks": [
       {
-        "id": 1,
+        "id": "1",
         "title": "Approve ProofLead design",
         "description": "User answers D1-D7 and approves the design document",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T11:58:05.018Z"
+      },
+      {
+        "id": "2",
+        "title": "Write release 1 plan",
+        "description": "Use superpowers writing-plans for the Base release",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [
+          "1"
+        ],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T11:58:09.589Z"
+      },
+      {
+        "id": "3",
+        "title": "R1: Local stack and core service",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T15:03:52.940Z"
+      },
+      {
+        "id": "4",
+        "title": "R1: Database, account isolation, audit log",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T15:15:54.585Z"
+      },
+      {
+        "id": "5",
+        "title": "R1: Service token",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T15:39:24.233Z"
+      },
+      {
+        "id": "6",
+        "title": "R1: Field registry",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T15:51:33.675Z"
+      },
+      {
+        "id": "7",
+        "title": "R1: Credit rates",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T15:46:06.610Z"
+      },
+      {
+        "id": "8",
+        "title": "R1: Brand",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-24T16:33:10.053Z"
+      },
+      {
+        "id": "9",
+        "title": "R1: Web app, login, teams, core proxy",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-25T12:07:36.025Z"
+      },
+      {
+        "id": "10",
+        "title": "R1: Staff access with two-factor login",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-25T13:37:42.456Z"
+      },
+      {
+        "id": "11",
+        "title": "R1: Design system and app shell",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-25T14:14:54.431Z"
+      },
+      {
+        "id": "12",
+        "title": "R1: Superadmin screens",
+        "description": "See release 1 plan",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-26T01:16:29.165Z"
+      },
+      {
+        "id": "13",
+        "title": "Check the audit chain in parts",
+        "description": "The full check takes about 12 s for 100,000 rows. The web proxy stops at 8 s. Check in parts or in a background job, and store the last good point. Do this before the log has 50,000 rows.",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": [],
+        "updatedAt": "2026-12-25T12:50:09.372Z"
+      },
+      {
+        "id": "14",
+        "title": "R1: 100 standard fields for contacts and companies",
+        "description": "Market-standard fields, title hierarchy, signals and header names. Branch r1-fields-standard, spec section 5.1.",
+        "details": "",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-25T01:16:29.345Z"
+      },
+      {
+        "id": "15",
+        "title": "R2: One-to-one import mapping for CSV, Excel, Access and SQL Server",
+        "description": "Spec section 4. One source column goes to one field. The screen and the server refuse conflicts. Use HEADER_NAMES and normal() in fields/header_names.py. SQL Server uses a read-only login in the connector. Test each of the four sources from the file to the stored record.",
+        "details": "",
+        "testStrategy": "",
+        "status": "in-progress",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-26T01:26:55.882Z"
+      },
+      {
+        "id": "16",
+        "title": "R2: Title taxonomy with ranks",
+        "description": "Spec section 5.2. Raw title to normalised title, department, job function, seniority rank. Use different rules for India and the US.",
+        "details": "",
+        "testStrategy": "",
+        "status": "in-progress",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-26T01:27:00.077Z"
+      },
+      {
+        "id": "17",
+        "title": "R3: Search",
+        "description": "Index, all filters, results table, saved views, plain-language search. See section 13 of the design. Needs release 2.",
+        "details": "",
+        "testStrategy": "",
+        "status": "in-progress",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-26T13:40:14.451Z"
+      },
+      {
+        "id": "18",
+        "title": "R4: Money",
+        "description": "Credit ledger, plans, Stripe, Razorpay, exports, receipts, email and phone checks, bounce credits. See section 13 of the design.",
+        "details": "",
+        "testStrategy": "",
+        "status": "in-progress",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-26T13:40:39.959Z"
+      },
+      {
+        "id": "19",
+        "title": "R5: Control",
+        "description": "Customer controls, account and global suppression, market gates. See section 13 of the design.",
         "details": "",
         "testStrategy": "",
         "status": "pending",
@@ -13,23 +231,73 @@
         "subtasks": []
       },
       {
-        "id": 2,
-        "title": "Write release 1 plan",
-        "description": "Use superpowers writing-plans for the Base release",
+        "id": "20",
+        "title": "R6: Intelligence",
+        "description": "Provider adapters, signals, GCC view, list audit, public API and MCP server. See section 13 of the design.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": "21",
+        "title": "R7: Scale and launch",
+        "description": "Cloud setup, test with 100 million records, security test, restore test. Make the S3 region a setting, because storage.py has a fixed region.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": "22",
+        "title": "Correct the open SSO review items",
+        "description": "Items M6, M8, M9 and M11 of the task 7 review. Do this before single sign-on or directory sync is on.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": "23",
+        "title": "Search screen: nested groups, logos and details panel",
+        "description": "Design sections 6 and 6.1. Nested AND/OR filter groups on the screen (core permits 3 levels), company logo upload and safe copy, and the details panel of the mockup. The user agreed on 2026-12-26 to do this after release 4 and before the launch.",
         "details": "",
         "testStrategy": "",
         "status": "pending",
         "dependencies": [
-          1
+          "18"
         ],
-        "priority": "high",
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": "24",
+        "title": "Search: open minor review findings",
+        "description": "r3-core-review-1.md: M3, M4, M9, M12 and M13. M12: the code that fills company_closure must queue the companies for the index.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [
+          "17"
+        ],
+        "priority": "low",
         "subtasks": []
       }
     ],
     "metadata": {
-      "description": "ProofLead",
-      "created": "2026-12-24T11:48:17.601Z",
-      "updated": "2026-12-24T11:48:21.576Z"
+      "version": "1.0.0",
+      "lastModified": "2026-12-26T13:40:39.973Z",
+      "taskCount": 22,
+      "completedCount": 14,
+      "tags": [
+        "master"
+      ]
     }
   }
 }
