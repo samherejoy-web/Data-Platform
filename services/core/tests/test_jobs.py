@@ -156,7 +156,7 @@ async def test_the_last_failure_tells_the_owner_of_the_job(
     await run_as(
         database_urls.superuser,
         "UPDATE core.jobs SET status = 'running', attempt = 2,"
-        f" lease_until = now() - interval '1 second' WHERE id = {second}",
+        " lease_until = now() - interval '1 second' WHERE status = 'queued'",
     )
     await queue.run_one()
     assert told == [first, second]

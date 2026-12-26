@@ -107,7 +107,7 @@ class ImportService:
         await self._record("import.create", batch, {"filename": batch.filename})
         return batch
 
-    async def list(self) -> Sequence[Batch]:
+    async def newest(self) -> Sequence[Batch]:
         query = select(Batch).order_by(Batch.created_at.desc(), Batch.id).limit(LIST_LIMIT)
         return (await self._session.scalars(query)).all()
 
@@ -249,7 +249,8 @@ class ImportService:
         await self._session.execute(
             text(
                 "INSERT INTO core.import_templates (fingerprint, mapping, batch_id)"
-                " VALUES (:key, CAST(:mapping AS jsonb), :batch) ON CONFLICT (fingerprint) DO UPDATE"
+                " VALUES (:key, CAST(:mapping AS jsonb), :batch)"
+                " ON CONFLICT (fingerprint) DO UPDATE"
                 " SET mapping = excluded.mapping, batch_id = excluded.batch_id, updated_at = now()"
             ),
             {

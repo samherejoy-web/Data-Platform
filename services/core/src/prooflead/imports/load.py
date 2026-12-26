@@ -102,11 +102,11 @@ class _Source:
     record_id: uuid.UUID
     entity: Entity
     fields: dict[str, Any] = field(default_factory=dict)
-    contacts: dict[str, str] = field(default_factory=dict)
+    contacts: dict[str, Any] = field(default_factory=dict)
     keys: set[Key] = field(default_factory=set)
     company_id: uuid.UUID | None = None
 
-    def join(self, fields: dict[str, Any], contacts: dict[str, str]) -> None:
+    def join(self, fields: dict[str, Any], contacts: dict[str, Any]) -> None:
         """Adds one more row of the same batch. The longer value wins, and lists join."""
         title = fields.get("title")
         if title and _longer(title, self.fields.get("title")):
@@ -384,12 +384,12 @@ async def _save_sources(
     )
 
 
-def _seal(cipher: ContactCipher, contacts: dict[str, str]) -> bytes | None:
+def _seal(cipher: ContactCipher, contacts: dict[str, Any]) -> bytes | None:
     return cipher.seal(json.dumps(contacts)) if contacts else None
 
 
-def _open(cipher: ContactCipher, contacts: bytes | None) -> dict[str, str]:
-    values: dict[str, str] = json.loads(cipher.open(contacts)) if contacts else {}
+def _open(cipher: ContactCipher, contacts: bytes | None) -> dict[str, Any]:
+    values: dict[str, Any] = json.loads(cipher.open(contacts)) if contacts else {}
     return values
 
 
@@ -397,7 +397,7 @@ def _open(cipher: ContactCipher, contacts: bytes | None) -> dict[str, str]:
 class _Values:
     """One row of record_sources with its contact values in clear text."""
 
-    date: date | None
+    day: date | None
     priority: int
     values: dict[str, Any]
     company_id: uuid.UUID | None
@@ -405,7 +405,7 @@ class _Values:
 
     @property
     def rank(self) -> tuple[date, int]:
-        return self.date or date.min, self.priority
+        return self.day or date.min, self.priority
 
 
 def _fold(sources: Sequence[_Values], contacts: frozenset[str]) -> dict[str, Any]:

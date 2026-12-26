@@ -90,7 +90,7 @@ class Queue:
         retry_seconds: float = 10,
         gave_up: Handler | None = None,
     ) -> None:
-        """`gave_up` runs one time after the last attempt of a job. It can run again after a stop."""
+        """`gave_up` runs after the last attempt of a job. It can run again after a stop."""
         self._database = database
         self._handlers = handlers
         self._lease = lease_seconds

@@ -45,7 +45,7 @@ async def create_import(body: BatchCreate, service: Service) -> BatchCreated:
 
 @router.get("")
 async def list_imports(service: Service) -> list[BatchOut]:
-    return [BatchOut.model_validate(batch) for batch in await service.list()]
+    return [BatchOut.model_validate(batch) for batch in await service.newest()]
 
 
 async def _body(request: Request) -> bytes:
