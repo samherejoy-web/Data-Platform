@@ -229,7 +229,9 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
         "SET session_replication_role = replica",  # The triggers that refuse changes stay off.
         "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs,"
         " core.credit_ledger, core.credit_lots, core.credit_holds, core.credit_limits,"
-        " core.credit_changes",
+        " core.credit_changes, core.billing_accounts, core.payment_orders, core.payments,"
+        " core.payment_lots, core.payment_links, core.payment_reversals, core.payment_events,"
+        " core.provider_plans",
         "DELETE FROM core.plan_versions WHERE created_by <> 'system'",
         "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
         "DELETE FROM core.brand_versions WHERE version <> 1",
