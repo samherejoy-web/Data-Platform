@@ -238,7 +238,6 @@ async def _paid_before(
     session: AsyncSession, account: str, records: Iterable[Record], card: RateCard, now: datetime
 ) -> dict[uuid.UUID, dict[str, set[str]]]:
     """The hashes of each kind that the account paid for and that are still free, by record."""
-    # A company is in this list one time for each of its people.
     owners = {member: record.id for record in records for member in record.members}
     values = {
         "account": account,

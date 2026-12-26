@@ -24,6 +24,7 @@ from prooflead.db import AccessContext, Role
 from prooflead.delivery import service as delivery
 from prooflead.fields.models import Entity
 from prooflead.jobs import WORKER
+from prooflead.logging import configure_logging
 from prooflead.rates.models import DEFAULT_CARD
 from prooflead.search import service as search
 
@@ -520,6 +521,7 @@ async def test_a_fault_after_the_charge_takes_no_credit(
 ) -> None:
     await api.kit.load(GOOD)
     asha = await api.one()
+    configure_logging()  # It writes to the output of this test now.
 
     async def broken(*args: Any, **values: Any) -> Any:
         assert await api.charges() == []  # This session does not see the open transaction.

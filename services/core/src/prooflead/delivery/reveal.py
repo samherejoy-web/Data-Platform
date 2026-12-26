@@ -97,9 +97,7 @@ async def reveal(
     charged = sum(item.credits for item in priced)
     charge = None
     if charged:
-        charge = await credits.charge(
-            session, account, charged, f"reveal:{body.key}", ctx.user_id
-        )
+        charge = await credits.charge(session, account, charged, f"reveal:{body.key}", ctx.user_id)
     await service.save_deliveries(session, account, priced, charge, ctx.user_id, now)
     balance = (await credits.balance(session, account)).available
     # Only the hashes of the values, so that the answer can find the same values again.
@@ -108,7 +106,12 @@ async def reveal(
         | {"digests": {key: _open(record)[1][key] for key in service.given(item)}}
         for record, item in zip(records, priced, strict=True)
     ]
-    values = {"account": account, "key": body.key, "user": ctx.user_id, "hash": digest}
+    values: dict[str, Any] = {
+        "account": account,
+        "key": body.key,
+        "user": ctx.user_id,
+        "hash": digest,
+    }
     values |= {"charge": charge, "charged": charged, "balance": balance, "now": now}
     async with service.staff_rights(session):
         await session.execute(_KEEP, values | {"rows": json.dumps(rows)})
