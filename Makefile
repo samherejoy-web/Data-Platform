@@ -79,7 +79,9 @@ prod-secrets:
 	sh scripts/production-secrets.sh
 
 # Also installs a new version. The migrations run before the app starts.
+# The user of the database container must be able to read its two scripts.
 prod-up:
+	chmod a+r services/core/db/roles.sh apps/web/db/role.sh
 	sh scripts/prod.sh up -d --build --wait
 
 prod-backup:
