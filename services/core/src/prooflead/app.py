@@ -70,7 +70,9 @@ def create_app(settings: Settings) -> FastAPI:
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     database = Database(settings.database_url)
     storage = S3Storage(settings)
-    client = SearchClient(settings.opensearch_url, timeout=10) if settings.opensearch_url else None
+    client = None
+    if settings.opensearch_url:
+        client = SearchClient(settings.opensearch_url, settings.opensearch_prefix, timeout=7)
 
     model_key = settings.model_key.get_secret_value()
     model_http = httpx2.AsyncClient(trust_env=False) if model_key else None

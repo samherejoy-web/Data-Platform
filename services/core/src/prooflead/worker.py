@@ -128,7 +128,9 @@ async def main() -> None:
         raise SystemExit("Set PL_DATA_KEYS and PL_HASH_KEY. Run: make secrets")
     database = Database(settings.database_url)
     # Without OpenSearch, the changed records stay in their queue.
-    search = SearchClient(settings.opensearch_url) if settings.opensearch_url else None
+    search = None
+    if settings.opensearch_url:
+        search = SearchClient(settings.opensearch_url, settings.opensearch_prefix)
     jobs = [work(make_queue(database, S3Storage(settings), cipher, search))]
     if search is not None:
         jobs.append(copy_records(database, search, cipher))

@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     migration_database_url: str = Field(default="", repr=False)
     redis_url: str = Field(repr=False)
     opensearch_url: str = ""  # Empty means that OpenSearch is off.
+    # Comes before the name of each index, so that two installations can share a server.
+    opensearch_prefix: str = Field(default="", pattern="^([a-z0-9][a-z0-9_]{0,60})?$")
     s3_endpoint: str
     s3_bucket: str
     s3_access_key: SecretStr

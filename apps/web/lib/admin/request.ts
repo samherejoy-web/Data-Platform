@@ -13,7 +13,8 @@ export class RequestError extends Error {
 
 const FAILED = 'This did not work. Try again.';
 
-const send = async (url: string, init?: RequestInit) => {
+/** Sends a request and gives its answer. An error is always a RequestError. */
+export const send = async (url: string, init?: RequestInit) => {
   const response = await fetch(url, init).catch(() => {
     throw new RequestError(0, 'offline', FAILED);
   });
