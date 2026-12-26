@@ -40,7 +40,9 @@ describe('the upload', () => {
       return answer(204);
     });
     const progress: number[] = [];
-    await uploadFile(file, batch, (share) => progress.push(share), 0);
+    await uploadFile(file, batch, (share) => progress.push(share), {
+      pause: 0,
+    });
     expect(texts).toEqual({ 1: 'aaaa', 2: 'bbbb', 3: 'cc' });
     expect(sent().at(-1)).toBe('b1/complete');
     expect(progress.at(-1)).toBe(1);
@@ -54,7 +56,7 @@ describe('the upload', () => {
       if (faults) throw new TypeError('offline');
       return answer(502, { error: { code: 'core_unavailable', message: '' } });
     });
-    await uploadFile(file, batch, () => undefined, 0);
+    await uploadFile(file, batch, () => undefined, { pause: 0 });
     expect(sent().filter((path) => path === 'b1/parts/2')).toHaveLength(3);
     expect(sent().filter((path) => path === 'b1/parts/1')).toHaveLength(1);
   });
@@ -63,9 +65,100 @@ describe('the upload', () => {
     fetchMock.mockImplementation(async () =>
       answer(409, { error: { code: 'wrong_status', message: 'Too late' } })
     );
-    await expect(uploadFile(file, batch, () => undefined, 0)).rejects.toThrow(
-      'Too late'
+    await expect(
+      uploadFile(file, batch, () => undefined, { pause: 0 })
+    ).rejects.toThrow('Too late');
+    expect(sent()).not.toContain('b1/complete');
+  });
+
+  it('sends only the missing parts after a fault, and then ends the upload', async () => {
+    let offline = true;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (offline && url.endsWith('/parts/3')) throw new TypeError('offline');
+      return answer(204);
+    });
+    const parts = new Set<number>();
+    const options = { pause: 0, sent: parts };
+    await expect(
+      uploadFile(file, batch, () => undefined, options)
+    ).rejects.toMatchObject({ status: 0 });
+    expect(Array.from(parts).sort()).toEqual([1, 2]);
+
+    offline = false;
+    fetchMock.mockClear();
+    const progress: number[] = [];
+    await uploadFile(file, batch, (share) => progress.push(share), options);
+    expect(sent()).toEqual(['b1/parts/3', 'b1/complete']);
+    expect(progress).toEqual([2 / 3, 1]);
+  });
+
+  it('repeats the end of the upload, and sees that the server did accept it', async () => {
+    let ends = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/complete')) {
+        ends += 1;
+        // The server accepted the first request, but its answer did not arrive.
+        if (ends === 1) throw new TypeError('offline');
+        return answer(409, { error: { code: 'wrong_status', message: '' } });
+      }
+      return url.endsWith('/b1')
+        ? answer(200, { status: 'mapping' })
+        : answer(204);
+    });
+    await uploadFile(file, batch, () => undefined, { pause: 0 });
+    expect(ends).toBe(2);
+    expect(sent().at(-1)).toBe('b1');
+  });
+
+  it('sends all parts again when the server does not have them', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/complete')
+        ? answer(409, { error: { code: 'parts_missing', message: 'Lost' } })
+        : answer(204)
     );
+    const parts = new Set<number>();
+    await expect(
+      uploadFile(file, batch, () => undefined, { pause: 0, sent: parts })
+    ).rejects.toThrow('Lost');
+    expect(parts.size).toBe(0);
+  });
+
+  it('waits for the time that the server gives', async () => {
+    const waits: unknown[] = [];
+    const timer = jest.spyOn(global, 'setTimeout').mockImplementation(((
+      done: () => void,
+      ms: number
+    ) => {
+      waits.push(ms);
+      queueMicrotask(done);
+    }) as never);
+    let busy = true;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!busy || !url.endsWith('/parts/2')) return answer(204);
+      busy = false;
+      return new Response('{"error":{"code":"too_many_requests"}}', {
+        status: 429,
+        headers: { 'retry-after': '40' },
+      });
+    });
+    await uploadFile(file, batch, () => undefined, { pause: 1 });
+    timer.mockRestore();
+    expect(waits).toEqual([40_000]);
+  });
+
+  it('stops without more requests when the page closes', async () => {
+    const stop = new AbortController();
+    fetchMock.mockImplementation(async () => {
+      stop.abort();
+      return answer(204);
+    });
+    await expect(
+      uploadFile(file, batch, () => undefined, {
+        pause: 0,
+        signal: stop.signal,
+      })
+    ).rejects.toThrow();
+    expect(sent().length).toBeLessThanOrEqual(3);
     expect(sent()).not.toContain('b1/complete');
   });
 });

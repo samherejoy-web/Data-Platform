@@ -1,5 +1,5 @@
 /* eslint-disable i18next/no-literal-string -- only staff see this, in English */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,7 +20,7 @@ import {
 } from '@/lib/admin/imports';
 import { core, isConflict, textOf } from '@/lib/admin/request';
 import { Conflict } from '../AdminPage';
-import { useUnsaved } from '../useUnsaved';
+import { useAskBeforeLeave, useUnsaved } from '../useUnsaved';
 
 // Each row has a list of all fields, so a page with 500 rows is too slow.
 const PAGE = 50;
@@ -118,6 +118,9 @@ export const Mapping = ({
 }) => {
   const { columns, fields, problems } = batch;
   const [items, setItems] = useState(() => itemsOf(batch));
+  // The version that `items` comes from. The page can load a newer batch at any time.
+  const [version, setVersion] = useState(batch.version);
+  const [round, setRound] = useState(0);
   const [changed, setChanged] = useState(false);
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -125,6 +128,9 @@ export const Mapping = ({
   const [problem, setProblem] = useState('');
   const [conflict, setConflict] = useState(false);
   useUnsaved(changed);
+  useAskBeforeLeave(changed);
+  // A colleague can start the next step, and then this part goes away.
+  useEffect(() => () => onUnsaved(false), [onUnsaved]);
 
   const edit = (next: MapItem[]) => {
     setItems(next);
@@ -138,24 +144,36 @@ export const Mapping = ({
       )
     );
 
-  const start = async (next: BatchDetail) => {
-    await onSaved(next);
+  const show = (next: BatchDetail) => {
     setItems(itemsOf(next));
+    setVersion(next.version);
     setChanged(false);
-    onUnsaved(false);
+    setConflict(false);
   };
+  const reload = (next: BatchDetail) => {
+    show(next);
+    // The text of a lookup starts again from its values.
+    setRound(round + 1);
+  };
+  // A colleague saved. Without edits, the page shows the new mapping. With edits, the person must
+  // select, and a save with the old version gives a conflict too.
+  const isOld = batch.version > version;
+  if (isOld && !changed && !busy) reload(batch);
+
   const save = async () => {
     if (busy) return;
     setBusy(true);
     setProblem('');
     setConflict(false);
     try {
-      await start(
-        await core<BatchDetail>(`/imports/${batch.id}/mapping`, 'PUT', {
-          version: batch.version,
-          mapping: items,
-        })
+      const next = await core<BatchDetail>(
+        `/imports/${batch.id}/mapping`,
+        'PUT',
+        { version, mapping: items }
       );
+      show(next);
+      await onSaved(next);
+      onUnsaved(false);
     } catch (error) {
       if (isConflict(error)) setConflict(true);
       else setProblem(textOf(error));
@@ -340,6 +358,7 @@ export const Mapping = ({
             )}
             {item.transform === 'lookup' && (
               <Lookup
+                key={round}
                 label={`Values to replace in column ${position + 1}. One pair in each line: old = new`}
                 item={item}
                 onChange={(argument) => change(position, { argument })}
@@ -353,13 +372,15 @@ export const Mapping = ({
 
   return (
     <section aria-label="Mapping" className="space-y-3">
-      {conflict && (
+      {(conflict || (isOld && changed && !busy)) && (
         <Conflict
           thing="this import"
           onReload={async () => {
             try {
-              await start(await core<BatchDetail>(`/imports/${batch.id}`));
-              setConflict(false);
+              const next = await core<BatchDetail>(`/imports/${batch.id}`);
+              reload(next);
+              await onSaved(next);
+              onUnsaved(false);
             } catch (error) {
               setProblem(textOf(error));
             }
@@ -377,80 +398,83 @@ export const Mapping = ({
           {problems.identity && <p className="mt-1">{problems.identity}</p>}
         </Alert>
       )}
-      <Checkbox
-        label="Show only the columns that need a decision"
-        checked={onlyOpen}
-        onChange={(event) => {
-          setOnlyOpen(event.target.checked);
-          setPage(0);
-        }}
-      />
-      <DataTable
-        label="Columns of the file"
-        rows={list.slice(at * PAGE, (at + 1) * PAGE)}
-        rowKey={({ position }) => position}
-        columns={table}
-        empty="No column needs a decision"
-      />
-      {pages > 1 && (
-        <nav
-          aria-label="Pages of columns"
-          className="flex items-center justify-end gap-3"
-        >
-          <Button disabled={at === 0} onClick={() => setPage(at - 1)}>
-            Previous
-          </Button>
-          <span>{`Page ${at + 1} of ${pages}`}</span>
-          <Button disabled={at === pages - 1} onClick={() => setPage(at + 1)}>
-            Next
-          </Button>
-        </nav>
-      )}
-      <fieldset className="space-y-2">
-        <legend className="font-medium">The same value for each row</legend>
-        {constants.map(({ item, index }, number) => {
-          const text = problemAt(item.key ?? 'constant');
-          const id = `problem-constant-${number}`;
-          return (
-            <div key={index}>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-full sm:w-[260px]">
-                  <FieldSelect
-                    label={`Field of value ${number + 1}`}
-                    value={item.key}
-                    fields={fields}
-                    invalid={text && id}
-                    onChange={(key) => change(index, { key })}
-                  />
+      {/* An edit during the save would be lost. The save button is not here, so it keeps the focus. */}
+      <fieldset disabled={busy} className="min-w-0 space-y-3">
+        <Checkbox
+          label="Show only the columns that need a decision"
+          checked={onlyOpen}
+          onChange={(event) => {
+            setOnlyOpen(event.target.checked);
+            setPage(0);
+          }}
+        />
+        <DataTable
+          label="Columns of the file"
+          rows={list.slice(at * PAGE, (at + 1) * PAGE)}
+          rowKey={({ position }) => position}
+          columns={table}
+          empty="No column needs a decision"
+        />
+        {pages > 1 && (
+          <nav
+            aria-label="Pages of columns"
+            className="flex items-center justify-end gap-3"
+          >
+            <Button disabled={at === 0} onClick={() => setPage(at - 1)}>
+              Previous
+            </Button>
+            <span>{`Page ${at + 1} of ${pages}`}</span>
+            <Button disabled={at === pages - 1} onClick={() => setPage(at + 1)}>
+              Next
+            </Button>
+          </nav>
+        )}
+        <fieldset className="space-y-2">
+          <legend className="font-medium">The same value for each row</legend>
+          {constants.map(({ item, index }, number) => {
+            const text = problemAt(item.key ?? 'constant');
+            const id = `problem-constant-${number}`;
+            return (
+              <div key={index}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-full sm:w-[260px]">
+                    <FieldSelect
+                      label={`Field of value ${number + 1}`}
+                      value={item.key}
+                      fields={fields}
+                      invalid={text && id}
+                      onChange={(key) => change(index, { key })}
+                    />
+                  </div>
+                  <div className="w-full sm:w-[260px]">
+                    <Input
+                      aria-label={`Text of value ${number + 1}`}
+                      maxLength={1000}
+                      value={textOfArgument(item)}
+                      onChange={(event) =>
+                        change(index, { argument: event.target.value })
+                      }
+                    />
+                  </div>
+                  <Button
+                    aria-label={`Remove value ${number + 1}`}
+                    onClick={() => edit(items.filter((_, i) => i !== index))}
+                  >
+                    Remove
+                  </Button>
                 </div>
-                <div className="w-full sm:w-[260px]">
-                  <Input
-                    aria-label={`Text of value ${number + 1}`}
-                    maxLength={1000}
-                    value={textOfArgument(item)}
-                    onChange={(event) =>
-                      change(index, { argument: event.target.value })
-                    }
-                  />
-                </div>
-                <Button
-                  aria-label={`Remove value ${number + 1}`}
-                  onClick={() => edit(items.filter((_, i) => i !== index))}
-                >
-                  Remove
-                </Button>
+                {text && (
+                  <p id={id} className="mt-1 text-sm text-no">
+                    {text}
+                  </p>
+                )}
               </div>
-              {text && (
-                <p id={id} className="mt-1 text-sm text-no">
-                  {text}
-                </p>
-              )}
-            </div>
-          );
-        })}
-        <Button onClick={() => edit([...items, newItem(null, 'constant')])}>
-          Add a value
-        </Button>
+            );
+          })}
+          <Button onClick={() => edit([...items, newItem(null, 'constant')])}>
+            Add a value
+          </Button>
+        </fieldset>
       </fieldset>
       <div className="flex flex-wrap items-center justify-end gap-3">
         {changed && <p className="text-mut">The changes are not saved.</p>}
