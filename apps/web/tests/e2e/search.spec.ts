@@ -13,6 +13,8 @@ import {
   startAdmin,
 } from './support/staff';
 
+// A wrong name in a test fails quickly.
+test.use({ actionTimeout: 10_000 });
 startAdmin({ search: true });
 test.afterAll(async () => {
   await clearSearch();

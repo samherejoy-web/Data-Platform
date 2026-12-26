@@ -1,3 +1,4 @@
+import { ChevronDownIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'next-i18next';
 import { type FormEvent, useState } from 'react';
 import useSWR from 'swr';
@@ -118,7 +119,7 @@ export const Views = ({
             <span className="truncate">
               {current?.name ?? t('search-views')}
             </span>
-            <span aria-hidden="true">▾</span>
+            <ChevronDownIcon className="size-4 shrink-0" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>

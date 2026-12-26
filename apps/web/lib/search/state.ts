@@ -79,6 +79,7 @@ const START: Record<Entity, string[]> = {
     ...['employee_count', 'founded_year', 'website'],
   ],
 };
+const WIDE = ['title', 'industry'];
 /** The cells with a name also show these links. */
 const LINKS = ['person_linkedin_url', 'website', 'company_linkedin_url'];
 
@@ -88,7 +89,11 @@ export const startState = (entity: Entity): SearchState => ({
   columns: START[entity].map((key, index) => ({
     key,
     pinned: index === 0,
-    width: index === 0 || key === 'title' ? 'wide' : 'normal',
+    width: WIDE.includes(key)
+      ? 'wide'
+      : key === 'employee_count'
+        ? 'narrow'
+        : 'normal',
   })),
   sort: [],
   size: 25,

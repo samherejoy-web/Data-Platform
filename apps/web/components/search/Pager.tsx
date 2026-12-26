@@ -32,6 +32,8 @@ export const Pager = ({
         {t('search-rows')}
         <Select
           className="!w-auto"
+          // Without this, the name of the control also has all numbers.
+          aria-label={t('search-rows')}
           value={size}
           onChange={(event) => onSize(Number(event.target.value))}
         >
