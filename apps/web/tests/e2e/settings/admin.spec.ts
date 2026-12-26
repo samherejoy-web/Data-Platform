@@ -36,7 +36,7 @@ test('the overview shows the present state', async ({ page }) => {
   ]);
   await nav.getByRole('link', { name: 'Security' }).click();
   await expect(page.getByText('The second factor is active')).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(6);
+  await expect(nav.getByRole('link')).toHaveCount(7);
   await checkPage(page, 'security');
 });
 
@@ -542,7 +542,10 @@ test.describe('audit', () => {
     await signIn(page, 'superadmin');
     for (const label of ['Audit test one', 'Audit test two']) {
       const reply = await page.request.get(`${core}/fields?entity=person`);
-      const [field] = await reply.json();
+      // The import tests need the labels of the common fields.
+      const field = (await reply.json()).find(
+        (item: { key: string }) => item.key === 'linkedin_connections'
+      );
       const change = await page.request.patch(`${core}/fields/${field.id}`, {
         headers: { origin },
         data: { version: field.version, label },
