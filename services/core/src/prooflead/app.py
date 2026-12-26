@@ -16,11 +16,13 @@ from prooflead import audit_routes
 from prooflead.auth import TokenMiddleware
 from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
+from prooflead.credits import routes as credits
 from prooflead.db import Database
 from prooflead.errors import add_error_handlers
 from prooflead.fields import routes as fields
 from prooflead.imports import routes as imports
 from prooflead.logging import RequestMiddleware, configure_logging
+from prooflead.plans import routes as plans
 from prooflead.rates import routes as rates
 from prooflead.search import routes as search
 from prooflead.search.client import SearchClient
@@ -105,6 +107,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(brand.admin_router)
     app.include_router(fields.router)
     app.include_router(rates.router)
+    app.include_router(plans.router)
+    app.include_router(credits.router)
     app.include_router(imports.router)
     app.include_router(search.router)
     app.include_router(audit_routes.router)

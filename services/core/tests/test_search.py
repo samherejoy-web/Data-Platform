@@ -183,14 +183,21 @@ async def test_a_field_of_a_different_plan(
 ) -> None:
     await run_as(
         database_urls.superuser,
-        "UPDATE core.field_defs SET min_plan = 'pro' WHERE key = 'city'",
-        "INSERT INTO core.account_settings (account_id, plan) VALUES ('rich', 'pro')",
+        "UPDATE core.field_defs SET min_plan = 'starter' WHERE key = 'city'",
+        "INSERT INTO core.account_settings (account_id, plan)"
+        " VALUES ('low', 'free'), ('same', 'starter'), ('rich', 'growth')",
     )
     body = {"filters": {"all": [rule("city", "is", "Pune")]}, "columns": ["city"]}
     assert await api.faults(body) == ["columns.0", "filters.all.0.field"]
     fields = (await api.call("GET", f"{URL}/fields")).json()
     assert "city" not in {field["key"] for field in fields}
+    assert (await api.call("POST", URL, body, acc="low")).status_code == 422
+    # A higher plan has the fields of the lower plans.
+    await api.rows(body, acc="same")
     await api.rows(body, acc="rich")
+    # Staff can read the settings of all accounts, but only their own account counts.
+    staff = {"staff": "support", "mfa": True}
+    assert (await api.call("POST", URL, body, acc="low", **staff)).status_code == 422
 
 
 async def test_pages_do_not_move(index: Index, api: Api) -> None:

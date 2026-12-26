@@ -34,6 +34,8 @@ class AccessContext:
     role: Role | None
     staff: StaffRole | None
     mfa: bool
+    # There is one superadmin, so nobody else can approve a change.
+    sole: bool = False
 
 
 # A row version from a client. The range fits the PostgreSQL integer column.

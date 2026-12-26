@@ -41,6 +41,8 @@ class _Claims(BaseModel):
     iat: _Time
     exp: _Time
     mfa: bool
+    # True only if the web app knows that no other active superadmin exists.
+    sole: bool = False
     acc: _Id | None = None
     # A JSON string is never an enum instance, so these two fields are not strict.
     role: Annotated[Role, Field(strict=False)] | None = None
@@ -83,7 +85,7 @@ def _authenticate(scope: Scope, key: Ed25519PublicKey | None) -> AccessContext |
     except Exception:
         # A bad token can also cause errors that are not from PyJWT. All of them refuse access.
         return None
-    return AccessContext(claims.sub, claims.acc, claims.role, claims.staff, claims.mfa)
+    return AccessContext(claims.sub, claims.acc, claims.role, claims.staff, claims.mfa, claims.sole)
 
 
 def _is_open(path: str) -> bool:

@@ -20,6 +20,7 @@ from prooflead.db import AccessContext, Database
 from prooflead.errors import ApiError
 from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType, Storage
 from prooflead.jobs import WORKER
+from prooflead.plans.service import active_catalog, active_plan, plan_at_least
 from prooflead.search.client import SearchClient, SearchRefused
 from prooflead.search.copy import active_fields, alias
 from prooflead.search.filters import OPERATORS, Group, Op, Rule, can_filter, problems
@@ -119,14 +120,15 @@ def _invalid(faults: dict[str, str]) -> ApiError:
 
 async def usable_fields(session: AsyncSession, entity: Entity) -> list[FieldDef]:
     """The fields that the account of the session can use. A person has the company fields too."""
-    plan = await session.scalar(text("SELECT plan FROM core.account_settings")) or "free"
+    account = await session.scalar(text("SELECT current_setting('app.account_id', true)"))
+    plan = (await active_plan(session, account or "")).key
+    plans = (await active_catalog(session)).plans
     return sorted(
         (
             field
             for field in await active_fields(session)
             if (field.entity == entity or entity == Entity.person)
-            # The order of the plans comes with release 4. Until then, the plan must be the same.
-            and field.min_plan in (None, "free", plan)
+            and plan_at_least(plans, plan, field.min_plan)
         ),
         key=lambda field: (field.entity != entity, field.position, field.key),
     )

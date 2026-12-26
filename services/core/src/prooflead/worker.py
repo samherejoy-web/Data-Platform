@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Mapping
 
 from prooflead.config import Settings
+from prooflead.credits.changes import run_due
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.fields.models import Entity
@@ -23,6 +24,7 @@ log = logging.getLogger("prooflead.worker")
 
 IDLE_SECONDS = 1
 FAULT_SECONDS = 5
+CREDIT_SECONDS = 60
 REBUILD = "search_rebuild"
 # The status of a batch while its job runs.
 STEPS = {
@@ -107,6 +109,16 @@ async def copy_records(database: Database, search: SearchClient, cipher: Contact
             await asyncio.sleep(IDLE_SECONDS)
 
 
+async def settle_credits(database: Database) -> None:
+    """Ends old credits, and applies the credit changes that waited 24 hours."""
+    while True:
+        try:
+            await run_due(database)
+        except Exception as error:
+            log.error("credit work failed", extra={"error": type(error).__name__})
+        await asyncio.sleep(CREDIT_SECONDS)
+
+
 async def work(queue: Queue) -> None:
     while True:
         try:
@@ -131,7 +143,10 @@ async def main() -> None:
     search = None
     if settings.opensearch_url:
         search = SearchClient(settings.opensearch_url, settings.opensearch_prefix)
-    jobs = [work(make_queue(database, S3Storage(settings), cipher, search))]
+    jobs = [
+        work(make_queue(database, S3Storage(settings), cipher, search)),
+        settle_credits(database),
+    ]
     if search is not None:
         jobs.append(copy_records(database, search, cipher))
     task = asyncio.gather(*jobs)

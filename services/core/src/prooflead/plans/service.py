@@ -1,0 +1,188 @@
+"""Find the plan of an account, compare plans, and change the versions and the accounts."""
+
+from collections.abc import Sequence
+from datetime import datetime
+
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from prooflead.audit import record
+from prooflead.db import AccessContext
+from prooflead.errors import ApiError
+from prooflead.plans.models import (
+    AccountOut,
+    AccountPatch,
+    Catalog,
+    Plan,
+    PlanVersion,
+    PlanVersionCreate,
+    PlanVersionOut,
+)
+
+_RAISED_BY_TRIGGER = "P0001"  # The PostgreSQL code of RAISE EXCEPTION.
+# Two new versions must see each other, so that no plan gets lost.
+_LOCK = text("SELECT pg_advisory_xact_lock(hashtext('plan_versions'))")
+_ACCOUNT_PLAN = text("SELECT plan FROM core.account_settings WHERE account_id = :account")
+_ADD_ACCOUNT = text(
+    "INSERT INTO core.account_settings (account_id) VALUES (:account) ON CONFLICT DO NOTHING"
+)
+_READ_ACCOUNT = text(
+    "SELECT account_id, status, approved_at, plan, daily_export_limit"
+    " FROM core.account_settings WHERE account_id = :account FOR UPDATE"
+)
+_WRITE_ACCOUNT = text(
+    "UPDATE core.account_settings SET status = :status, plan = :plan,"
+    " daily_export_limit = :daily_export_limit,"
+    " approved_at = CASE WHEN :status = 'approved' THEN coalesce(approved_at, now())"
+    "   WHEN :status = 'pending' THEN NULL ELSE approved_at END"
+    " WHERE account_id = :account"
+)
+
+
+async def active_version(session: AsyncSession, at: datetime | None = None) -> PlanVersion:
+    """The version with the last start time that is not after `at`. Without `at`: now."""
+    version = await session.scalar(
+        select(PlanVersion)
+        .where(PlanVersion.starts_at <= (func.now() if at is None else at))
+        .order_by(PlanVersion.starts_at.desc(), PlanVersion.id.desc())
+        .limit(1)
+    )
+    if version is None:
+        raise LookupError("no plan version at this time")
+    return version
+
+
+async def active_catalog(session: AsyncSession) -> Catalog:
+    return Catalog.model_validate((await active_version(session)).catalog)
+
+
+def _find(plans: Sequence[Plan], key: str | None) -> Plan:
+    # An unknown plan gives the lowest rights.
+    return next((plan for plan in plans if plan.key == key), plans[0])
+
+
+async def active_plan(session: AsyncSession, account: str) -> Plan:
+    """The plan of the account. An account without settings has the free plan."""
+    key = await session.scalar(_ACCOUNT_PLAN, {"account": account})
+    return _find((await active_catalog(session)).plans, key)
+
+
+def plan_at_least(plans: Sequence[Plan], have: str, need: str | None) -> bool:
+    """True if the plan `have` is `need` or a higher plan. No plan is as high as an unknown one."""
+    if need is None:
+        return True
+    order = [plan.key for plan in plans]
+    return need in order and order.index(_find(plans, have).key) >= order.index(need)
+
+
+def _fault(field: str, message: str) -> ApiError:
+    return ApiError(422, "invalid_request", "The request is not valid.", {field: message})
+
+
+async def _check_keys(session: AsyncSession, catalog: Catalog, start: datetime) -> None:
+    """A plan never goes away: accounts and fields use its key."""
+    mine = {plan.key for plan in catalog.plans}
+    for version in await session.scalars(select(PlanVersion)):
+        other = {plan["key"] for plan in version.catalog["plans"]}
+        if version.starts_at <= start and other - mine:
+            raise _fault("catalog.plans", "A plan of an earlier version is missing.")
+        if version.starts_at > start and mine - other:
+            raise _fault("catalog.plans", "A planned version does not have all these plans.")
+
+
+def _audit_form(version: PlanVersion) -> dict[str, object]:
+    return PlanVersionOut.model_validate(version).model_dump(
+        mode="json", include={"starts_at", "catalog"}
+    )
+
+
+async def create_version(
+    session: AsyncSession, ctx: AccessContext, body: PlanVersionCreate
+) -> PlanVersion:
+    await session.execute(_LOCK)
+    # now() is the same in the whole transaction, so "now" is not in the past.
+    now = (await session.execute(select(func.now()))).scalar_one()
+    if body.starts_at is not None and body.starts_at < now:
+        raise _fault("starts_at", "The start time is in the past.")
+    await _check_keys(session, body.catalog, body.starts_at or now)
+    version = PlanVersion(
+        catalog=body.catalog.model_dump(), created_by=ctx.user_id, reason=body.reason
+    )
+    if body.starts_at is not None:
+        version.starts_at = body.starts_at
+    session.add(version)
+    await session.flush()
+    await record(
+        session,
+        ctx,
+        "plan.create",
+        f"plan_version:{version.id}",
+        None,
+        _audit_form(version),
+        body.reason,
+    )
+    return version
+
+
+def _already_started() -> ApiError:
+    return ApiError(409, "already_started", "This plan version has started.")
+
+
+async def delete_version(session: AsyncSession, ctx: AccessContext, version_id: int) -> None:
+    """Deletes a version that has not started."""
+    await session.execute(_LOCK)
+    try:
+        version = await session.scalar(
+            delete(PlanVersion)
+            .where(PlanVersion.id == version_id, PlanVersion.starts_at > func.clock_timestamp())
+            .returning(PlanVersion)
+        )
+    except DBAPIError as error:
+        # The version can start while the delete runs. Then the trigger refuses.
+        if getattr(error.orig, "sqlstate", None) != _RAISED_BY_TRIGGER:
+            raise
+        raise _already_started() from None
+    if version is None:
+        if await session.get(PlanVersion, version_id) is None:
+            raise ApiError(404, "not_found", "This plan version does not exist.")
+        raise _already_started()
+    await record(
+        session, ctx, "plan.delete", f"plan_version:{version_id}", _audit_form(version), None
+    )
+    # The audit log can make us wait. This error also rolls back the delete.
+    if version.starts_at <= (await session.execute(select(func.clock_timestamp()))).scalar_one():
+        raise _already_started()
+
+
+async def change_account(
+    session: AsyncSession, ctx: AccessContext, account: str, body: AccountPatch
+) -> AccountOut:
+    """Changes the settings of an account. It makes the row if there is none."""
+    changes = {
+        name: value
+        for name, value in body.model_dump(exclude_unset=True, exclude={"reason"}).items()
+        if value is not None or name == "daily_export_limit"
+    }
+    if "plan" in changes:
+        keys = [plan.key for plan in (await active_catalog(session)).plans]
+        if changes["plan"] not in keys:
+            raise _fault("plan", "This plan does not exist.")
+    values = {"account": account}
+    await session.execute(_ADD_ACCOUNT, values)
+    before = AccountOut.model_validate((await session.execute(_READ_ACCOUNT, values)).one())
+    wanted = before.model_dump(include={"status", "plan", "daily_export_limit"}) | changes
+    if wanted.items() <= before.model_dump().items():
+        return before
+    await session.execute(_WRITE_ACCOUNT, wanted | values)
+    after = AccountOut.model_validate((await session.execute(_READ_ACCOUNT, values)).one())
+    await record(
+        session,
+        ctx,
+        "account.update",
+        f"account:{account}",
+        before.model_dump(mode="json"),
+        after.model_dump(mode="json"),
+        body.reason,
+    )
+    return after
