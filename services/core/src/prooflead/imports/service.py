@@ -5,6 +5,7 @@ The long work is in jobs. A step only changes the status and adds the job.
 
 import json
 import math
+import shutil
 import tempfile
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -21,10 +22,12 @@ from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database
 from prooflead.errors import ApiError
 from prooflead.fields.models import FieldDef, FieldStatus
+from prooflead.imports.archives import MIN_FREE
 from prooflead.imports.mapping import (
     MapField,
     MapItem,
     fingerprint,
+    has_contact_value,
     problems,
     profile,
     suggest,
@@ -48,6 +51,8 @@ PROFILE, DRY_RUN, RUN, UNDO = "import.profile", "import.dry_run", "import.run", 
 SURE = 90
 LIST_LIMIT = 100
 REJECT_LIMIT = 500
+# After these faults of the server, staff can start the same step again.
+CAN_CONTINUE = ("internal_error", "no_space")
 # The system writes these fields, so a file cannot.
 _SYSTEM_KEYS = ("source_class", "source_name", "import_batch", "created_date", "updated_date",
                 "data_score")  # fmt: skip
@@ -64,6 +69,16 @@ def part_count(size_bytes: int) -> int:
 
 def _part_size(size_bytes: int, number: int) -> int:
     return min(PART_BYTES, size_bytes - (number - 1) * PART_BYTES)
+
+
+def _for_audit(mapping: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The mapping without the values of a lookup, because they are content of the file."""
+    return [
+        item | {"argument": f"{len(item['argument'])} values"}
+        if isinstance(item["argument"], dict)
+        else item
+        for item in mapping
+    ]
 
 
 def _conflict(code: str, message: str) -> ApiError:
@@ -136,7 +151,8 @@ class ImportService:
 
     async def complete(self, batch_id: uuid.UUID) -> Batch:
         batch = await self._get(batch_id, lock=True)
-        self._need(batch, Status.uploading)
+        if not (self._stopped(batch) and not batch.columns):
+            self._need(batch, Status.uploading)
         found = await self._session.scalar(
             text("SELECT count(*) FROM core.import_parts WHERE upload_id = :upload"),
             {"upload": batch.upload_id},
@@ -167,13 +183,13 @@ class ImportService:
     ) -> None:
         batch = await self._get(batch_id, version, lock=True)
         self._need(batch, Status.mapping, Status.ready)
-        before = {"mapping": batch.mapping}
+        before = {"mapping": _for_audit(batch.mapping)}
         batch.mapping = [item.model_dump(mode="json") for item in items]
         batch.mapping_version += 1
         batch.status = Status.mapping
         batch.version += 1
         await self._session.flush()
-        await self._record("import.mapping", batch, {"mapping": batch.mapping}, before)
+        await self._record("import.mapping", batch, {"mapping": _for_audit(batch.mapping)}, before)
 
     async def dry_run(self, batch_id: uuid.UUID, version: int) -> Batch:
         batch = await self._get(batch_id, version, lock=True)
@@ -185,10 +201,14 @@ class ImportService:
 
     async def start(self, batch_id: uuid.UUID, version: int) -> Batch:
         batch = await self._get(batch_id, version, lock=True)
-        self._need(batch, Status.mapping, Status.ready)
+        # An import that stopped continues at its checkpoint.
+        again = self._stopped(batch) and bool(batch.columns)
+        if not again:
+            self._need(batch, Status.mapping, Status.ready)
         # The list of fields can change after the dry run.
         await self._refuse_problems(batch)
-        if batch.status != Status.ready or batch.dry_version != batch.mapping_version:
+        tested = batch.dry_version == batch.mapping_version
+        if not tested or not (again or batch.status == Status.ready):
             raise _conflict("dry_run_needed", "Do a dry run of this mapping first.")
         await self._save_template(batch)
         await self._step(batch, Status.running, RUN)
@@ -221,6 +241,10 @@ class ImportService:
         if version is not None and batch.version != version:
             raise _conflict("version_conflict", "The import changed. Load it again.")
         return batch
+
+    @staticmethod
+    def _stopped(batch: Batch) -> bool:
+        return batch.status == Status.failed and batch.error_code in CAN_CONTINUE
 
     @staticmethod
     def _need(batch: Batch, *statuses: Status) -> None:
@@ -268,10 +292,12 @@ class ImportService:
     ) -> None:
         before = {"status": batch.status}
         batch.status = status
-        batch.error_code = None
+        batch.error_code = batch.finished_at = None
         batch.version += 1
         await self._session.flush()
-        await enqueue(self._session, job, {"batch": str(batch.id)}, unique=str(batch.id))
+        # The version is in the key. So a job that ends now does not hide the new one.
+        unique = f"{batch.id}:{batch.version}"
+        await enqueue(self._session, job, {"batch": str(batch.id)}, unique=unique)
         await self._record(job, batch, {"status": status}, before, reason)
 
     async def _record(
@@ -296,6 +322,8 @@ async def local_copy(
 ) -> AsyncIterator[Path]:
     """The uploaded file on the disk of the worker. The file goes away at the end."""
     with tempfile.TemporaryDirectory(prefix="import-") as folder:
+        if shutil.disk_usage(folder).free < size_bytes + MIN_FREE:
+            raise BadFile("no_space")
         path = Path(folder) / "upload"
         with path.open("wb") as file:
             for number in range(1, part_count(size_bytes) + 1):
@@ -316,6 +344,8 @@ class _Profiled(NamedTuple):
 def _profile_file(path: Path, filename: str, fields: Sequence[MapField]) -> list[_Profiled]:
     found = []
     for table in open_tables(path, filename):
+        if has_contact_value(table.headers):
+            raise BadFile("no_header")
         columns = profile(table)
         guesses = {guess.position: guess for guess in suggest(columns, fields)}
         found.append(
@@ -353,14 +383,22 @@ def _first_mapping(columns: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return items
 
 
-async def fail(database: Database, batch_id: uuid.UUID, code: str) -> None:
+async def fail(database: Database, batch_id: uuid.UUID, code: str, during: Status) -> None:
+    """Ends the step that failed. If the batch is at a different step now, nothing changes."""
+    status = Status.failed
+    if during == Status.dry_run and code in CAN_CONTINUE:
+        # A dry run changed nothing, so staff can do it again.
+        status = Status.mapping
+    if during == Status.undoing:
+        # Some values are gone, so only the undo can run again.
+        code = "undo_failed"
     async with database.session(WORKER) as session:
         await session.execute(
             text(
-                "UPDATE core.import_batches SET status = 'failed', error_code = :code,"
-                " version = version + 1, finished_at = now() WHERE id = :id"
+                "UPDATE core.import_batches SET status = :status, error_code = :code,"
+                " version = version + 1, finished_at = now() WHERE id = :id AND status = :during"
             ),
-            {"id": batch_id, "code": code},
+            {"id": batch_id, "code": code, "status": status, "during": during},
         )
 
 
@@ -377,7 +415,7 @@ async def profile_upload(
         async with local_copy(storage, batch.upload_id, batch.size_bytes) as path:
             tables = await to_thread.run_sync(_profile_file, path, batch.filename, fields)
     except BadFile as error:
-        await fail(database, batch_id, error.code)
+        await fail(database, batch_id, error.code, Status.profiling)
         return
     async with database.session(WORKER) as session:
         first = await session.get(Batch, batch_id, with_for_update=True)

@@ -186,7 +186,7 @@ export const Mapping = ({
       cell: ({ position, header }) => (
         <span>
           <span className="block text-[13px] text-mut">{`Column ${position + 1}`}</span>
-          {header || <em>No header</em>}
+          <span className="block">{header || <em>No header</em>}</span>
         </span>
       ),
     },

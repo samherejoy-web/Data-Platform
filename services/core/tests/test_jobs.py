@@ -79,7 +79,7 @@ async def test_a_heartbeat_keeps_a_long_job(jobs_database: Database) -> None:
 
     async def long(job: Job) -> None:
         await asyncio.sleep(1.5)
-        assert not await Queue(jobs_database, {}).run_one()
+        assert not await Queue(jobs_database, {"test": long}).run_one()
 
     assert await Queue(jobs_database, {"test": long}, lease_seconds=1).run_one()
     assert await rows(jobs_database) == [("done", 1, None)]
@@ -230,3 +230,17 @@ async def test_a_customer_sees_no_jobs(jobs_database: Database) -> None:
 
     async with jobs_database.session(MEMBER) as session:
         assert await session.scalar(text("SELECT count(*) FROM core.jobs")) == 0
+
+
+async def test_progress_gives_all_attempts_back(jobs_database: Database) -> None:
+    await add(jobs_database)
+
+    async def moves(job: Job) -> None:
+        job.moved = True
+        raise RuntimeError
+
+    queue = Queue(jobs_database, {"test": moves}, max_attempts=2, retry_seconds=0)
+    for _ in range(4):
+        await queue.run_one()
+
+    assert await rows(jobs_database) == [("queued", 1, "RuntimeError")]

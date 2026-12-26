@@ -10,7 +10,7 @@ at the checkpoint.
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date
@@ -36,13 +36,14 @@ from prooflead.storage import Storage
 
 DRY_ROWS = 10_000
 UNDO_RECORDS = 500
+PEOPLE_AT_ONCE = 500
 # Any fixed number. All loads and undos take the same lock, so two batches cannot make the same
-# record two times. The slow parts, which read and clean the rows, run without the lock.
+# record two times. A load reads and cleans its rows without the lock. A dry run keeps it.
 _LOCK = text("SELECT pg_advisory_xact_lock(7266003)")
 
 # The match keys from strong to weak.
 _ORDER = {
-    Entity.person: ("linkedin", "email", "phone_name", "name_company_city"),
+    Entity.person: ("linkedin", "email", "phone_name", "name_company_city", "same_row"),
     Entity.company: ("cin", "domain", "company_linkedin", "company_name_country"),
 }
 # A record has only one value of these. Two records with different values are not the same, if
@@ -53,6 +54,10 @@ _SINGLE = {
 }
 # The same name at the same company is not sufficient for a merge. It makes a review pair.
 _SOFT = "name_company"
+# With different emails, the same name, company and city are also not sufficient.
+_NAME_ONLY = "name_company_city"
+# After an undo, these keys cannot prove alone that two records are one.
+_NO_PROOF = frozenset((_SOFT, _NAME_ONLY, "same_row"))
 # These values describe the title, so they always come from the same source as the title.
 _TITLE_VALUES = frozenset(
     "normalised_title job_specialty sub_department department job_function seniority"
@@ -80,7 +85,12 @@ class _Schema:
     """The parts of the field registry that a load needs."""
 
     def __init__(self, fields: Sequence[FieldDef]) -> None:
-        self.types = {f.key: (f.entity, f.type) for f in fields if f.key not in SYSTEM_KEYS}
+        self.types = {
+            f.key: (f.entity, f.type)
+            for f in fields
+            if f.key not in SYSTEM_KEYS and f.status == FieldStatus.active
+        }
+        # An archived field keeps its place and its encryption, because old records have values.
         self.contacts = frozenset(f.key for f in fields if f.type in CONTACT_TYPES)
         self.columns = {
             entity: sorted(
@@ -96,34 +106,77 @@ class _Schema:
 
 
 @dataclass
-class _Source:
-    """The values of one batch for one record."""
+class _Values:
+    """The values of one row or one batch for a record. The contact values are in clear text."""
 
-    record_id: uuid.UUID
-    entity: Entity
-    fields: dict[str, Any] = field(default_factory=dict)
-    contacts: dict[str, Any] = field(default_factory=dict)
-    keys: set[Key] = field(default_factory=set)
+    values: dict[str, Any]
     company_id: uuid.UUID | None = None
+    day: date | None = None
+    priority: int = 0
+    meta: dict[str, Any] = field(default_factory=dict)
 
-    def join(self, fields: dict[str, Any], contacts: dict[str, Any]) -> None:
-        """Adds one more row of the same batch. The longer value wins, and lists join."""
-        title = fields.get("title")
-        if title and _longer(title, self.fields.get("title")):
-            for name in _TITLE_VALUES:
-                self.fields.pop(name, None)
-        elif title or "title" in self.fields:
-            fields = {k: v for k, v in fields.items() if k not in _TITLE_VALUES}
-        for old, new in ((self.fields, fields), (self.contacts, contacts)):
-            for name, value in new.items():
-                if isinstance(value, list) and isinstance(old.get(name), list):
-                    old[name] = list(dict.fromkeys([*old[name], *value]))
-                elif _longer(value, old.get(name)):
-                    old[name] = value
+    @property
+    def rank(self) -> tuple[date, int]:
+        return self.day or date.min, self.priority
 
 
 def _longer(new: Any, old: Any) -> bool:
+    if isinstance(new, bool) and isinstance(old, bool):
+        return new and not old
     return old is None or (len(str(new)), str(new)) > (len(str(old)), str(old))
+
+
+def _fold(
+    sources: Sequence[_Values], contacts: frozenset[str]
+) -> tuple[dict[str, Any], uuid.UUID | None]:
+    """The value that wins for each field, and the company.
+
+    The newest source wins, then the priority, then the longest value. Lists join.
+    """
+    winners: dict[str, _Values] = {}
+    result: dict[str, Any] = {}
+    ordered = sorted(sources, key=lambda source: source.rank, reverse=True)
+    for source in ordered:
+        for name, value in source.values.items():
+            old = result.get(name)
+            if isinstance(value, list) and isinstance(old, list):
+                result[name] = list(dict.fromkeys([*old, *value]))
+            elif old is None or (winners[name].rank == source.rank and _longer(value, old)):
+                result[name], winners[name] = value, source
+    for name in list(result):
+        leader = "title" if name in _TITLE_VALUES else _contact_of(name, contacts)
+        if leader is None or leader not in winners:
+            continue
+        # This value describes the leader, so it comes only from a source with the same leader.
+        same = [s for s in ordered if s.values.get(leader) == result[leader]]
+        same.sort(key=lambda source: source is not winners[leader])
+        found = [s.values[name] for s in same if s.values.get(name) is not None]
+        if not found:
+            del result[name]
+        elif name.endswith("_do_not_call"):
+            # The person asked for this, so no other source can remove it.
+            result[name] = any(found)
+        else:
+            result[name] = found[0]
+    return result, _company(ordered, winners.get("title"))
+
+
+def _company(ordered: Sequence[_Values], titled: _Values | None) -> uuid.UUID | None:
+    """The company of the newest source. With equal sources, it goes with the title."""
+    found = [source for source in ordered if source.company_id]
+    best = [source for source in found if source.rank == found[0].rank]
+    if titled is not None and any(source is titled for source in best):
+        return titled.company_id
+    return best[0].company_id if best else None
+
+
+def _contact_of(name: str, contacts: frozenset[str]) -> str | None:
+    """The email or phone field that a field such as primary_email_status describes."""
+    while "_" in name:
+        name = name.rpartition("_")[0]
+        if name in contacts:
+            return name
+    return None
 
 
 def _plain(value: object) -> object:
@@ -144,12 +197,18 @@ class _Item:
 
 @dataclass
 class _Decision:
-    records: list[uuid.UUID]
+    records: list[uuid.UUID]  # The visible record of each row.
+    # The record that keeps the values of each row. It owns a key of the row, and it can be a part
+    # of the visible record. So the undo of a merge moves these values too.
+    members: list[uuid.UUID]
     created: set[uuid.UUID]
     first: list[bool]  # This row made its record.
     merges: list[tuple[uuid.UUID, uuid.UUID]]  # The loser and the winner.
     pairs: set[tuple[uuid.UUID, uuid.UUID]]
     new_keys: dict[Key, uuid.UUID]
+
+
+Singles = dict[str, set[bytes]]
 
 
 class _Matcher:
@@ -159,27 +218,28 @@ class _Matcher:
         self,
         entity: Entity,
         known: dict[Key, uuid.UUID],
-        singles: dict[uuid.UUID, dict[str, set[bytes]]],
+        singles: dict[uuid.UUID, Singles],
+        moved: dict[uuid.UUID, uuid.UUID],
     ) -> None:
+        """`known` has the owner of each key, and `moved` the visible record of a part."""
         self._rank = {kind: number for number, kind in enumerate(_ORDER[entity])}
         self._single = _SINGLE[entity]
         self._known = known
         self._singles = singles
-        self._moved: dict[uuid.UUID, uuid.UUID] = {}
-        self.result = _Decision([], set(), [], [], set(), {})
+        self._moved = moved
+        self.result = _Decision([], [], set(), [], [], set(), {})
 
     def _root(self, record: uuid.UUID) -> uuid.UUID:
         while record in self._moved:
             record = self._moved[record]
         return record
 
-    def _differ(self, one: dict[str, set[bytes]], record: uuid.UUID, linked_by: str) -> bool:
+    def _differ(self, one: Singles, record: uuid.UUID, linked_by: str) -> bool:
         other = self._singles.get(record, {})
-        return any(
-            kind in one and kind in other and not one[kind] & other[kind]
-            for kind in self._single
-            if self._rank[kind] < self._rank[linked_by]
-        )
+        kinds = [k for k in self._single if self._rank[k] < self._rank[linked_by]]
+        if linked_by == _NAME_ONLY:
+            kinds.append("email")
+        return any(one.get(k) and other.get(k) and not one[k] & other[k] for k in kinds)
 
     def _pair(self, one: uuid.UUID, other: uuid.UUID) -> None:
         if one != other:
@@ -187,46 +247,53 @@ class _Matcher:
 
     def add(self, item: _Item) -> None:
         keys = sorted(item.keys, key=lambda key: self._rank[key[0]])
-        own = {kind: {digest} for kind, digest in keys if kind in self._single}
-        hits: dict[uuid.UUID, str] = {}
+        own: Singles = defaultdict(set)
+        for kind, digest in keys:
+            own[kind].add(digest)
+        # The strongest key of the row for each visible record, and the owner of that key.
+        hits: dict[uuid.UUID, tuple[str, uuid.UUID]] = {}
         for key in keys:
             if key in self._known:
-                hits.setdefault(self._root(self._known[key]), key[0])
-        target = next((r for r, kind in hits.items() if not self._differ(own, r, kind)), None)
+                owner = self._known[key]
+                hits.setdefault(self._root(owner), (key[0], owner))
+        target = next((r for r, (kind, _) in hits.items() if not self._differ(own, r, kind)), None)
         self.result.first.append(target is None)
         if target is None:
-            target = uuid.uuid4()
+            target = member = uuid.uuid4()
             self.result.created.add(target)
-        for record, kind in hits.items():
+        else:
+            member = hits[target][1]
+        for record, (kind, _) in hits.items():
             if record == target:
                 continue
-            both = {k: own.get(k, set()) | self._singles.get(target, {}).get(k, set())
-                    for k in self._single}  # fmt: skip
-            if self._differ({k: v for k, v in both.items() if v}, record, kind):
+            mine = self._singles.get(target, {})
+            both = {k: own.get(k, set()) | mine.get(k, set()) for k in {*own, *mine}}
+            if self._differ(both, record, kind):
                 self._pair(record, target)
             else:
                 self._merge(record, target)
-        mine = self._singles.setdefault(target, {})
-        for kind, digests in own.items():
-            mine.setdefault(kind, set()).update(digests)
+        self._learn(target, own)
         for key in keys:
-            self._claim(key, target)
+            self._claim(key, member)
         if item.soft is not None:
-            holder = self._root(self._claim((_SOFT, item.soft), target))
-            self._pair(holder, target)
+            self._pair(self._root(self._claim((_SOFT, item.soft), member)), target)
         self.result.records.append(target)
+        self.result.members.append(member)
 
-    def _claim(self, key: Key, target: uuid.UUID) -> uuid.UUID:
+    def _learn(self, record: uuid.UUID, singles: Singles) -> None:
+        mine = self._singles.setdefault(record, {})
+        for kind, digests in singles.items():
+            mine.setdefault(kind, set()).update(digests)
+
+    def _claim(self, key: Key, member: uuid.UUID) -> uuid.UUID:
         if key not in self._known:
-            self._known[key] = self.result.new_keys[key] = target
+            self._known[key] = self.result.new_keys[key] = member
         return self._known[key]
 
     def _merge(self, loser: uuid.UUID, winner: uuid.UUID) -> None:
         self._moved[loser] = winner
         self.result.merges.append((loser, winner))
-        mine = self._singles.setdefault(winner, {})
-        for kind, digests in self._singles.get(loser, {}).items():
-            mine.setdefault(kind, set()).update(digests)
+        self._learn(winner, self._singles.get(loser, {}))
 
 
 _FIND_KEYS = text(
@@ -251,15 +318,22 @@ _FIND_MEMBERS = text(
     " JOIN core.record_merges m ON m.winner_id = p.id)"
     " SELECT root, id FROM part"
 )
-_FIND_SINGLES = text(
-    "SELECT record_id, kind, digest FROM core.record_keys"
-    " WHERE record_id = ANY(CAST(:ids AS uuid[])) AND kind = ANY(CAST(:kinds AS text[]))"
+# record_sources has its partitions by record, and record_keys does not. So this is the fast way.
+_FIND_OWN_KEYS = text(
+    "SELECT record_id, batch_id, keys FROM core.record_sources"
+    " WHERE record_id = ANY(CAST(:ids AS uuid[]))"
 )
 _ADD_KEYS = text(
     "INSERT INTO core.record_keys (kind, digest, entity, record_id, batch_id)"
     " SELECT * FROM unnest(CAST(:kinds AS text[]), CAST(:digests AS bytea[]),"
     " CAST(:entities AS text[]), CAST(:records AS uuid[]), CAST(:batches AS uuid[]))"
     " ON CONFLICT DO NOTHING"
+)
+
+
+_ADD_MERGES = text(
+    "INSERT INTO core.record_merges (loser_id, winner_id, entity, batch_id)"
+    " VALUES (:loser, :winner, :entity, :batch)"
 )
 
 
@@ -282,18 +356,19 @@ async def _match(session: AsyncSession, entity: Entity, items: Sequence[_Item]) 
     wanted |= {(_SOFT, item.soft) for item in items if item.soft is not None}
     values = {"kinds": [kind for kind, _ in wanted], "digests": [digest for _, digest in wanted]}
     rows = (await session.execute(_FIND_KEYS, values)).all()
-    roots = await _roots(session, (row.record_id for row in rows))
-    known = {(row.kind, row.digest): roots[row.record_id] for row in rows}
+    known = {(row.kind, row.digest): row.record_id for row in rows}
+    roots = await _roots(session, known.values())
     owner = {
         member: root
-        for root, members in (await _members(session, known.values())).items()
+        for root, members in (await _members(session, roots.values())).items()
         for member in members
     }
-    singles: dict[uuid.UUID, dict[str, set[bytes]]] = defaultdict(lambda: defaultdict(set))
-    ids = {"ids": list(owner), "kinds": list(_SINGLE[entity])}
-    for record, kind, digest in await session.execute(_FIND_SINGLES, ids):
-        singles[owner[record]][kind].add(digest)
-    matcher = _Matcher(entity, known, {record: dict(kinds) for record, kinds in singles.items()})
+    singles: dict[uuid.UUID, Singles] = defaultdict(lambda: defaultdict(set))
+    for row in await session.execute(_FIND_OWN_KEYS, {"ids": list(owner)}):
+        for kind, digest in row.keys:
+            singles[owner[row.record_id]][kind].add(bytes.fromhex(digest))
+    moved = {member: root for member, root in owner.items() if member != root}
+    matcher = _Matcher(entity, known, dict(singles), moved)
     for item in items:
         matcher.add(item)
     return matcher.result
@@ -316,10 +391,7 @@ async def _save_decision(
         )
     if decision.merges:
         await session.execute(
-            text(
-                "INSERT INTO core.record_merges (loser_id, winner_id, entity, batch_id)"
-                " VALUES (:loser, :winner, :entity, :batch)"
-            ),
+            _ADD_MERGES,
             [
                 {"loser": loser, "winner": winner, "entity": str(entity), "batch": batch_id}
                 for loser, winner in decision.merges
@@ -341,8 +413,21 @@ async def _save_decision(
 # The values of each batch, and the visible record
 
 
+@dataclass
+class _Source:
+    """The rows of one batch for one record."""
+
+    rows: list[_Values] = field(default_factory=list)
+    keys: set[Key] = field(default_factory=set)
+
+
 async def _save_sources(
-    session: AsyncSession, cipher: ContactCipher, batch: Batch, sources: dict[uuid.UUID, _Source]
+    session: AsyncSession,
+    cipher: ContactCipher,
+    schema: _Schema,
+    batch: Batch,
+    entity: Entity,
+    sources: dict[uuid.UUID, _Source],
 ) -> None:
     """Adds the values. An earlier chunk of the same batch can have values of the same record."""
     if not sources:
@@ -356,9 +441,25 @@ async def _save_sources(
     )
     for row in rows:
         source = sources[row.record_id]
-        source.join(row.fields, _open(cipher, row.contacts))
+        source.rows.insert(0, _Values(row.fields | _open(cipher, row.contacts), row.company_id))
         source.keys |= {(kind, bytes.fromhex(digest)) for kind, digest in row.keys}
-        source.company_id = source.company_id or row.company_id
+    values = []
+    for record, source in sources.items():
+        fields, company = _fold(source.rows, schema.contacts)
+        contacts = {name: fields.pop(name) for name in list(fields) if name in schema.contacts}
+        values.append(
+            {
+                "record": record,
+                "batch": batch.id,
+                "entity": str(entity),
+                "date": batch.source_date,
+                "priority": batch.priority,
+                "fields": json.dumps(fields),
+                "contacts": _seal(cipher, contacts),
+                "keys": json.dumps([[kind, digest.hex()] for kind, digest in sorted(source.keys)]),
+                "company": company,
+            }
+        )
     await session.execute(
         text(
             "INSERT INTO core.record_sources (record_id, batch_id, entity, source_date, priority,"
@@ -367,20 +468,7 @@ async def _save_sources(
             " ON CONFLICT (record_id, batch_id) DO UPDATE SET fields = excluded.fields,"
             " contacts = excluded.contacts, keys = excluded.keys, company_id = excluded.company_id"
         ),
-        [
-            {
-                "record": source.record_id,
-                "batch": batch.id,
-                "entity": str(source.entity),
-                "date": batch.source_date,
-                "priority": batch.priority,
-                "fields": json.dumps(source.fields),
-                "contacts": _seal(cipher, source.contacts),
-                "keys": json.dumps([[kind, digest.hex()] for kind, digest in sorted(source.keys)]),
-                "company": source.company_id,
-            }
-            for source in sources.values()
-        ],
+        values,
     )
 
 
@@ -391,54 +479,6 @@ def _seal(cipher: ContactCipher, contacts: dict[str, Any]) -> bytes | None:
 def _open(cipher: ContactCipher, contacts: bytes | None) -> dict[str, Any]:
     values: dict[str, Any] = json.loads(cipher.open(contacts)) if contacts else {}
     return values
-
-
-@dataclass
-class _Values:
-    """One row of record_sources with its contact values in clear text."""
-
-    day: date | None
-    priority: int
-    values: dict[str, Any]
-    company_id: uuid.UUID | None
-    meta: dict[str, Any]
-
-    @property
-    def rank(self) -> tuple[date, int]:
-        return self.day or date.min, self.priority
-
-
-def _fold(sources: Sequence[_Values], contacts: frozenset[str]) -> dict[str, Any]:
-    """The value that wins for each field: newest source, then priority, then longest value."""
-    winners: dict[str, _Values] = {}
-    result: dict[str, Any] = {}
-    ordered = sorted(sources, key=lambda source: source.rank, reverse=True)
-    for source in ordered:
-        for name, value in source.values.items():
-            old = result.get(name)
-            if isinstance(value, list) and isinstance(old, list):
-                result[name] = list(dict.fromkeys([*old, *value]))
-            elif old is None or (winners[name].rank == source.rank and _longer(value, old)):
-                result[name], winners[name] = value, source
-    # A value that describes another value comes from the same source, or it is empty.
-    for name in list(result):
-        leader = "title" if name in _TITLE_VALUES else _contact_of(name, contacts)
-        if leader and leader in winners:
-            value = winners[leader].values.get(name)
-            if value is None:
-                del result[name]
-            else:
-                result[name] = value
-    return result
-
-
-def _contact_of(name: str, contacts: frozenset[str]) -> str | None:
-    """The email or phone field that a field such as primary_email_status describes."""
-    while "_" in name:
-        name = name.rpartition("_")[0]
-        if name in contacts:
-            return name
-    return None
 
 
 async def _rebuild(
@@ -460,19 +500,23 @@ async def _rebuild(
             "SELECT s.record_id, s.batch_id, s.source_date, s.priority, s.fields, s.contacts,"
             " s.company_id, b.source_name, b.source_class FROM core.record_sources s"
             " JOIN core.import_batches b ON b.id = s.batch_id"
-            " WHERE s.record_id = ANY(CAST(:ids AS uuid[]))"
+            " WHERE s.record_id = ANY(CAST(:ids AS uuid[])) ORDER BY s.batch_id"
         ),
         {"ids": members},
     )
     prefix = "company_" if entity == Entity.company else ""
     found: dict[uuid.UUID, list[_Values]] = defaultdict(list)
+    # What was encrypted stays encrypted, also if the registry does not know the field now.
+    contacts = set(schema.contacts)
     for row in rows:
+        opened = _open(cipher, row.contacts)
+        contacts.update(opened)
         found[row.record_id].append(
             _Values(
+                row.fields | opened,
+                row.company_id,
                 row.source_date,
                 row.priority,
-                row.fields | _open(cipher, row.contacts),
-                row.company_id,
                 {
                     f"{prefix}import_batch": str(row.batch_id),
                     f"{prefix}source_name": row.source_name,
@@ -492,43 +536,29 @@ async def _rebuild(
             continue
         for member in group:
             sources = everything if member == root else found[member]
-            records.append(_record(cipher, schema, entity, member, root, sources, companies))
+            columns = schema.columns[entity]
+            values, company = _fold(sources, frozenset(contacts))
+            sealed = _seal(cipher, {n: values.pop(n) for n in list(values) if n in contacts})
+            record: dict[str, Any] = dict.fromkeys(columns)
+            if sources:
+                record |= max(sources, key=lambda source: source.rank).meta
+            if entity == Entity.person:
+                record["company_id"] = str(companies[company]) if company else None
+            record |= {name: values.pop(name) for name in list(values) if name in record}
+            records.append(
+                record
+                | {
+                    "id": str(member),
+                    "status": "active" if member == root else "merged",
+                    "merged_into": None if member == root else str(root),
+                    "attributes": values,
+                    # The text form of bytea, because the row goes to the database as JSON.
+                    "contacts": None if sealed is None else "\\x" + sealed.hex(),
+                }
+            )
     await _write_records(session, schema, entity, records)
     if gone:
         await _delete_records(session, entity, gone)
-
-
-def _record(
-    cipher: ContactCipher,
-    schema: _Schema,
-    entity: Entity,
-    member: uuid.UUID,
-    root: uuid.UUID,
-    sources: Sequence[_Values],
-    companies: dict[uuid.UUID, uuid.UUID],
-) -> dict[str, Any]:
-    values = _fold(sources, schema.contacts)
-    contacts = {name: values.pop(name) for name in list(values) if name in schema.contacts}
-    sealed = _seal(cipher, contacts)
-    record: dict[str, Any] = {name: None for name in schema.columns[entity]}
-    if sources:
-        best = max(sources, key=lambda source: source.rank)
-        record |= best.meta
-        if entity == Entity.person:
-            with_company = [source for source in sources if source.company_id]
-            if with_company:
-                company = max(with_company, key=lambda source: source.rank).company_id
-                assert company  # noqa: S101 - for the type check
-                record["company_id"] = str(companies[company])
-    record |= {name: values.pop(name) for name in list(values) if name in record}
-    return record | {
-        "id": str(member),
-        "status": "active" if member == root else "merged",
-        "merged_into": None if member == root else str(root),
-        "attributes": values,
-        # The text form of bytea, because the row goes to the database as JSON.
-        "contacts": None if sealed is None else "\\x" + sealed.hex(),
-    }
 
 
 async def _write_records(
@@ -599,12 +629,17 @@ def _prepare(
         found: dict[str, list[Key]] = {Entity.person: [], Entity.company: []}
         for key in clean.keys:
             found[key.entity].append((key.kind, cipher.digest(key.kind, key.value)))
-        name = clean.company.get("company_name")
+        name = str(clean.company.get("company_name") or clean.company.get("legal_name") or "")
         if name and not found[Entity.company]:
             # A company without a country or a domain. All such rows with one name are one company.
-            value = f"{company_match_name(str(name))}|"
+            value = f"{company_match_name(name) or name.casefold()}|"
             kind = "company_name_country"
             found[Entity.company].append((kind, cipher.digest(kind, value)))
+        if clean.person and not found[Entity.person]:
+            # Only an equal row finds this person again, for example in a second import of the file.
+            company_keys = sorted(digest.hex() for _, digest in found[Entity.company])
+            value = json.dumps([clean.person, company_keys], sort_keys=True, default=str)
+            found[Entity.person].append(("same_row", cipher.digest("same_row", value)))
         ready.append(
             _Ready(
                 row.number,
@@ -653,25 +688,30 @@ async def write_chunk(
     )
     await _save_decision(session, Entity.company, batch.id, chosen)
     companies = {
-        row.number: company for (row, _), company in zip(with_company, chosen.records, strict=True)
+        row.number: ids
+        for (row, _), ids in zip(
+            with_company, zip(chosen.records, chosen.members, strict=True), strict=True
+        )
     }
+    no_company = (None, None)
     await _save_values(
         session, cipher, schema, batch, Entity.company, chosen,
         [(row.company_keys, clean.company, None) for row, clean in with_company],
     )  # fmt: skip
     with_person = [(row, clean) for row, clean in good if clean.person]
-    decided = await _match(
-        session,
-        Entity.person,
-        [
-            _Item(row.person_keys, _soft_key(cipher, clean, companies.get(row.number)))
-            for row, clean in with_person
-        ],
-    )
+    people = [
+        _Item(row.person_keys, _soft_key(cipher, clean, companies.get(row.number, no_company)[0]))
+        for row, clean in with_person
+    ]
+    decided = await _match(session, Entity.person, people)
     await _save_decision(session, Entity.person, batch.id, decided)
     await _save_values(
         session, cipher, schema, batch, Entity.person, decided,
-        [(row.person_keys, clean.person, companies.get(row.number)) for row, clean in with_person],
+        [
+            ([*item.keys, (_SOFT, item.soft)] if item.soft else item.keys,
+             clean.person, companies.get(row.number, no_company)[1])
+            for item, (row, clean) in zip(people, with_person, strict=True)
+        ],
     )  # fmt: skip
     # A row counts for its person. A row with only a company counts for the company.
     first = {row.number: new for (row, _), new in zip(with_company, chosen.first, strict=True)}
@@ -697,42 +737,52 @@ async def _save_values(
     decision: _Decision,
     rows: Sequence[tuple[list[Key], dict[str, object], uuid.UUID | None]],
 ) -> None:
-    sources: dict[uuid.UUID, _Source] = {}
-    for record, (keys, values, company) in zip(decision.records, rows, strict=True):
-        source = sources.setdefault(record, _Source(record, entity))
+    sources: dict[uuid.UUID, _Source] = defaultdict(_Source)
+    for member, (keys, values, company) in zip(decision.members, rows, strict=True):
         plain = {name: _plain(value) for name, value in values.items() if value is not None}
-        source.join(
-            {name: value for name, value in plain.items() if name not in schema.contacts},
-            {name: str(value) for name, value in plain.items() if name in schema.contacts},
-        )
-        source.keys.update(keys)
-        source.company_id = source.company_id or company
-    await _save_sources(session, cipher, batch, sources)
+        plain |= {name: str(plain[name]) for name in schema.contacts & plain.keys()}
+        sources[member].rows.append(_Values(plain, company))
+        sources[member].keys.update(keys)
+    await _save_sources(session, cipher, schema, batch, entity, sources)
     losers = [loser for loser, _ in decision.merges]
     await _rebuild(session, cipher, schema, entity, [*sources, *losers])
     if entity == Entity.company and losers:
-        await _rebuild_people_of(session, cipher, schema, losers)
+        # The company of a person is always a visible one, so one statement is sufficient.
+        roots = await _roots(session, losers)
+        await session.execute(
+            text(
+                "UPDATE core.people p SET company_id = m.winner, changed_at = now()"
+                " FROM unnest(CAST(:losers AS uuid[]), CAST(:winners AS uuid[]))"
+                " AS m (loser, winner) WHERE p.company_id = m.loser"
+            ),
+            {"losers": list(roots), "winners": list(roots.values())},
+        )
 
 
 async def _rebuild_people_of(
     session: AsyncSession, cipher: ContactCipher, schema: _Schema, companies: Sequence[uuid.UUID]
 ) -> None:
-    people = await session.scalars(
-        text(
-            "SELECT DISTINCT record_id FROM core.record_sources"
-            " WHERE company_id = ANY(CAST(:ids AS uuid[]))"
-        ),
-        {"ids": list(companies)},
-    )
-    await _rebuild(session, cipher, schema, Entity.person, people)
+    """In small groups, because one company can have 300,000 people."""
+    last = uuid.UUID(int=0)
+    while people := (
+        await session.scalars(
+            text(
+                "SELECT DISTINCT record_id FROM core.record_sources"
+                " WHERE company_id = ANY(CAST(:ids AS uuid[])) AND record_id > :last"
+                " ORDER BY record_id LIMIT :limit"
+            ),
+            {"ids": list(companies), "last": last, "limit": PEOPLE_AT_ONCE},
+        )
+    ).all():
+        await _rebuild(session, cipher, schema, Entity.person, people)
+        last = people[-1]
 
 
 # The jobs
 
 
 async def _schema(session: AsyncSession) -> _Schema:
-    query = select(FieldDef).where(FieldDef.status == FieldStatus.active)
-    return _Schema((await session.scalars(query)).all())
+    return _Schema((await session.scalars(select(FieldDef))).all())
 
 
 class _DryRunEnd(Exception):
@@ -757,6 +807,7 @@ async def run_batch(
     *,
     dry: bool,
     chunk: int = 1000,
+    on_progress: Callable[[], None] = lambda: None,
 ) -> Counts:
     """Loads the batch from its checkpoint. A dry run reads fewer rows and writes no record."""
     async with database.session(WORKER) as session:
@@ -766,21 +817,22 @@ async def run_batch(
         return Counts()
     if not dry and batch.status == Status.done:
         return Counts(**(batch.counts or {}))
-    if dry and batch.status == Status.running:
-        # The test of the count uses a batch that is ready to run.
-        pass
-    elif batch.status != (Status.dry_run if dry else Status.running):
+    if batch.status != (Status.dry_run if dry else Status.running):
         return Counts()
     items = [MapItem.model_validate(item) for item in batch.mapping]
     try:
         async with local_copy(storage, batch.upload_id, batch.size_bytes) as path:
             tables = await to_thread.run_sync(open_tables, path, batch.filename)
-            table = next((t for t in tables if t.name == batch.table_name), tables[0])
+            name = batch.table_name
+            table = next((t for t in tables if name is None or t.name == name), None)
+            if table is None:
+                raise BadFile("unreadable")
             if dry:
                 return await _dry_run(database, cipher, schema, batch, table.rows(), items, chunk)
-            return await _load(database, cipher, schema, batch, table.rows(), items, chunk)
+            rows = table.rows()
+            return await _load(database, cipher, schema, batch, rows, items, chunk, on_progress)
     except BadFile as error:
-        await fail(database, batch_id, error.code)
+        await fail(database, batch_id, error.code, Status(batch.status))
         return Counts()
 
 
@@ -792,6 +844,7 @@ async def _load(
     rows: Iterator[Row],
     items: Sequence[MapItem],
     chunk: int,
+    on_progress: Callable[[], None],
 ) -> Counts:
     counts = Counts(**(batch.counts or {}))
     position = batch.checkpoint
@@ -819,6 +872,7 @@ async def _load(
                 # A different worker has this batch now. The error rolls this chunk back.
                 raise RuntimeError("the checkpoint moved")
         counts, position = total, position + len(ready)
+        on_progress()
     async with database.session(WORKER) as session:
         await session.execute(
             text(
@@ -856,9 +910,14 @@ async def _dry_run(
         await session.execute(
             text(
                 "UPDATE core.import_batches SET status = 'ready', version = version + 1,"
-                " dry_counts = CAST(:counts AS jsonb) WHERE id = :id AND status = :status"
+                " dry_counts = CAST(:counts AS jsonb)"
+                " WHERE id = :id AND status = 'dry_run' AND mapping_version = :version"
             ),
-            {"id": batch.id, "counts": json.dumps(asdict(counts)), "status": batch.status},
+            {
+                "id": batch.id,
+                "counts": json.dumps(asdict(counts)),
+                "version": batch.mapping_version,
+            },
         )
     return counts
 
@@ -881,12 +940,15 @@ async def undo_batch(database: Database, cipher: ContactCipher, batch_id: uuid.U
         while count := await _undo_sources(database, cipher, schema, batch_id, entity):
             changed += count
     async with database.session(WORKER) as session:
-        for statement in (
-            "DELETE FROM core.review_pairs WHERE batch_id = :id AND status = 'open'",
-            "UPDATE core.import_batches SET status = 'undone', finished_at = now(),"
-            " version = version + 1 WHERE id = :id",
-        ):
-            await session.execute(text(statement), {"id": batch_id})
+        # A review pair goes away with its records. A pair of two records that stay can also come
+        # from a different batch, so it stays too.
+        await session.execute(
+            text(
+                "UPDATE core.import_batches SET status = 'undone', finished_at = now(),"
+                " version = version + 1 WHERE id = :id AND status = 'undoing'"
+            ),
+            {"id": batch_id},
+        )
     return changed
 
 
@@ -898,20 +960,88 @@ async def _undo_merges(
         rows = (
             await session.execute(
                 text(
-                    "DELETE FROM core.record_merges WHERE loser_id IN (SELECT loser_id"
-                    " FROM core.record_merges WHERE batch_id = :batch LIMIT :limit)"
-                    " RETURNING loser_id, winner_id, entity"
+                    "SELECT loser_id, winner_id, entity FROM core.record_merges"
+                    " WHERE batch_id = :batch ORDER BY loser_id LIMIT :limit"
                 ),
                 {"batch": batch_id, "limit": UNDO_RECORDS},
             )
         ).all()
         for entity in Entity:
             mine = [row for row in rows if row.entity == entity]
-            ids = [record for row in mine for record in (row.loser_id, row.winner_id)]
-            await _rebuild(session, cipher, schema, entity, ids)
-            if entity == Entity.company and mine:
-                await _rebuild_people_of(session, cipher, schema, [row.loser_id for row in mine])
+            if not mine:
+                continue
+            tops = set((await _roots(session, (row.loser_id for row in mine))).values())
+            before = {
+                member: root
+                for root, members in (await _members(session, tops)).items()
+                for member in members
+            }
+            await session.execute(
+                text("DELETE FROM core.record_merges WHERE loser_id = ANY(CAST(:ids AS uuid[]))"),
+                {"ids": [row.loser_id for row in mine]},
+            )
+            await _merge_again(session, entity, batch_id, before)
+            await _rebuild(session, cipher, schema, entity, before)
+            if entity == Entity.company:
+                after = await _roots(session, before)
+                moved = [member for member, root in before.items() if after[member] != root]
+                await _rebuild_people_of(session, cipher, schema, moved)
     return len(rows)
+
+
+async def _merge_again(
+    session: AsyncSession, entity: Entity, batch_id: uuid.UUID, before: dict[uuid.UUID, uuid.UUID]
+) -> None:
+    """Keeps a merge that a different batch also proves, because it has keys of both records.
+
+    `before` has the visible record of each part before the undo.
+    """
+    values = {"ids": list(before)}
+    sources = [
+        row for row in await session.execute(_FIND_OWN_KEYS, values) if row.batch_id != batch_id
+    ]
+    if not sources:
+        return
+    # The later batch is the one that found both records, so its undo must look here again.
+    order = "SELECT id FROM core.import_batches WHERE id = ANY(CAST(:ids AS uuid[]))"
+    order += " ORDER BY created_at, id"
+    batches = list(
+        await session.scalars(text(order), {"ids": list({row.batch_id for row in sources})})
+    )
+    age = {batch: number for number, batch in enumerate(batches)}
+    sources.sort(key=lambda row: (age[row.batch_id], row.record_id))
+    top = await _roots(session, before)
+
+    def root(record: uuid.UUID) -> uuid.UUID:
+        record = top.get(record, record)
+        while top.get(record, record) != record:
+            record = top[record]
+        return record
+
+    holders: dict[tuple[uuid.UUID, str, str], uuid.UUID] = {}
+    merges = []
+    for row in sources:
+        for kind, digest in row.keys:
+            if kind in _NO_PROOF:
+                continue
+            visible = before[row.record_id]
+            one = root(holders.setdefault((visible, kind, digest), row.record_id))
+            other = root(row.record_id)
+            if one == other:
+                continue
+            winner = visible if visible in (one, other) else min(one, other)
+            loser = other if winner == one else one
+            top[loser] = winner
+            merges.append(
+                {
+                    "loser": loser,
+                    "winner": winner,
+                    "entity": str(entity),
+                    "batch": row.batch_id,
+                }
+            )
+    if merges:
+        await session.execute(_ADD_MERGES, merges)
 
 
 async def _undo_sources(
@@ -949,16 +1079,37 @@ async def _undo_sources(
 
 
 async def _restore_keys(session: AsyncSession, ids: Sequence[uuid.UUID]) -> None:
-    """A later batch can give the same key. It was not the first, so the key had no row."""
-    roots = set((await _roots(session, ids)).values())
-    members = [m for group in (await _members(session, roots)).values() for m in group]
-    await session.execute(
+    """Gives each key without an owner to a record that also has it.
+
+    That is a later batch of the same record, or a record of a review pair. When a record does not
+    get a key because a different record owns it, a review pair always connects the two.
+    """
+
+    async def parts(records: Iterable[uuid.UUID]) -> list[uuid.UUID]:
+        roots = set((await _roots(session, records)).values())
+        return [m for group in (await _members(session, roots)).values() for m in group]
+
+    async def restore(records: Sequence[uuid.UUID]) -> None:
+        await session.execute(
+            text(
+                "INSERT INTO core.record_keys (kind, digest, entity, record_id, batch_id)"
+                " SELECT k ->> 0, decode(k ->> 1, 'hex'), s.entity, s.record_id, s.batch_id"
+                " FROM core.record_sources s, jsonb_array_elements(s.keys) AS k"
+                " WHERE s.record_id = ANY(CAST(:ids AS uuid[]))"
+                " ORDER BY s.record_id, s.batch_id ON CONFLICT DO NOTHING"
+            ),
+            {"ids": list(records)},
+        )
+
+    own = await parts(ids)
+    await restore(own)
+    pairs = await session.execute(
         text(
-            "INSERT INTO core.record_keys (kind, digest, entity, record_id, batch_id)"
-            " SELECT k ->> 0, decode(k ->> 1, 'hex'), s.entity, s.record_id, s.batch_id"
-            " FROM core.record_sources s, jsonb_array_elements(s.keys) AS k"
-            " WHERE s.record_id = ANY(CAST(:ids AS uuid[]))"
-            " ORDER BY s.batch_id ON CONFLICT DO NOTHING"
+            "SELECT left_id, right_id FROM core.review_pairs"
+            " WHERE left_id = ANY(CAST(:ids AS uuid[])) OR right_id = ANY(CAST(:ids AS uuid[]))"
         ),
-        {"ids": members},
+        {"ids": own},
     )
+    others = {record for pair in pairs for record in pair}
+    if others:
+        await restore(await parts(others))

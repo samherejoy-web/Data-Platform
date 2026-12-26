@@ -29,7 +29,8 @@ _MAX_ZIP_LIST = 2 * 2**20
 class BadFile(Exception):
     """The import cannot use this file. The code is the only text, so it shows no content.
 
-    Codes: empty, unreadable, unsafe_archive, too_large, too_many_columns, no_space, access_file.
+    Codes: empty, unreadable, unsafe_archive, too_large, too_many_columns, no_space, access_file,
+    no_header, parts_missing.
     """
 
     def __init__(self, code: str) -> None:

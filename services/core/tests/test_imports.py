@@ -395,3 +395,57 @@ def test_the_detail_lists_the_fields_that_a_file_can_fill(
     }
     # The system writes this field.
     assert "source_name" not in fields
+
+
+def test_a_file_without_a_header_stores_no_contact_value(
+    api: TestClient, profiled: Callable[..., dict[str, Any]], database_urls: DatabaseUrls
+) -> None:
+    detail = profiled(f"{ROW}\n{ROW}\n".encode())
+
+    assert (detail["status"], detail["error_code"]) == ("failed", "no_header")
+    query = text("SELECT t::text FROM core.import_batches t")
+    assert "asha.rao" not in str(asyncio.run(scalars(database_urls.superuser, query)))
+
+
+def test_an_import_that_stopped_can_continue(
+    api: TestClient, profiled: Callable[..., dict[str, Any]], database_urls: DatabaseUrls
+) -> None:
+    detail = profiled()
+    good(save(api, detail, corrected(detail, Company="company_name", Phone="mobile_phone")))
+    good(step(api, read(api, detail["id"]), "dry-run"))
+    finish_dry_run(database_urls)
+    good(step(api, read(api, detail["id"]), "start"))
+
+    def stop(code: str) -> None:
+        asyncio.run(
+            run_as(
+                database_urls.superuser,
+                "UPDATE core.import_batches SET status = 'failed', checkpoint = 1,"
+                f" error_code = '{code}'",  # noqa: S608 - a fixed text
+                "UPDATE core.jobs SET status = 'failed', lease_until = NULL",
+            )
+        )
+
+    stop("internal_error")
+    assert good(step(api, read(api, detail["id"]), "start"))["status"] == "running"
+
+    # After a part of an undo, some rows are gone. So the import cannot continue.
+    stop("undo_failed")
+    assert error(step(api, read(api, detail["id"]), "start")) == (409, "wrong_status")
+    assert good(step(api, read(api, detail["id"]), "undo", reason="Wrong file"))["status"]
+
+
+def test_the_audit_log_has_no_values_of_a_lookup(
+    api: TestClient, profiled: Callable[..., dict[str, Any]], database_urls: DatabaseUrls
+) -> None:
+    detail = profiled()
+    items = corrected(detail, Company="company_name")
+    items[2].update(transform="lookup", argument={"Old Secret": "New"})
+
+    good(save(api, detail, items))
+
+    rows = asyncio.run(
+        scalars(database_urls.superuser, text("SELECT t::text FROM core.audit_log t"))
+    )
+    assert "Secret" not in str(rows)
+    assert read(api, detail["id"])["mapping"][2]["argument"] == {"Old Secret": "New"}

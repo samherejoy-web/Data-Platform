@@ -56,6 +56,11 @@ services:
     environment:
       PL_ENV: production
 
+  worker:
+    <<: *service
+    environment:
+      PL_ENV: production
+
   # Production sends real mail, so the mail catcher does not start.
   mail:
     profiles: [local]

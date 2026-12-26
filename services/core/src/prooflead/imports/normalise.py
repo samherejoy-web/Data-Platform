@@ -697,5 +697,6 @@ def _person_keys(
     for number in dict.fromkeys(numbers):
         yield MatchKey("phone_name", f"{number}|{name}", "person")
     city = " ".join(_match_words(str(person.get("city", ""))))
-    if "domain" in company and city:
+    # Many people in one city can have the same single name.
+    if "domain" in company and city and " " in name:
         yield MatchKey("name_company_city", f"{name}|{company['domain']}|{city}", "person")

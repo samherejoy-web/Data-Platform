@@ -17,6 +17,7 @@ from prooflead.db import Database
 from prooflead.fields.seed import seed
 from prooflead.imports import load
 from prooflead.imports.load import Counts, run_batch, undo_batch
+from prooflead.imports.models import PART_BYTES
 from prooflead.imports.service import part_key
 from prooflead.jobs import WORKER
 
@@ -35,6 +36,10 @@ HEADERS = {
     "Company LinkedIn": "company_linkedin_url",
     "CIN": "cin",
     "Employees": "employee_count",
+    "Legal name": "legal_name",
+    "Email status": "primary_email_status",
+    "Mobile": "mobile_phone",
+    "Mobile DND": "mobile_phone_do_not_call",
 }
 BY_KEY = {key: header for header, key in HEADERS.items()}
 ASHA = {
@@ -85,7 +90,8 @@ class Kit:
 
     async def add_file(self, data: bytes, date: str | None = None, priority: int = 50) -> Any:
         batch = uuid.uuid4()
-        await self.storage.put(part_key(batch, 1), data)
+        for number, start in enumerate(range(0, len(data), PART_BYTES), start=1):
+            await self.storage.put(part_key(batch, number), data[start : start + PART_BYTES])
         mapping = [
             {"position": number, "action": "map", "key": key}
             for number, key in enumerate(HEADERS.values())
@@ -112,6 +118,8 @@ class Kit:
         return batch
 
     async def run(self, batch: Any, *, dry: bool = False, chunk: int = 1000) -> Counts:
+        if dry:
+            await self.set_status(batch, "dry_run")
         counts = await run_batch(
             self.database, self.storage, self.cipher, batch, dry=dry, chunk=chunk
         )
@@ -125,11 +133,14 @@ class Kit:
         await self.run(batch)
         return batch
 
-    async def undo(self, batch: Any) -> None:
+    async def set_status(self, batch: Any, status: str) -> None:
         await run_as(
             self.urls.superuser,
-            f"UPDATE core.import_batches SET status = 'undoing' WHERE id = '{batch}'",  # noqa: S608
+            f"UPDATE core.import_batches SET status = '{status}' WHERE id = '{batch}'",  # noqa: S608
         )
+
+    async def undo(self, batch: Any) -> None:
+        await self.set_status(batch, "undoing")
         await undo_batch(self.database, self.cipher, batch)
 
     async def all(self, query: str) -> list[Any]:
@@ -506,3 +517,169 @@ async def test_a_file_that_is_not_readable_fails_the_batch(
     [row] = await kit.all("SELECT status, error_code FROM core.import_batches")
     assert row["status"] == "failed"
     assert row["error_code"]
+
+
+# The findings of the first review.
+
+MOBILE = "+1 201 555 0123"
+
+
+async def test_an_archived_contact_field_stays_encrypted(kit: Kit) -> None:
+    await kit.load(ASHA | {"mobile_phone": MOBILE})
+    await run_as(
+        kit.urls.superuser,
+        "UPDATE core.field_defs SET status = 'archived', archived_at = now()"
+        " WHERE key = 'mobile_phone'",
+    )
+
+    await kit.load(ASHA | {"title": "Chief Sales Officer"})
+
+    for table in ("people", "record_sources"):
+        rows = await kit.all(f"SELECT t::text AS row FROM core.{table} t")  # noqa: S608
+        assert "2015550123" not in str(rows)
+
+
+@pytest.mark.parametrize("together", [True, False], ids=["one-batch", "two-batches"])
+async def test_do_not_call_stays_with_the_number(kit: Kit, together: bool) -> None:
+    asked = ASHA | {"mobile_phone": MOBILE, "mobile_phone_do_not_call": "yes"}
+    if together:
+        await kit.load(asked, asked | {"mobile_phone_do_not_call": "no"})
+    else:
+        await kit.load(asked, date="2024-01-01")
+        await kit.load(ASHA | {"mobile_phone": MOBILE}, date="2026-01-01")
+
+    [person] = await kit.people()
+    assert person["mobile_phone_do_not_call"] is True
+
+    # A different number does not have the flag of the old one.
+    await kit.load(ASHA | {"mobile_phone": "+1 201 555 0188"}, date="2026-02-01")
+    [person] = await kit.people()
+    assert person.get("mobile_phone_do_not_call") is None
+
+
+async def test_a_dry_run_that_runs_again_does_not_change_a_real_import(kit: Kit) -> None:
+    batch = await kit.add(ASHA)
+
+    await run_batch(kit.database, kit.storage, kit.cipher, batch, dry=True)
+
+    [row] = await kit.all("SELECT status, dry_counts FROM core.import_batches")
+    assert (row["status"], row["dry_counts"]) == ("running", None)
+
+
+async def test_an_undo_of_a_merge_moves_the_later_values_back(kit: Kit) -> None:
+    await kit.load(ASHA)
+    await kit.load({"full_name": "A Rao", "person_linkedin_url": f"{PROFILE}asha"})
+    bridge = await kit.load(ASHA | {"person_linkedin_url": f"{PROFILE}asha"})
+    await kit.load(ASHA | {"title": "Chief Executive Officer"}, date="2026-01-01")
+
+    await kit.undo(bridge)
+
+    other, asha = await kit.people()
+    assert (other["full_name"], other["title"]) == ("A Rao", None)
+    assert "primary_email" not in other
+    assert asha["title"] == "Chief Executive Officer"
+
+
+async def test_an_undo_keeps_a_merge_that_a_later_batch_also_needs(kit: Kit) -> None:
+    await kit.load(ASHA)
+    await kit.load({"full_name": "A Rao", "person_linkedin_url": f"{PROFILE}asha"})
+    both = ASHA | {"person_linkedin_url": f"{PROFILE}asha"}
+    first = await kit.load(both)
+    second = await kit.load(both)
+
+    await kit.undo(first)
+    assert len(await kit.people()) == 1
+
+    await kit.undo(second)
+    assert len(await kit.people()) == 2
+
+
+async def test_people_follow_their_company_through_two_merges_and_back(kit: Kit) -> None:
+    linkedin = "https://www.linkedin.com/company/acme/"
+    cin = "U72200KA2015PTC082988"
+    person = {"full_name": "Asha Rao", "primary_email": "asha@acme.example", "city": "Pune"}
+    await kit.load(person | {"company_linkedin_url": linkedin, "company_name": "One"})
+    await kit.load({"company_name": "Two", "domain": "acme.example"})
+    await kit.load({"company_name": "Three", "cin": cin})
+    await kit.load({"domain": "acme.example", "company_linkedin_url": linkedin})
+    last = await kit.load({"domain": "acme.example", "cin": cin})
+    # This batch gives the person no company.
+    await kit.load(person | {"title": "Sales Manager"})
+
+    [company] = await kit.companies()
+    [asha] = await kit.people()
+    assert asha["company_id"] == company["id"]
+
+    await kit.undo(last)
+
+    [asha] = await kit.people()
+    companies = {row["id"]: row for row in await kit.companies()}
+    assert len(companies) == 2
+    assert companies[asha["company_id"]]["company_linkedin_url"]
+
+
+async def test_an_undo_gives_a_key_to_the_other_record_that_has_it(kit: Kit) -> None:
+    first = await kit.load(ASHA | {"person_linkedin_url": f"{PROFILE}asha-one"})
+    await kit.load(ASHA | {"person_linkedin_url": f"{PROFILE}asha-two"})
+    assert (len(await kit.people()), await kit.pairs()) == (2, 1)
+
+    await kit.undo(first)
+
+    assert (await kit.run(await kit.add(ASHA | {"city": ""}))).merged == 1
+    assert len(await kit.people()) == 1
+
+
+async def test_two_rows_of_one_person_do_not_mix(kit: Kit) -> None:
+    profile = {"full_name": "Asha Rao", "person_linkedin_url": f"{PROFILE}asha"}
+    await kit.load(
+        profile
+        | {
+            "title": "Engineer",
+            "domain": "acme.example",
+            "primary_email": "asha.longer@acme.example",
+            "primary_email_status": "valid",
+        },
+        profile
+        | {
+            "title": "Regional Sales Manager",
+            "domain": "beta.example",
+            "primary_email": "a@acme.example",
+            "primary_email_status": "undeliverable",
+        },
+    )
+
+    [person] = await kit.people()
+    assert person["primary_email"] == "asha.longer@acme.example"
+    assert person["primary_email_status"] == "Deliverable"
+    assert (person["title"], person["domain"]) == ("Regional Sales Manager", "beta.example")
+
+
+async def test_a_name_and_a_city_do_not_join_two_different_emails(kit: Kit) -> None:
+    await kit.load(ASHA)
+    await kit.load(ASHA | {"primary_email": "asha.rao2@acme.example"})
+    assert (len(await kit.people()), await kit.pairs()) == (2, 1)
+
+    # One word is not sufficient as a name.
+    await kit.load(ASHA | {"full_name": "Ravi", "primary_email": ""})
+    await kit.load(ASHA | {"full_name": "Ravi", "primary_email": "", "title": "CEO"})
+    assert len(await kit.people()) == 4
+
+
+async def test_a_legal_name_is_sufficient_for_a_company(kit: Kit) -> None:
+    counts = await kit.run(await kit.add({"legal_name": "Acme Ltd"}))
+
+    assert counts == Counts(read=1, created=1)
+    assert len(await kit.companies()) == 1
+
+
+async def test_a_second_import_of_rows_without_a_strong_key_creates_nothing(kit: Kit) -> None:
+    rows = [
+        {"full_name": "Asha Rao", "company_name": "Acme", "city": "Pune"},
+        {"full_name": "Ravi Shah", "company_name": "Acme"},
+    ]
+    await kit.load(*rows)
+
+    counts = await kit.run(await kit.add(*rows))
+
+    assert (counts.created, counts.merged) == (0, 2)
+    assert (len(await kit.people()), await kit.pairs()) == (2, 0)

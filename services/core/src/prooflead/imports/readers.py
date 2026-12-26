@@ -14,7 +14,7 @@ import math
 import re
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -113,6 +113,14 @@ def open_tables(path: Path, filename: str, limits: Limits = Limits()) -> list[Ta
     except BaseException:
         upload.folder.remove()
         raise
+    # A batch finds its table by the name, so each name is different.
+    used: set[str] = set()
+    for index, table in enumerate(tables):
+        name, number = table.name, 2
+        while name in used:
+            name, number = f"{table.name} ({number})", number + 1
+        used.add(name)
+        tables[index] = replace(table, name=name)
     return tables
 
 

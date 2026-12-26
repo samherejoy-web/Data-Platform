@@ -107,6 +107,11 @@ export const statusOf: Record<Status, { text: string; tone: Tone }> = {
   undone: { text: 'Undone', tone: 'neutral' },
 };
 
+/** After these faults, the same step can start again. */
+export const canContinue = ({ status, error_code }: Batch) =>
+  status === 'failed' &&
+  (error_code === 'internal_error' || error_code === 'no_space');
+
 /** The server works now, so the page asks again after a short time. */
 export const isWorking = (status?: Status) =>
   status === 'profiling' ||
@@ -130,6 +135,9 @@ const reasons: Record<string, string> = {
   too_many_columns: 'The file has more than 500 columns.',
   no_space: 'The server does not have sufficient disk space.',
   access_file: 'Use the connector to export an Access file first.',
+  no_header:
+    'The first row has the values of a person. Add a row with the names of the columns.',
+  undo_failed: 'The undo stopped before its end. Start the undo again.',
   parts_missing: 'Some parts of the file are missing. Upload the file again.',
   internal_error: 'The import stopped because of a fault in the server.',
   // A row

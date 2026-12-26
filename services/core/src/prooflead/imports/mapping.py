@@ -109,6 +109,22 @@ _FORMS = [
 _PATTERNS = [(name, re.compile(text, re.ASCII | re.IGNORECASE)) for name, text in _FORMS]
 
 
+_CONTACT = [
+    pattern
+    for name, pattern in _PATTERNS
+    if name in ("email", "linkedin_person", "linkedin_company")
+] + [re.compile(r"\+?[\d ().-]{10,20}", re.ASCII)]
+
+
+def has_contact_value(headers: Iterable[str]) -> bool:
+    """The first row is data and not a header, so it can have the values of a person."""
+    return any(
+        pattern.fullmatch(header) and (index < 3 or sum(map(str.isdigit, header)) >= 10)
+        for header in headers
+        for index, pattern in enumerate(_CONTACT)
+    )
+
+
 def _shape(value: str) -> str:
     value = value[:200]
     for name, pattern in _PATTERNS:

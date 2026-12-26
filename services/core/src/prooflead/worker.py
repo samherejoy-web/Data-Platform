@@ -1,6 +1,7 @@
 """The worker process: python -m prooflead.worker"""
 
 import asyncio
+import logging
 import signal
 import uuid
 from collections.abc import Mapping
@@ -10,11 +11,22 @@ from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.imports import service
 from prooflead.imports.load import run_batch, undo_batch
+from prooflead.imports.models import Status
 from prooflead.jobs import Handler, Job, Queue
 from prooflead.logging import configure_logging
 from prooflead.storage import S3Storage, Storage
 
+log = logging.getLogger("prooflead.worker")
+
 IDLE_SECONDS = 1
+FAULT_SECONDS = 5
+# The status of a batch while its job runs.
+STEPS = {
+    service.PROFILE: Status.profiling,
+    service.DRY_RUN: Status.dry_run,
+    service.RUN: Status.running,
+    service.UNDO: Status.undoing,
+}
 
 
 def _batch(job: Job) -> uuid.UUID:
@@ -29,7 +41,10 @@ def handlers(database: Database, storage: Storage, cipher: ContactCipher) -> Map
         await run_batch(database, storage, cipher, _batch(job), dry=True)
 
     async def run(job: Job) -> None:
-        await run_batch(database, storage, cipher, _batch(job), dry=False)
+        def moved() -> None:
+            job.moved = True
+
+        await run_batch(database, storage, cipher, _batch(job), dry=False, on_progress=moved)
 
     async def undo(job: Job) -> None:
         await undo_batch(database, cipher, _batch(job))
@@ -45,14 +60,21 @@ def handlers(database: Database, storage: Storage, cipher: ContactCipher) -> Map
 def make_queue(database: Database, storage: Storage, cipher: ContactCipher) -> Queue:
     async def gave_up(job: Job) -> None:
         # Without this, the page shows a step that never ends.
-        await service.fail(database, _batch(job), "internal_error")
+        await service.fail(database, _batch(job), "internal_error", STEPS[job.kind])
 
     return Queue(database, handlers(database, storage, cipher), gave_up=gave_up)
 
 
 async def work(queue: Queue) -> None:
     while True:
-        if not await queue.run_one():
+        try:
+            found = await queue.run_one()
+        except Exception as error:
+            # The database does not answer. The message can hold data, so log only the type.
+            log.error("queue failed", extra={"error": type(error).__name__})
+            await asyncio.sleep(FAULT_SECONDS)
+            continue
+        if not found:
             await asyncio.sleep(IDLE_SECONDS)
 
 

@@ -24,12 +24,14 @@ log = logging.getLogger("prooflead.jobs")
 WORKER = AccessContext("system:worker", None, None, StaffRole.operations, True)
 
 
-@dataclass(frozen=True)
+@dataclass
 class Job:
     id: int
     kind: str
     payload: dict[str, Any]
     attempt: int
+    # The handler sets this when it saved a part of its work. The next fault is then the first one.
+    moved: bool = False
 
 
 Handler = Callable[[Job], Awaitable[None]]
@@ -138,7 +140,9 @@ class Queue:
         # The message of an error can hold data, so keep only its type.
         name = type(error).__name__
         log.error("job failed", extra={"job": job.id, "kind": job.kind}, exc_info=error)
-        if job.attempt >= self._max_attempts:
+        if job.moved:
+            await self._finish(job, "queued", name, wait=self._retry, attempt=1)
+        elif job.attempt >= self._max_attempts:
             await self._give_up(job, name)
         else:
             await self._finish(job, "queued", name, wait=self._retry * 2 ** (job.attempt - 1))

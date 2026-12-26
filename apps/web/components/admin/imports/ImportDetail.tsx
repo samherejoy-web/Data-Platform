@@ -13,6 +13,7 @@ import {
   type BatchDetail,
   type Counts,
   type Reject,
+  canContinue,
   isWorking,
   reasonOf,
   showSize,
@@ -159,9 +160,26 @@ const Steps = ({
     }
     await reload();
   };
+  // The import continues at the row where it stopped. Without columns, the read starts again.
+  const again = canContinue(batch)
+    ? () => act(batch.columns.length ? 'start' : 'complete')
+    : null;
+  const repeat = async () => {
+    if (busy || !again) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      await again();
+    } catch (error) {
+      setProblem(textOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
   const isOpen = status === 'mapping' || status === 'ready';
   const canStart = status === 'ready' && batch.dry_run_current;
-  const canUndo = status === 'done' || status === 'failed';
+  // Before the start, the import wrote no record.
+  const canUndo = status === 'done' || (status === 'failed' && counts !== null);
   const shown = isOpen && canStart ? dry_counts : counts;
   return (
     <Card
@@ -200,6 +218,15 @@ const Steps = ({
                 Start the import
               </Button>
             )}
+            {again && (
+              <Button
+                variant="primary"
+                busy={busy}
+                onClick={() => void repeat()}
+              >
+                Try again
+              </Button>
+            )}
             {canUndo && (
               <Button variant="danger" onClick={() => setAsking('undo')}>
                 Undo the import
@@ -211,8 +238,8 @@ const Steps = ({
     >
       <div className="space-y-3">
         {problem && <Alert status="error">{problem}</Alert>}
-        {status === 'failed' && (
-          <Alert status="error">{reasonOf(batch.error_code ?? '')}</Alert>
+        {batch.error_code && (
+          <Alert status="error">{reasonOf(batch.error_code)}</Alert>
         )}
         {status === 'uploading' && (
           <p>

@@ -1,6 +1,6 @@
 /* The import of a file with the real core service, its worker and the real storage. */
 import { type Page, expect } from '@playwright/test';
-import { checkPage } from '../support/page-checks';
+import { checkPage, seriousIssues } from '../support/page-checks';
 import {
   core,
   origin,
@@ -37,7 +37,7 @@ const status = (page: Page, text: string) =>
   ).toBeVisible({ timeout: 20_000 });
 const row = (page: Page, header: string) =>
   rowsOf(page, 'Columns of the file').filter({
-    has: page.getByRole('cell').first().getByText(header, { exact: true }),
+    has: page.locator('td:first-child').getByText(header, { exact: true }),
   });
 const use = (page: Page, header: string) =>
   row(page, header).getByLabel(/^Use of column/);
@@ -66,7 +66,7 @@ test('a file goes through mapping, dry run, import and undo', async ({
     'aria-invalid',
     'true'
   );
-  await checkPage(page, 'imports-new');
+  expect(await seriousIssues(page)).toEqual([]);
   await page.keyboard.press('Escape');
 
   // The first try of a part fails, and the page sends it again.

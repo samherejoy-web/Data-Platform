@@ -94,6 +94,7 @@ def upgrade() -> None:
             UNIQUE (left_id, right_id)
         )
     """)
+    op.execute("CREATE INDEX review_pairs_right ON core.review_pairs (right_id)")
     op.execute("""
         CREATE TABLE core.record_sources (
             record_id uuid NOT NULL,
@@ -118,7 +119,9 @@ def upgrade() -> None:
             END LOOP;
         END $$
     """)
-    op.execute("CREATE INDEX record_sources_batch ON core.record_sources (batch_id, record_id)")
+    op.execute(
+        "CREATE INDEX record_sources_batch ON core.record_sources (batch_id, entity, record_id)"
+    )
     op.execute("CREATE INDEX record_sources_company ON core.record_sources (company_id)")
     # A merge that a batch caused. The undo of that batch separates the two records again.
     op.execute("""
