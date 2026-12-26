@@ -61,6 +61,7 @@ jobs:
       - run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node \
             -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true \
+            -e action.auto_create_index=false \
             -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" opensearchproject/opensearch:3.10.1
           timeout 120 sh -c 'until curl -fsS http://127.0.0.1:9200/_cluster/health; do sleep 1; done'
       - run: uv run --locked pytest -q

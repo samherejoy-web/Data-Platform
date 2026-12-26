@@ -19,8 +19,11 @@ from test_load import ASHA
 
 from prooflead.app import create_app
 from prooflead.config import Settings
+from prooflead.db import Database
+from prooflead.fields.models import Entity
 from prooflead.search import service
 from prooflead.search.client import SearchClient
+from prooflead.search.filters import ANYWHERE_FIELDS, MAX_ALL_PARTS, MAX_CLAUSES
 from prooflead.search.sentence import Model
 from prooflead.search.service import Snapshots, mask
 
@@ -245,7 +248,7 @@ async def test_a_cursor_belongs_to_one_account(index: Index, api: Api) -> None:
 
 async def test_an_old_snapshot_gives_a_clear_answer(index: Index, api: Api) -> None:
     cursor = (await api.rows({}))["cursor"]
-    body = {"pit_id": [cursor.partition(".")[2]]}
+    body = {"pit_id": [cursor.split(".", 2)[2]]}
     await index.client.request("DELETE", "/_search/point_in_time", body)
     answer = await api.call("POST", URL, {"cursor": cursor})
     assert (answer.status_code, answer.json()["error"]["code"]) == (410, "search_expired")
@@ -342,7 +345,7 @@ async def test_searches_share_a_snapshot(
     found = await asyncio.gather(*(api.rows({}) for _ in range(5)))
     found.append(await api.rows({}))
     assert time.monotonic() - start < 20
-    assert found[-1]["cursor"] in {item["cursor"] for item in found[:-1]}
+    assert len({item["cursor"] for item in found}) == 1
 
 
 async def test_a_sentence_gives_filters(index: Index, api: Api) -> None:
@@ -372,3 +375,102 @@ async def test_the_rules_take_over_from_the_model(index: Index, api: Api) -> Non
     await api.app.state.model_http.aclose()
     assert [item["by"] for item in seen] == ["rules", "model"]
     assert seen[1]["filters"]["all"][0]["values"] == ["Agra"]
+
+
+async def test_a_search_needs_one_connection(
+    index: Index, api: Api, database_urls: DatabaseUrls
+) -> None:
+    await load(index, ASHA, RAVI)
+    first = api.app.state.database
+    api.app.state.database = Database(
+        database_urls.app, pool_size=1, max_overflow=0, pool_timeout=0.5
+    )
+    try:
+        assert (await api.rows({}))["total"] == 2
+        body = {"fields": [{"field": "city"}]}
+        assert (await api.call("POST", f"{URL}/counts", body)).status_code == 200
+    finally:
+        await api.app.state.database.dispose()
+        api.app.state.database = first
+
+
+async def test_an_extension_is_a_contact_value(index: Index, api: Api) -> None:
+    await index.kit.load(ASHA, RAVI)
+    await test_index._add_extension(index)
+    await load(index)
+    key = "mobile_phone_extension"
+    found = await api.rows(
+        {"filters": {"all": [rule(key, "known")]}, "columns": ["full_name", key]}
+    )
+    assert [row["values"] for row in found["rows"]] == [{"full_name": "Ravi Nair", key: "•••"}]
+    for op in ("is", "starts_with", "contains"):
+        assert await api.faults({"filters": {"all": [rule(key, op, "7788")]}}) == [
+            "filters.all.0.op"
+        ]
+    assert await api.faults({"sort": [{"field": key}]}) == ["sort.0.field"]
+    assert await api.faults({"fields": [{"field": key}]}, f"{URL}/counts") == ["fields.0.field"]
+    fields = {item["key"]: item for item in (await api.call("GET", f"{URL}/fields")).json()}
+    assert (fields[key]["operators"], fields[key]["sortable"]) == (["known", "unknown"], False)
+
+
+async def test_a_field_that_is_not_visible_has_no_counts(
+    index: Index, api: Api, database_urls: DatabaseUrls
+) -> None:
+    await run_as(
+        database_urls.superuser,
+        "UPDATE core.field_defs SET visible = false WHERE key = 'city'",
+    )
+    assert await api.faults({"fields": [{"field": "city"}]}, f"{URL}/counts") == ["fields.0.field"]
+
+
+async def test_an_old_cursor_does_not_remove_the_shared_snapshot(
+    index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "SNAPSHOT_SECONDS", 0)
+    old = (await api.rows({}))["cursor"]
+    body = {"pit_id": [old.split(".", 2)[2]]}
+    monkeypatch.setattr(service, "SNAPSHOT_SECONDS", 20)
+    api.app.state.snapshots.forget(Entity.person, old.split(".", 2)[2])
+    shared = (await api.rows({}))["cursor"]
+    assert shared != old
+    await index.client.request("DELETE", "/_search/point_in_time", body)
+    assert (await api.call("POST", URL, {"cursor": old})).status_code == 410
+    assert (await api.rows({}))["cursor"] == shared
+
+
+async def test_a_cursor_has_a_maximum_age(
+    index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cursor = (await api.rows({}))["cursor"]
+    # A later page does not make the cursor younger.
+    assert (await api.rows({"cursor": cursor, "page": 2}))["cursor"] == cursor
+    monkeypatch.setattr(service, "CURSOR_SECONDS", -1)
+    answer = await api.call("POST", URL, {"cursor": cursor})
+    assert (answer.status_code, answer.json()["error"]["code"]) == (410, "search_expired")
+
+
+async def test_a_first_page_does_not_need_the_old_index(
+    index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "SNAPSHOT_SECONDS", 20)
+    cursor = (await api.rows({}))["cursor"]
+    body = {"pit_id": [cursor.split(".", 2)[2]]}
+    await index.client.request("DELETE", "/_search/point_in_time", body)
+    assert (await api.rows({}))["cursor"] != cursor
+
+
+async def test_the_largest_word_filter_works(index: Index, api: Api) -> None:
+    await load(index, ASHA)
+    words = [f"w{number}" for number in range(100)]
+    fields = (await api.call("GET", f"{URL}/fields")).json()
+    places = len({item["key"] for item in fields} & set(ANYWHERE_FIELDS))
+    most = MAX_CLAUSES // places
+    for tree in (
+        {"all": [rule("anywhere", "contains", " ".join(words[:most]))]},
+        {"all": [rule("anywhere", "contains", *words[:most])]},
+        {"all": [rule("title", "contains", " ".join(words)) for _ in range(MAX_CLAUSES // 100)]},
+        {"all": [rule("title", "phrase", *words[:50]) for _ in range(MAX_ALL_PARTS // 50)]},
+    ):
+        await api.rows({"filters": tree})
+    too_many = {"all": [rule("anywhere", "contains", *words)]}
+    assert await api.faults({"filters": too_many}) == ["filters"]
