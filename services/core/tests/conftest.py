@@ -165,7 +165,7 @@ def alembic_config(owner_url: str) -> Config:
 
 
 @pytest.fixture(scope="session")
-def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
+def make_database() -> Iterator[Callable[..., DatabaseUrls]]:
     """Makes empty databases for the tests, and drops them after the run."""
     servers = [
         make_url(_server_url(name))
@@ -178,13 +178,15 @@ def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
     maintenance = servers[2].render_as_string(hide_password=False)
     names: list[str] = []
 
-    def make() -> DatabaseUrls:
+    def make(template: str = "template1") -> DatabaseUrls:
         name = f"prooflead_test_{uuid.uuid4().hex[:12]}"
         asyncio.run(
             run_as(
                 maintenance,
-                f"CREATE DATABASE {name}",
+                f"CREATE DATABASE {name} TEMPLATE {template}",
                 f"GRANT CREATE ON DATABASE {name} TO pl_owner",
+                # The run drops this database at the end, so a commit does not wait for the disk.
+                f"ALTER DATABASE {name} SET synchronous_commit = off",
             )
         )
         names.append(name)
@@ -198,10 +200,26 @@ def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
 
 
 @pytest.fixture(scope="session")
-def migrated_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls:
+def migrated_database(
+    make_database: Callable[..., DatabaseUrls], migrated_template: str
+) -> DatabaseUrls:
+    return make_database(migrated_template)
+
+
+@pytest.fixture(scope="session")
+def migrated_template(make_database: Callable[..., DatabaseUrls]) -> str:
+    """The name of a migrated database that no test opens. A copy is faster than the migrations."""
     urls = make_database()
     command.upgrade(alembic_config(urls.owner), "head")
-    return urls
+    return str(make_url(urls.owner).database)
+
+
+@pytest.fixture
+def own_database(
+    make_database: Callable[..., DatabaseUrls], migrated_template: str
+) -> DatabaseUrls:
+    """A database that a test can change. The other tests do not see it."""
+    return make_database(migrated_template)
 
 
 async def remove_test_rows(urls: DatabaseUrls) -> None:

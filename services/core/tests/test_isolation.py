@@ -151,10 +151,9 @@ async def test_every_account_table_has_forced_row_security(database: Database) -
 
 
 async def test_an_account_table_with_a_weak_policy_is_found(
-    make_database: Callable[[], DatabaseUrls],
+    own_database: DatabaseUrls,
 ) -> None:
-    urls = await asyncio.to_thread(make_database)
-    await asyncio.to_thread(command.upgrade, alembic_config(urls.owner), "head")
+    urls = own_database
     await run_as(
         urls.owner,
         "CREATE TABLE core.no_policy (account_id text)",
@@ -197,10 +196,9 @@ async def test_a_lost_connection_is_replaced(
 
 
 async def test_the_empty_database_keeps_only_the_first_rows(
-    make_database: Callable[[], DatabaseUrls],
+    own_database: DatabaseUrls,
 ) -> None:
-    urls = await asyncio.to_thread(make_database)
-    await asyncio.to_thread(command.upgrade, alembic_config(urls.owner), "head")
+    urls = own_database
     await run_as(
         urls.superuser,
         "INSERT INTO core.rate_versions (card, created_by, reason)"
