@@ -31,12 +31,14 @@ async def take_back(
     values = {"account": account, "lots": list(lots)}
     for lot in (await session.execute(_OPEN_LOTS, values)).all():
         part = min(lot.remaining, amount - taken)
-        if part > 0:
-            await session.execute(credits._CUT_LOT, {"id": lot.id, "credits": part})
-            taken += part
-    if taken:
-        digest = credits.request_hash(credits=taken)
+        if part <= 0:
+            break
+        # One row for each lot. When the trigger of the ledger can change one lot, give the ID of
+        # the lot to the row, and remove the direct change.
+        await session.execute(credits._CUT_LOT, {"id": lot.id, "credits": part})
         await credits._add(
-            session, account, "adjust", -taken, now, source=source, key=key, hash=digest
-        )
+            session, account, "adjust", -part, now,
+            source=source, key=f"{key}:{lot.id}", hash=credits.request_hash(credits=part),
+        )  # fmt: skip
+        taken += part
     return taken
