@@ -19,6 +19,7 @@ from prooflead.config import Settings, load_public_key
 from prooflead.db import Database
 from prooflead.errors import add_error_handlers
 from prooflead.fields import routes as fields
+from prooflead.imports import routes as imports
 from prooflead.logging import RequestMiddleware, configure_logging
 from prooflead.rates import routes as rates
 from prooflead.storage import S3Storage
@@ -76,6 +77,7 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.database = database
     app.state.storage = storage
+    app.state.cipher = settings.cipher()
     # The last middleware runs first. So each refusal gets a request ID and a log line.
     app.add_middleware(TokenMiddleware, key=load_public_key(settings.token_public_key))
     app.add_middleware(RequestMiddleware)
@@ -85,6 +87,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(brand.admin_router)
     app.include_router(fields.router)
     app.include_router(rates.router)
+    app.include_router(imports.router)
     app.include_router(audit_routes.router)
 
     @app.get("/health/live")

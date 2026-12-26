@@ -88,12 +88,15 @@ class Queue:
         lease_seconds: float = 60,
         max_attempts: int = 5,
         retry_seconds: float = 10,
+        gave_up: Handler | None = None,
     ) -> None:
+        """`gave_up` runs one time after the last attempt of a job. It can run again after a stop."""
         self._database = database
         self._handlers = handlers
         self._lease = lease_seconds
         self._max_attempts = max_attempts
         self._retry = retry_seconds
+        self._gave_up = gave_up
 
     async def run_one(self) -> bool:
         """Runs one job. False if there is no job for this worker."""
@@ -105,7 +108,7 @@ class Queue:
         job = Job(*row)
         if job.attempt > self._max_attempts:
             # The earlier attempts stopped their workers, for example because of memory.
-            await self._finish(job, "failed", "lease_expired", attempt=self._max_attempts)
+            await self._give_up(job, "lease_expired", attempt=self._max_attempts)
             return True
         work = asyncio.ensure_future(self._handlers[job.kind](job))
         heartbeat = asyncio.create_task(self._keep(job, work))
@@ -136,9 +139,15 @@ class Queue:
         name = type(error).__name__
         log.error("job failed", extra={"job": job.id, "kind": job.kind}, exc_info=error)
         if job.attempt >= self._max_attempts:
-            await self._finish(job, "failed", name)
+            await self._give_up(job, name)
         else:
             await self._finish(job, "queued", name, wait=self._retry * 2 ** (job.attempt - 1))
+
+    async def _give_up(self, job: Job, error: str, attempt: int | None = None) -> None:
+        # This is before the last write. If it fails, the lease ends and it runs again.
+        if self._gave_up is not None:
+            await self._gave_up(job)
+        await self._finish(job, "failed", error, attempt=attempt)
 
     async def _keep(self, job: Job, work: "asyncio.Future[None]") -> None:
         values = {"id": job.id, "attempt": job.attempt, "lease": self._lease}

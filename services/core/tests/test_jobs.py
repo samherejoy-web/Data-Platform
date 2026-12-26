@@ -133,6 +133,37 @@ async def test_a_job_that_stops_each_worker_ends(
     assert await rows(jobs_database) == [("failed", 5, "lease_expired")]
 
 
+async def test_the_last_failure_tells_the_owner_of_the_job(
+    jobs_database: Database, database_urls: DatabaseUrls
+) -> None:
+    told: list[int] = []
+
+    async def bad(job: Job) -> None:
+        raise RuntimeError
+
+    async def gave_up(job: Job) -> None:
+        told.append(job.id)
+
+    first = await add(jobs_database)
+    queue = Queue(
+        jobs_database, {"test": bad}, max_attempts=2, retry_seconds=0, gave_up=gave_up
+    )
+    await queue.run_one()
+    assert told == []
+    await queue.run_one()
+    assert told == [first]
+
+    # A job that stops each worker also tells its owner.
+    second = await add(jobs_database)
+    await run_as(
+        database_urls.superuser,
+        "UPDATE core.jobs SET status = 'running', attempt = 2,"
+        f" lease_until = now() - interval '1 second' WHERE id = {second}",
+    )
+    await queue.run_one()
+    assert told == [first, second]
+
+
 async def test_a_retry_waits(jobs_database: Database) -> None:
     await add(jobs_database)
 
