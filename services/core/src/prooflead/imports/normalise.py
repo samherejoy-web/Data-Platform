@@ -235,7 +235,7 @@ _EMAIL_STATUS = {
 }
 
 
-def _domain(text: str) -> str | None:
+def host_name(text: str) -> str | None:
     """A host name in lower-case ASCII letters, or None."""
     text = text.lower().rstrip(".")
     if len(text) > 253:
@@ -262,7 +262,7 @@ def _email(text: str) -> tuple[str | None, bool]:
     if not text or (rest and "@" not in first):  # "asha rao@acme.example" has a space inside
         return None, False
     local, _, host = first.rpartition("@")
-    domain = _domain(host)
+    domain = host_name(host)
     if domain is None or len(local) > 64 or not _LOCAL.fullmatch(local):
         return None, False
     if len(local) + len(domain) > 253:
@@ -384,7 +384,7 @@ def canonical_linkedin(url: str) -> tuple[str, str] | None:
 
 def _site_domain(url: str) -> str | None:
     match = _HOST.fullmatch(url)
-    domain = _domain(match[1]) if match else None
+    domain = host_name(match[1]) if match else None
     return domain.removeprefix("www.") if domain else None
 
 

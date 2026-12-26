@@ -9,6 +9,7 @@ dependencies = [
     "charset-normalizer>=3.5,<4",
     "cryptography>=51.0.1,<52",
     "defusedxml>=0.7.1,<0.8",
+    "dnspython>=2.9.2,<3",
     "fastapi>=0.168,<0.169",
     "httpx2>=2.18,<3",
     "obstore>=0.12,<0.13",
