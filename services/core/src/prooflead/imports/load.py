@@ -586,7 +586,7 @@ async def _rebuild(
             values, company = _fold(sources, frozenset(contacts))
             hidden = {n: values.pop(n) for n in list(values) if n in contacts}
             sealed = stored.get(member)
-            if hidden != _open(cipher, sealed):
+            if hidden != _open(cipher, sealed) or (sealed and not cipher.is_current(sealed)):
                 # Equal values keep their bytes. New bytes would send the record to the index.
                 sealed = _seal(cipher, hidden)
             record: dict[str, Any] = dict.fromkeys(columns)

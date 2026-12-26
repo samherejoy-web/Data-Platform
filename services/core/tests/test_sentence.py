@@ -236,6 +236,36 @@ async def test_the_model_gets_no_contact_values() -> None:
     assert "1000000" in seen[0]
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "companies with 1000-10000 employees", "500-10000 employees", "10000-50000 employees",
+        "revenue 100 000 000", "revenue over 10000000000", "revenue over 10 000 000 000",
+        "founded 2010-2020",
+    ],
+)  # fmt: skip
+def test_a_number_is_not_a_phone(words: str) -> None:
+    assert sentence._without_contacts(words) == words
+
+
+@pytest.mark.parametrize(
+    "phone",
+    [
+        "022 2345 6789",
+        "020 7946 0958",
+        "98 1234 5678",
+        "9812345678",
+        "+1 212 555 0123",
+        "(212) 555-0123",
+    ],
+)
+def test_a_phone_does_not_go_to_the_model(phone: str) -> None:
+    assert (
+        sentence._without_contacts(f"the CTO with {phone} in Pune")
+        == "the CTO with [phone] in Pune"
+    )
+
+
 def test_two_limits_make_one_range() -> None:
     found = parse(
         "companies with more than 50 employees and less than 200 employees", FIELDS, Entity.company

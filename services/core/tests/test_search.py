@@ -21,7 +21,7 @@ from prooflead.app import create_app
 from prooflead.config import Settings
 from prooflead.db import Database
 from prooflead.fields.models import Entity
-from prooflead.search import service
+from prooflead.search import routes, service
 from prooflead.search.client import SearchClient
 from prooflead.search.filters import ANYWHERE_FIELDS, MAX_ALL_PARTS, MAX_CLAUSES
 from prooflead.search.sentence import Model
@@ -467,3 +467,18 @@ async def test_the_largest_word_filter_works(index: Index, api: Api) -> None:
         await api.rows({"filters": tree})
     too_many = {"all": [rule("anywhere", "contains", *words)]}
     assert await api.faults({"filters": too_many}) == ["filters"]
+
+
+async def test_a_search_has_a_time_limit(
+    index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hang(*args: Any) -> Any:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(routes, "SEARCH_SECONDS", 0.3)
+    monkeypatch.setattr(index.client, "request", hang)
+    start = time.monotonic()
+    answers = await asyncio.gather(*(api.call("POST", URL, {}) for _ in range(3)))
+    assert [answer.status_code for answer in answers] == [503] * 3
+    assert time.monotonic() - start < 5
+    monkeypatch.undo()

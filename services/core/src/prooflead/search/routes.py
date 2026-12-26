@@ -1,5 +1,6 @@
 """The search routes. Each member of an account can use them."""
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -29,6 +30,9 @@ from prooflead.search.service import (
 )
 
 log = logging.getLogger("prooflead.search")
+
+# The web app waits 8 seconds. One search can have some calls, and this is the limit for all.
+SEARCH_SECONDS = 7
 
 router = APIRouter(prefix="/v1/search/{entity}")
 
@@ -60,9 +64,10 @@ async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
     start = time.monotonic()
     result: dict[str, int] = {}
     try:
-        yield result
-    except (SearchDown, SearchRefused) as error:
-        log.error("search failed", extra={"kind": kind, "error": str(error)})
+        async with asyncio.timeout(SEARCH_SECONDS):
+            yield result
+    except (SearchDown, SearchRefused, TimeoutError) as error:
+        log.error("search failed", extra={"kind": kind, "error": str(error) or "timeout"})
         raise _unavailable() from None
     log.info(
         "search",
