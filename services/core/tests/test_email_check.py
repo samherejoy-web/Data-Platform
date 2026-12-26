@@ -43,7 +43,9 @@ class Stub:
         self.requests: list[httpx2.Request] = []
         self.answers: dict[str, httpx2.Response | Exception] = {}
         self.answer: httpx2.Response | Exception = reply("safe")
-        self.pause = 0
+        self.gate = asyncio.Event()  # A call gets its answer only when this is set.
+        self.gate.set()
+        self.sleeps = 0
         self.open: dict[str, int] = {}
         self.most: dict[str, int] = {}
 
@@ -51,6 +53,7 @@ class Stub:
         return self.now
 
     async def sleep(self, seconds: float) -> None:
+        self.sleeps += 1
         self.now += timedelta(seconds=seconds)
         await asyncio.sleep(0.001)
 
@@ -63,7 +66,7 @@ class Stub:
         domain = address.partition("@")[2].lower()
         self.open[domain] = self.open.get(domain, 0) + 1
         self.most[domain] = max(self.most.get(domain, 0), self.open[domain])
-        await asyncio.sleep(0.01 if self.pause else 0)
+        await self.gate.wait()
         self.open[domain] -= 1
         found = self.answers.get(address, self.answer)
         if isinstance(found, Exception):
@@ -372,17 +375,21 @@ async def test_a_retry_uses_the_budget(make: Make, stub: Stub) -> None:
 
 
 async def test_one_domain_gets_2_checks_at_a_time(make: Make, stub: Stub) -> None:
-    stub.pause = 1
+    stub.gate.clear()
     first, second = make(), make()
     left = [f"left{n}@acme.example" for n in range(8)]
     right = [f"right{n}@ACME.example" for n in range(8)]
-    found = await asyncio.gather(
-        first.check_all([*left, *(f"p{n}@c{n}.example" for n in range(4))]),
-        second.check_all(right),
-    )
+    work = asyncio.gather(first.check_all(left), second.check_all(right))
+    async with asyncio.timeout(20):
+        # The other tasks of the two processes find no free slot some times.
+        while stub.sleeps < 10 and len(stub.requests) < 3:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    assert stub.open == {"acme.example": 2}
+    stub.gate.set()
+    found = await work
     assert {c.status for part in found for c in part.values()} == {Status.deliverable}
-    assert max(stub.most.values()) == 2
-    assert len(stub.requests) == 20
+    assert stub.most == {"acme.example": 2}
+    assert len(stub.requests) == 16
 
 
 async def test_a_busy_domain_does_not_wait_forever(
@@ -405,7 +412,6 @@ async def test_a_busy_domain_does_not_wait_forever(
 
 
 async def test_the_same_address_gets_one_check(make: Make, stub: Stub) -> None:
-    stub.pause = 1
     checks = make()
     found = await checks.check_all([ASHA, ASHA, ASHA.lower(), ASHA.upper()])
     assert found.keys() == {ASHA, ASHA.lower(), ASHA.upper()}

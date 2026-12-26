@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import dns.asyncresolver
 import dns.flags
@@ -25,6 +26,7 @@ from prooflead.fields.models import Entity
 from prooflead.fields.seed import starting_fields
 from prooflead.jobs import WORKER
 from prooflead.search.filters import can_filter
+from prooflead.worker import find_providers
 
 kit = test_load.kit  # The fixtures.
 index = test_index.index
@@ -307,3 +309,24 @@ async def test_a_log_has_no_domain(
     stub.records["acme.example"] = "SERVFAIL"
     await checks.provider("acme.example")
     assert "acme" not in " ".join(str(vars(record)) for record in caplog.records)
+
+
+async def test_the_worker_continues_after_a_fault(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("prooflead.worker.FAULT_SECONDS", 0)
+    calls = 0
+    enough = asyncio.Event()
+
+    class Broken:
+        async def refresh(self) -> int:
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                enough.set()
+            raise OSError("no database")
+
+    task = asyncio.create_task(find_providers(cast(MailProviders, Broken())))
+    async with asyncio.timeout(5):
+        await enough.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
