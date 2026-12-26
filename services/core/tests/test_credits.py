@@ -1,6 +1,7 @@
 """The ledger, lots, holds and member limits with a real database."""
 
 import asyncio
+import json
 import random
 import uuid
 from collections.abc import AsyncIterator
@@ -29,6 +30,7 @@ from prooflead.credits.service import (
 )
 from prooflead.db import AccessContext, Database, Role, StaffRole
 from prooflead.errors import ApiError
+from prooflead.rates.models import DEFAULT_CARD, PartialRateCard
 
 FREE = 25  # The free credits of the first rate version.
 MEMBER = AccessContext("user-1", "a", Role.member, None, False)
@@ -78,7 +80,8 @@ async def many(database_urls: DatabaseUrls) -> AsyncIterator[Database]:
 
 @pytest.fixture
 async def session(database: Database) -> AsyncIterator[AsyncSession]:
-    async with database.session(MEMBER) as one:
+    """A staff session. An account session cannot add credits."""
+    async with database.session(FINANCE) as one:
         yield one
 
 
@@ -348,7 +351,7 @@ async def test_a_member_limit_counts_the_calendar_month_in_utc(
 
 async def test_the_last_credits_are_used_one_time(many: Database) -> None:
     """Two exports and 18 reveals want 10 credits each, and 60 credits are there."""
-    async with many.session(MEMBER) as session:
+    async with many.session(FINANCE) as session:
         await grant(session, "a", 60 - FREE, Source.pack, "g", None)
 
     async def export(number: int) -> int:
@@ -390,37 +393,47 @@ async def test_random_operations_keep_the_ledger_correct(
     session: AsyncSession, clock: Clock
 ) -> None:
     pick = random.Random(7)  # noqa: S311 - not for security
-    holds: list[uuid.UUID] = []
-    charges: list[int] = []
+    holds: dict[uuid.UUID, int] = {}
+    charges: dict[int, int] = {}
     refused = 0
     for number in range(500):
         key, credits = f"k{number}", pick.randint(1, 40)
         before = await balance(session, "a")
         action = pick.choice(["grant", "charge", "hold", "use", "release", "return", "wait"])
+        # What the action needs, and what is there for it.
+        there = before.available
         try:
             if action == "grant":
+                there = credits
                 end = pick.choice([None, *(clock.after(hours=hours) for hours in (3, 9, 30))])
                 await grant(session, "a", credits, Source.pack, key, end)
             elif action == "charge":
-                fits = credits <= before.available
-                charges.append(await charge(session, "a", credits, key, "user-1"))
-                assert fits
+                charges[await charge(session, "a", credits, key, "user-1")] = credits
             elif action == "hold":
-                fits = credits <= before.available
-                holds.append(await hold(session, "a", credits, key, "user-1"))
-                assert fits
+                holds[await hold(session, "a", credits, key, "user-1")] = credits
             elif action == "use" and holds:
-                charges.append(
-                    await charge(session, "a", credits, key, "user-1", pick.choice(holds))
-                )
-            elif action == "release" and holds:
-                await release(session, holds.pop(pick.randrange(len(holds))))
+                held_by = pick.choice(list(holds))
+                there = holds[held_by]
+                used = await charge(session, "a", credits, key, "user-1", held_by)
+                charges[used] = credits
+                holds[held_by] -= credits
             elif action == "return" and charges:
-                await give_back(session, pick.choice(charges), credits, key)
-            elif action == "wait":
-                clock.move(hours=pick.randint(1, 5))
+                returned = pick.choice(list(charges))
+                there = charges[returned]
+                await give_back(session, returned, credits, key)
+                charges[returned] -= credits
+            else:
+                there = credits
+                if action == "release" and holds:
+                    closed = pick.choice(list(holds))
+                    del holds[closed]
+                    await release(session, closed)
+                elif action == "wait":
+                    clock.move(hours=pick.randint(1, 5))
+            assert credits <= there
         except ApiError as error:
             assert error.code in ("not_enough_credits", "return_too_large")
+            assert credits > there
             refused += 1
         after = await balance(session, "a")
         total, lots, held = (await session.execute(SUMS)).one()
@@ -477,17 +490,17 @@ async def test_no_one_can_change_a_ledger_row(
 
 async def test_an_account_does_not_see_or_use_the_credits_of_another(database: Database) -> None:
     async with database.session(MEMBER) as session:
-        used = await charge(session, "a", 5, "c", "user-1")
+        await charge(session, "a", 5, "c", "user-1")
         held = await hold(session, "a", 5, "h", "user-1")
     other = AccessContext("user-9", "b", Role.owner, None, False)
 
     async with database.session(other) as session:
         assert await ledger(session) == []
-        for call in (give_back(session, used, 1, "r"), release(session, held)):
-            with pytest.raises(ApiError) as error:
-                await call
-            assert error.value.status == 404
-    with pytest.raises(DBAPIError, match="row-level security"):
+        with pytest.raises(ApiError) as error:
+            await release(session, held)
+        assert error.value.status == 404
+        assert await session.scalar(text("SELECT count(*) FROM core.credit_lots")) == 0
+    with pytest.raises(DBAPIError, match="no right to change the credits"):
         async with database.session(other) as session:
             await grant(session, "a", 1000, Source.pack, "g", None)
 
@@ -530,3 +543,160 @@ async def test_the_worker_continues_after_a_fault(
     async with asyncio.timeout(5):
         await third.wait()
     task.cancel()
+
+
+# The rights of an account session
+
+
+async def test_an_account_session_can_reveal_and_export(database: Database, clock: Clock) -> None:
+    async with database.session(FINANCE) as session:
+        await grant(session, "a", 10, Source.plan, "g", clock.after(hours=1))
+    async with database.session(MEMBER) as session:
+        held = await hold(session, "a", 8, "h", "user-1")
+        await charge(session, "a", 5, "c1", "user-1", held)
+        await charge(session, "a", 1, "c2", "user-1")
+    clock.move(hours=2)
+    async with database.session(MEMBER) as session:
+        await release(session, held)
+        assert await balance(session, "a") == service.Balance(FREE, 0, FREE, None)
+        assert (await ledger(session))[-1] == ("expire", -4, FREE)
+
+
+_LEDGER = (
+    "INSERT INTO core.credit_ledger"
+    " (account_id, kind, source, credits, key, request_hash, charge_id, created_at) VALUES "
+)
+
+
+@pytest.mark.parametrize(
+    ("statement", "message"),
+    [
+        (_LEDGER + "('a', 'grant', 'pack', 9, 'k', '', NULL, now())", "row-level security"),
+        (_LEDGER + "('a', 'grant', 'free', 9, 'k', '', NULL, now())", "row-level security"),
+        (_LEDGER + "('a', 'grant', 'free', 9, 'free', '', NULL, now())", "unique constraint"),
+        (_LEDGER + "('a', 'adjust', 'staff', -1, 'k', '', NULL, now())", "row-level security"),
+        (_LEDGER + "('a', 'give_back', NULL, 1, 'k', '', :charge, now())", "row-level security"),
+        ("UPDATE core.credit_lots SET remaining = credits", "permission denied"),
+        ("INSERT INTO core.credit_lots SELECT * FROM core.credit_lots", "permission denied"),
+        ("UPDATE core.credit_holds SET used = 0", "permission denied"),
+        ("UPDATE core.credit_holds SET released_at = NULL", "closed"),
+        (
+            "INSERT INTO core.credit_holds"
+            " (account_id, user_id, credits, key, request_hash, created_at)"
+            " VALUES ('a', 'user-1', 21, 'k', '', now())",
+            "not enough credits",
+        ),
+    ],
+)
+async def test_the_database_refuses_new_credits_from_an_account(
+    database: Database, statement: str, message: str
+) -> None:
+    async with database.session(MEMBER) as session:
+        used = await charge(session, "a", 5, "c", "user-1")
+        await release(session, await hold(session, "a", 5, "h", "user-1"))
+    with pytest.raises(DBAPIError, match=message):
+        async with database.session(MEMBER) as session:
+            values = {"charge": used} if ":charge" in statement else {}
+            await session.execute(text(statement), values)
+
+
+async def test_the_database_keeps_the_credits_of_a_hold(session: AsyncSession) -> None:
+    await hold(session, "a", 20, "h", "user-1")
+    with pytest.raises(DBAPIError, match="held"):
+        await session.execute(
+            text(
+                "INSERT INTO core.credit_ledger"
+                " (account_id, kind, credits, key, request_hash, user_id, created_at)"
+                " VALUES ('a', 'charge', -6, 'k', '', 'user-1', now())"
+            )
+        )
+
+
+# The free credits
+
+
+async def set_rates(session: AsyncSession, credits: int, plan: int | None = None) -> None:
+    card = DEFAULT_CARD.model_copy(
+        update={
+            "free_plan_credits": credits,
+            "plans": {} if plan is None else {"free": PartialRateCard(free_plan_credits=plan)},
+        }
+    )
+    await session.execute(
+        text(
+            "INSERT INTO core.rate_versions (card, created_by, reason)"
+            " VALUES (CAST(:card AS jsonb), 'staff-1', 'A test row')"
+        ),
+        {"card": json.dumps(card.stored())},
+    )
+
+
+async def test_an_account_that_starts_with_no_free_credits_gets_none_later(
+    session: AsyncSession,
+) -> None:
+    await set_rates(session, 0)
+    assert (await balance(session, "a")).total == 0
+    await set_rates(session, 30)
+    assert (await balance(session, "a")).total == 0
+    assert (await balance(session, "b")).total == 30
+
+
+async def test_the_free_plan_can_have_its_own_free_credits(session: AsyncSession) -> None:
+    await set_rates(session, 30, plan=7)
+    assert (await balance(session, "a")).total == 7
+
+
+async def test_a_return_uses_the_earliest_end(session: AsyncSession, clock: Clock) -> None:
+    await grant(session, "a", 9, Source.pack, "g1", clock.after(days=60))
+    await grant(session, "a", 9, Source.pack, "g2", clock.after(days=90))
+    # The third lot has the free credits, and it has no end.
+    used = await charge(session, "a", 19, "c", "user-1")
+    await give_back(session, used, 19, "r")
+    assert await balance(session, "a") == service.Balance(43, 0, 43, clock.after(days=60))
+
+
+# Faults
+
+
+async def test_a_locked_account_gives_a_clear_error(many: Database, clock: Clock) -> None:
+    for name in ("a", "b", "c"):
+        async with many.session(FINANCE) as session:
+            await grant(session, name, 10, Source.plan, "g", clock.after(days=1))
+    clock.move(days=2)
+    async with many.session(FINANCE) as holder:
+        await holder.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('credits'), hashtext('b'))")
+        )
+
+        async def read() -> None:
+            async with many.session(FINANCE) as session:
+                await balance(session, "b")
+
+        # The worker does the other accounts in the same time.
+        error, ended = await asyncio.gather(read(), run_due(many), return_exceptions=True)
+    assert isinstance(error, ApiError)
+    assert (error.status, error.code) == (503, "credits_busy")
+    assert ended == 2
+    assert await run_due(many) == 1
+
+
+async def test_one_bad_account_does_not_stop_the_others(
+    database: Database, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a", "b", "c"):
+        async with database.session(FINANCE) as session:
+            await grant(session, name, 10, Source.plan, "g", clock.after(days=1))
+    clock.move(days=2)
+    real = service._end_lots
+
+    async def end(session: AsyncSession, account: str, now: datetime) -> int:
+        ended = await real(session, account, now)
+        if account == "b":
+            raise RuntimeError
+        return ended
+
+    monkeypatch.setattr(service, "_end_lots", end)
+    assert await run_due(database) == 2
+    rows = text("SELECT account_id FROM core.credit_ledger WHERE kind = 'expire' ORDER BY id")
+    async with database.session(FINANCE) as session:
+        assert (await session.scalars(rows)).all() == ["a", "c"]

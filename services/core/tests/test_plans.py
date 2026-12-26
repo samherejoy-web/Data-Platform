@@ -2,7 +2,7 @@
 
 import asyncio
 import copy
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,24 +13,36 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.app import create_app
 from prooflead.config import Settings
-from prooflead.credits.changes import run_due
-from prooflead.credits.service import balance
+from prooflead.credits import changes
+from prooflead.credits.changes import request_change, run_due
+from prooflead.credits.models import ChangeIn, ChangeOut
+from prooflead.credits.service import balance, hold
 from prooflead.db import AccessContext, Database, Role, StaffRole
-from prooflead.plans.models import Catalog
-from prooflead.plans.service import active_catalog, active_plan, plan_at_least
+from prooflead.plans.models import Catalog, PlanVersionCreate
+from prooflead.plans.service import active_catalog, active_plan, create_version, plan_at_least
 
 MEMBER = AccessContext("user-1", "a", Role.member, None, False)
 FINANCE = AccessContext("staff-1", None, None, StaffRole.finance, True)
 ACCOUNT = "/v1/admin/accounts/a"
 CHANGES = "/v1/admin/credit-changes"
+HOLDS = "/v1/admin/credit-holds"
 
 
 @pytest.fixture
 def app(make_settings: Callable[..., Settings], database_urls: DatabaseUrls) -> FastAPI:
     return create_app(make_settings(database_url=database_urls.app))
+
+
+@pytest.fixture
+async def many(database_urls: DatabaseUrls) -> AsyncIterator[Database]:
+    """More than one connection, so that transactions run at the same time."""
+    one = Database(database_urls.app, pool_size=10, max_overflow=0)
+    yield one
+    await one.dispose()
 
 
 def user(role: str = "member", sub: str = "user-1", acc: str = "a") -> dict[str, str]:
@@ -119,7 +131,7 @@ def test_a_new_version_and_a_planned_version(client: TestClient) -> None:
     assert catalog(client) == changed
     path = f"/v1/admin/plans/{started['id']}"
     assert code(client.delete(path, headers=staff("finance"))) == (409, "already_started")
-    assert len(client.get("/v1/admin/plans", headers=staff("finance")).json()) == 2
+    assert len(client.get("/v1/admin/plans", headers=staff("finance")).json()["rows"]) == 2
 
 
 def test_a_plan_never_goes_away(client: TestClient) -> None:
@@ -132,6 +144,23 @@ def test_a_plan_never_goes_away(client: TestClient) -> None:
     assert add_version(client, with_plan(first, "max")).status_code == 422
     last = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
     assert add_version(client, with_plan(first, "max"), starts_at=last).status_code == 201
+
+
+async def test_the_last_new_version_is_active(many: Database) -> None:
+    async def add(session: AsyncSession, name: str) -> None:
+        body = (await active_catalog(session)).model_copy(deep=True)
+        body.packs[0].name = name
+        version = PlanVersionCreate(catalog=body, reason="New plans")
+        await create_version(session, FINANCE, version)
+
+    async with many.session(FINANCE) as first:
+        # This transaction starts first and writes last.
+        await first.execute(text("SELECT 1"))
+        async with many.session(FINANCE) as second:
+            await add(second, "second")
+        await add(first, "first")
+    async with many.session(MEMBER) as session:
+        assert (await active_catalog(session)).packs[0].name == "first"
 
 
 @pytest.mark.parametrize(
@@ -201,8 +230,10 @@ async def test_staff_change_an_account(client: TestClient, database_urls: Databa
         ("PATCH", ACCOUNT, "finance"),
         ("POST", f"{ACCOUNT}/credits", "support"),
         ("GET", CHANGES, "operations"),
-        ("POST", f"{CHANGES}/00000000-0000-0000-0000-000000000000/approve", "finance"),
-        ("POST", f"{CHANGES}/00000000-0000-0000-0000-000000000000/cancel", "support"),
+        ("POST", f"{CHANGES}/1/approve", "finance"),
+        ("POST", f"{CHANGES}/1/cancel", "support"),
+        ("GET", HOLDS, "support"),
+        ("POST", f"{HOLDS}/00000000-0000-0000-0000-000000000000/release", "operations"),
         ("GET", "/v1/admin/plans", "support"),
         ("POST", "/v1/admin/plans", "operations"),
         ("DELETE", "/v1/admin/plans/1", "compliance"),
@@ -241,11 +272,77 @@ async def test_a_small_change_applies_at_once(
     assert request(client, 10_000, who=staff("finance")).json() == first.json()
     assert code(request(client, 9_999, who=staff("finance"))) == (409, "key_reused")
     assert total(client) == 10_025
-    assert request(client, -10_000, "k2").json()["status"] == "applied"
-    assert code(request(client, -26, "k3")) == (402, "not_enough_credits")
-    assert total(client) == 25
-    assert await audit(database_urls) == ["credits.apply"] * 2
-    assert await audit(database_urls, "reason") == ["Paid by bank transfer"] * 2
+    assert await audit(database_urls) == ["credits.apply"]
+    assert await audit(database_urls, "reason") == ["Paid by bank transfer"]
+
+
+def test_a_removal_above_the_credits_is_refused(client: TestClient) -> None:
+    assert request(client, -20, "k1").json()["status"] == "applied"
+    assert code(request(client, -6, "k2")) == (402, "not_enough_credits")
+    assert total(client) == 5
+
+
+async def test_small_changes_together_need_a_second_person(
+    client: TestClient, database_urls: DatabaseUrls
+) -> None:
+    def status(credits: int, key: str, account: str = "a", sub: str = "staff-1") -> str:
+        body = {"credits": credits, "reason": "Paid by bank transfer", "key": key}
+        path = f"/v1/admin/accounts/{account}/credits"
+        response = client.post(path, json=body, headers=staff("finance", sub=sub))
+        assert response.status_code == 201, response.text
+        found: str = response.json()["status"]
+        return found
+
+    assert status(6_000, "k1") == "applied"
+    assert status(-3_000, "k2") == "applied"
+    # 9,000 for the account and for the person. A removal counts too.
+    assert status(1_001, "k3") == "waiting"
+    assert status(1_001, "k4", "b") == "waiting"
+    assert status(1_001, "k5", "a", "staff-2") == "waiting"
+    assert status(10_000, "k6", "b", "staff-2") == "applied"
+    # A waiting change does not count.
+    assert status(1_000, "k7") == "applied"
+
+    # A change with a second person does not count for the person who approves.
+    waiting = client.get(f"{CHANGES}?waiting=true", headers=staff()).json()["rows"]
+    path = f"{CHANGES}/{waiting[-1]['id']}/approve"
+    assert client.post(path, headers=staff(sub="staff-3")).json()["status"] == "applied"
+    assert status(10_000, "k8", "c", "staff-3") == "applied"
+
+    await make_old(database_urls, 24.1)
+    assert status(10_000, "k9") == "applied"
+
+
+@pytest.mark.parametrize("accounts", [["a"] * 6, ["a", "b", "c", "d", "e", "f"]])
+async def test_parallel_changes_cannot_pass_the_sum(many: Database, accounts: list[str]) -> None:
+    async def add(number: int, account: str) -> str:
+        body = ChangeIn(credits=4_000, reason="Paid by bank transfer", key=f"k{number}")
+        async with many.session(FINANCE) as session:
+            return (await request_change(session, FINANCE, account, body)).status
+
+    found = await asyncio.gather(*(add(*item) for item in enumerate(accounts)))
+    assert sorted(found) == ["applied"] * 2 + ["waiting"] * 4
+
+
+async def test_the_database_counts_the_sum(
+    client: TestClient, database: Database, database_urls: DatabaseUrls
+) -> None:
+    request(client, 9_000, "k1")
+    request(client, 2_000, "k2")
+    decide = text(
+        "UPDATE core.credit_changes SET status = 'applied', decided_by = requested_by,"
+        " decided_at = now() - interval '2 days',"
+        " ledger_id = (SELECT max(id) FROM core.credit_ledger) WHERE key = 'k2'"
+    )
+    with pytest.raises(DBAPIError, match="second_person"):
+        async with database.session(FINANCE) as session:
+            await session.execute(decide)
+    for change in ("status = 'waiting', decided_by = NULL, decided_at = NULL, ledger_id = NULL",):
+        with pytest.raises(DBAPIError, match="decided"):
+            async with database.session(FINANCE) as session:
+                await session.execute(
+                    text(f"UPDATE core.credit_changes SET {change} WHERE key = 'k1'")  # noqa: S608
+                )
 
 
 @pytest.mark.parametrize("credits", [0, 1.5, "5", 10**9 + 1, None])
@@ -270,7 +367,7 @@ async def test_a_large_change_waits_for_a_second_person(
     assert await audit(database_urls) == ["credits.request", "credits.apply"]
     assert await audit(database_urls, "actor_id") == ["staff-1", "staff-2"]
     listed = client.get(CHANGES, headers=staff("finance")).json()
-    assert [change["id"] for change in listed] == [waiting["id"]]
+    assert [change["id"] for change in listed["rows"]] == [waiting["id"]]
 
 
 async def test_a_waiting_change_can_be_cancelled(
@@ -290,13 +387,15 @@ async def make_old(urls: DatabaseUrls, hours: float) -> None:
         "SET session_replication_role = replica",
         "UPDATE core.credit_changes SET"  # noqa: S608 - a number of the test
         f" created_at = created_at - interval '{hours} hours',"
+        f" decided_at = decided_at - interval '{hours} hours',"
         f" apply_after = apply_after - interval '{hours} hours'",
     )
 
 
 async def test_the_change_of_the_only_superadmin_waits_24_hours(
-    client: TestClient, database: Database, database_urls: DatabaseUrls
+    client: TestClient, many: Database, database_urls: DatabaseUrls
 ) -> None:
+    database = many  # Two runs of the worker need two connections.
     waiting = request(client, 20_000, who=staff(sole=True)).json()
     begin, end = (datetime.fromisoformat(waiting[name]) for name in ("created_at", "apply_after"))
     assert end - begin == timedelta(hours=24)
@@ -337,22 +436,111 @@ async def test_a_late_removal_that_is_not_possible_fails(
     await run_due(database)
     await run_due(database)
 
-    assert client.get(CHANGES, headers=staff()).json()[0]["status"] == "failed"
+    assert client.get(CHANGES, headers=staff("finance")).json()["rows"][0]["status"] == "failed"
     assert await audit(database_urls) == ["credits.request", "credits.fail"]
 
 
+@pytest.mark.parametrize(
+    ("decided_by", "sole"),
+    [("staff-1", True), ("system:worker", True), ("system:worker", False)],
+    ids=["same-person", "worker-too-early", "worker-without-a-delay"],
+)
 async def test_the_database_needs_the_second_person(
-    client: TestClient, database_urls: DatabaseUrls
+    client: TestClient, database: Database, decided_by: str, sole: bool
 ) -> None:
     request(client, 5, "small")
-    request(client, 20_000, "large")
+    request(client, 20_000, "large", who=staff(sole=sole))
+    decide = text(
+        "UPDATE core.credit_changes SET status = 'applied', decided_by = :by, decided_at = now(),"
+        " ledger_id = (SELECT max(id) FROM core.credit_ledger) WHERE key = 'large'"
+    )
     with pytest.raises(DBAPIError, match="second_person"):
-        await run_as(
-            database_urls.superuser,
-            "UPDATE core.credit_changes SET status = 'applied', decided_by = requested_by,"
-            " decided_at = now(), ledger_id = (SELECT max(id) FROM core.credit_ledger)"
-            " WHERE key = 'large'",
-        )
+        async with database.session(FINANCE) as session:
+            await session.execute(decide, {"by": decided_by})
+
+
+async def test_the_delay_stops_when_a_second_superadmin_comes(
+    client: TestClient, database: Database, database_urls: DatabaseUrls
+) -> None:
+    sole = staff(sole=True)
+    request(client, 20_000, who=sole)
+
+    def delay(who: dict[str, str]) -> object:
+        return client.get(CHANGES, headers=who).json()["rows"][0]["apply_after"]
+
+    assert delay(sole) is not None
+    assert delay(staff("finance", sub="staff-5")) is not None
+    # The requester is not alone now.
+    assert delay(staff()) is None
+    await make_old(database_urls, 25)
+    assert await run_due(database) == 0
+    assert await audit(database_urls) == ["credits.request", "credits.stop_delay"]
+
+    # A different person asks, and says that nobody else is there.
+    request(client, 20_000, "k2", who=sole)
+    assert delay(staff(sub="staff-2", sole=True)) is None
+
+
+async def test_one_bad_change_does_not_stop_the_others(
+    client: TestClient,
+    database: Database,
+    database_urls: DatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for number in range(3):
+        request(client, 20_000 + number, f"k{number}", who=staff(sole=True))
+    await make_old(database_urls, 25)
+    real = changes._apply
+
+    async def apply(session: AsyncSession, change: ChangeOut) -> int:
+        row = await real(session, change)
+        if change.credits == 20_001:
+            raise RuntimeError
+        return row
+
+    monkeypatch.setattr(changes, "_apply", apply)
+    assert await run_due(database) == 2
+    rows = client.get(CHANGES, headers=staff("finance")).json()["rows"]
+    assert [row["status"] for row in rows] == ["applied", "waiting", "applied"]
+    assert total(client) == 40_027
+
+
+def test_the_changes_and_the_versions_have_pages(client: TestClient) -> None:
+    for number in range(3):
+        request(client, 1, f"k{number}")
+        assert add_version(client, catalog(client)).status_code == 201
+    for path, count in ((CHANGES, 3), ("/v1/admin/plans", 4)):
+        first = client.get(f"{path}?limit=2", headers=staff("finance")).json()
+        after = f"{path}?limit=2&before={first['next_before']}"
+        second = client.get(after, headers=staff("finance")).json()
+        ids = [row["id"] for row in first["rows"] + second["rows"]]
+        assert len(ids) == count
+        assert ids == sorted(ids, reverse=True)
+        assert second["next_before"] is None
+
+
+async def test_staff_release_an_old_hold(
+    client: TestClient, database: Database, database_urls: DatabaseUrls
+) -> None:
+    async with database.session(MEMBER) as session:
+        held = await hold(session, "a", 20, "h", "user-1")
+    path, body = f"{HOLDS}/{held}/release", {"reason": "The export stopped"}
+    assert client.get(HOLDS, headers=staff()).json() == {"rows": [], "next_before": None}
+    # An export can still use this hold.
+    assert code(client.post(path, json=body, headers=staff())) == (409, "hold_in_use")
+
+    await run_as(
+        database_urls.superuser,
+        "SET session_replication_role = replica",
+        "UPDATE core.credit_holds SET created_at = created_at - interval '25 hours'",
+    )
+    (row,) = client.get(HOLDS, headers=staff("finance")).json()["rows"]
+    assert (row["id"], row["account_id"], row["credits"], row["used"]) == (str(held), "a", 20, 0)
+    assert client.post(path, json={}, headers=staff()).status_code == 422
+    assert client.post(path, json=body, headers=staff()).status_code == 204
+    assert code(client.post(path, json=body, headers=staff())) == (409, "hold_closed")
+    assert client.get("/v1/credits", headers=user()).json()["available"] == 25
+    assert await audit(database_urls) == ["credits.release_hold"]
 
 
 # Routes of the customer

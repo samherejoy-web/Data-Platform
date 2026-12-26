@@ -195,7 +195,7 @@ def test_storage_cannot_be_chosen(api: TestClient) -> None:
 
 
 def test_update_changes_only_the_sent_values(api: TestClient) -> None:
-    field = create(api, min_plan="pro", synonyms=["Shoe"])
+    field = create(api, min_plan="starter", synonyms=["Shoe"])
 
     response = api.patch(f"{ADMIN}/{field['id']}", json={"version": 1, "label": "Foot size"})
 
@@ -668,3 +668,14 @@ def test_update_type_has_no_fixed_values() -> None:
 )
 def test_a_label_keeps_its_marks(api: TestClient, label: str) -> None:
     assert create(api, label=label)["label"] == label
+
+
+def test_the_plan_of_a_field_must_exist(api: TestClient) -> None:
+    body = FIELD | {"key": "with_plan", "min_plan": "starer"}
+    response = api.post(ADMIN, json=body)
+    assert response.status_code == 422, response.text
+    assert set(response.json()["error"]["fields"]) == {"min_plan"}
+    field = create(api, min_plan="starter")
+    path = f"{ADMIN}/{field['id']}"
+    assert api.patch(path, json={"version": 1, "min_plan": "starer"}).status_code == 422
+    assert api.patch(path, json={"version": 1, "min_plan": "growth"}).status_code == 200
