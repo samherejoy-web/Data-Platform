@@ -175,7 +175,7 @@ class Stripe:
             self._http, "POST", f"{URL}/{path}", data=data, headers=headers, auth=self._auth
         )
 
-    async def new_customer(self, billing_id: str) -> str:
+    async def _new_customer(self, billing_id: str) -> str:
         """Stripe asks the person for the address. We send no personal data."""
         data = {"metadata[billing]": billing_id}
         return reference(await self._post("customers", f"customer-{billing_id}", data))
@@ -183,7 +183,7 @@ class Stripe:
     async def open(self, order: Order, customer: Store) -> Opened:
         found = await customer.get()
         if found is None:
-            raise unavailable()
+            found = await customer.put(await self._new_customer(order.billing_id))
         page = f"{self._app_url}{order.return_path}?checkout="
         price = "line_items[0][price_data]"
         data = {

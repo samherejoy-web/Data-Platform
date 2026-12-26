@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     model_name: str = ""
     model_key: SecretStr = SecretStr("")
 
+    # Payments. All values of a provider are necessary, or its checkout gives 503.
+    stripe_secret_key: SecretStr = SecretStr("")
+    stripe_webhook_secret: SecretStr = SecretStr("")
+    razorpay_key_id: str = ""
+    razorpay_key_secret: SecretStr = SecretStr("")
+    razorpay_webhook_secret: SecretStr = SecretStr("")
+    # The address of the web app. Stripe sends the customer back to it.
+    app_url: str = Field(default="", pattern="^(https?://[^/?#]+/?)?$")
+
     @model_validator(mode="after")
     def need_a_model_name(self) -> Self:
         if self.model_key.get_secret_value() and not self.model_name:

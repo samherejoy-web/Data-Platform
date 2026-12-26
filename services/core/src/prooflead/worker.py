@@ -16,6 +16,9 @@ from prooflead.imports.load import run_batch, undo_batch
 from prooflead.imports.models import Status
 from prooflead.jobs import WORKER, Handler, Job, Queue, enqueue
 from prooflead.logging import configure_logging
+from prooflead.payments.providers import Providers
+from prooflead.payments.service import run_due as settle_due_payments
+from prooflead.payments.service import stop_due
 from prooflead.search.client import SearchClient
 from prooflead.search.copy import copy_some, needs_rebuild, rebuild_index
 from prooflead.storage import S3Storage, Storage
@@ -25,6 +28,7 @@ log = logging.getLogger("prooflead.worker")
 IDLE_SECONDS = 1
 FAULT_SECONDS = 5
 CREDIT_SECONDS = 60
+PAYMENT_SECONDS = 60
 REBUILD = "search_rebuild"
 # The status of a batch while its job runs.
 STEPS = {
@@ -119,6 +123,17 @@ async def settle_credits(database: Database) -> None:
         await asyncio.sleep(CREDIT_SECONDS)
 
 
+async def settle_payments(database: Database, providers: Providers) -> None:
+    """Gives the monthly credits, ends the plans, and stops renewals at the providers."""
+    while True:
+        try:
+            await settle_due_payments(database)
+            await stop_due(database, providers)
+        except Exception as error:
+            log.error("payment work failed", extra={"error": type(error).__name__})
+        await asyncio.sleep(PAYMENT_SECONDS)
+
+
 async def work(queue: Queue) -> None:
     while True:
         try:
@@ -139,6 +154,7 @@ async def main() -> None:
     if cipher is None:
         raise SystemExit("Set PL_DATA_KEYS and PL_HASH_KEY. Run: make secrets")
     database = Database(settings.database_url)
+    providers = Providers(settings)
     # Without OpenSearch, the changed records stay in their queue.
     search = None
     if settings.opensearch_url:
@@ -146,6 +162,7 @@ async def main() -> None:
     jobs = [
         work(make_queue(database, S3Storage(settings), cipher, search)),
         settle_credits(database),
+        settle_payments(database, providers),
     ]
     if search is not None:
         jobs.append(copy_records(database, search, cipher))
@@ -160,6 +177,7 @@ async def main() -> None:
     finally:
         if search is not None:
             await search.close()
+        await providers.close()
         await database.dispose()
 
 

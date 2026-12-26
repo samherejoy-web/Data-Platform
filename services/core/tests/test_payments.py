@@ -37,7 +37,8 @@ from prooflead.app import create_app
 from prooflead.config import Settings
 from prooflead.credits import service as credits
 from prooflead.db import AccessContext, Database, Role
-from prooflead.payments.service import PAYMENTS, add_months, run_due, stop_due
+from prooflead.jobs import WORKER
+from prooflead.payments.service import add_months, run_due, stop_due
 
 FREE = 25
 MEMBER = AccessContext("user-1", "a", Role.member, None, False)
@@ -86,9 +87,7 @@ class Shop:
         body = {"key": f"key-{self.number}", "return_path": RETURN, "country": "US"} | body
         if "plan" in body:
             body = {"period": "month"} | body
-        return self.client.post(
-            "/v1/payments/checkout", json=body, headers=self.headers(role, acc)
-        )
+        return self.client.post("/v1/payments/checkout", json=body, headers=self.headers(role, acc))
 
     def buy(self, **body: object) -> dict[str, Any]:
         response = self.checkout(**body)
@@ -122,7 +121,9 @@ class Shop:
         assert ok(self.stripe("checkout.session.completed", stripe_session(ref, 3900)))
         return f"pi_{ref}"
 
-    def invoice(self, order: str, ref: str, amount: int = 2900, months: int = 1, **more: Any) -> Any:
+    def invoice(
+        self, order: str, ref: str, amount: int = 2900, months: int = 1, **more: Any
+    ) -> Any:
         start = more.pop("start", self.clock.now)
         end = add_months(start, months)
         sub = more.pop("sub", "sub_1")
@@ -323,9 +324,10 @@ def test_a_provider_that_fails(
     assert EMAIL not in caplog.text + capsys.readouterr().out
 
 
-def test_an_order_at_razorpay_after_a_lost_answer(shop: Shop, stub: Stub) -> None:
+def test_an_order_at_razorpay_after_a_lost_answer(
+    make_settings: Callable[..., Settings], database_urls: DatabaseUrls
+) -> None:
     """Razorpay refuses a second order with the same receipt."""
-    real = stub.__class__.__call__
 
     def refuse(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
@@ -333,9 +335,11 @@ def test_an_order_at_razorpay_after_a_lost_answer(shop: Shop, stub: Stub) -> Non
             return httpx2.Response(200, json={"items": [{"id": "order_old", "amount": 299900}]})
         return httpx2.Response(400, json={"error": {"code": "BAD_REQUEST_ERROR"}})
 
-    shop.client.app.state.providers.replace(httpx2.MockTransport(refuse))  # type: ignore[attr-defined]
-    assert real
-    assert shop.buy(pack="pack_1000", country="IN")["order_ref"] == "order_old"
+    settings = make_settings(database_url=database_urls.app, **KEYS)
+    app = create_app(settings, payment_transport=httpx2.MockTransport(refuse))
+    with TestClient(app) as client:
+        shop = Shop(client, Clock(), Stub())
+        assert shop.buy(pack="pack_1000", country="IN")["order_ref"] == "order_old"
 
 
 @pytest.mark.parametrize("missing", ["stripe_secret_key", "stripe_webhook_secret", "app_url"])
@@ -475,9 +479,7 @@ def test_a_wallet_never_changes_its_currency(shop: Shop) -> None:
 
 async def test_a_pack_lasts_twelve_months(shop: Shop, database_urls: DatabaseUrls) -> None:
     shop.pack()
-    found = await one(
-        database_urls, "SELECT ends_at FROM core.credit_ledger WHERE source = 'pack'"
-    )
+    found = await one(database_urls, "SELECT ends_at FROM core.credit_ledger WHERE source = 'pack'")
     assert found == [datetime(2028, 1, 10, 12, tzinfo=UTC)]
 
 
@@ -497,9 +499,7 @@ async def test_the_credits_come_from_the_pinned_version(
     )
     assert ok(shop.invoice(order, "in_1"))
     assert shop.total() == FREE + 1000
-    found = await one(
-        database_urls, "SELECT ends_at FROM core.credit_ledger WHERE source = 'plan'"
-    )
+    found = await one(database_urls, "SELECT ends_at FROM core.credit_ledger WHERE source = 'plan'")
     # One month, and one more month.
     assert found == [datetime(2027, 3, 10, 12, tzinfo=UTC)]
 
@@ -770,10 +770,10 @@ async def test_a_refund_waits_for_an_open_hold(
         await credits.charge(session, "a", 300, "c", "user-1", held)
         await credits.release(session, held)
     clock.now += timedelta(hours=1)
-    await run_due(database)
-    assert shop.total() == 0
-    await run_due(database)
-    assert shop.total() == 0
+    for _ in range(2):
+        await run_due(database)
+        # The charge used 300 credits of the pack, and the refund took the other 700.
+        assert shop.total() == FREE
 
 
 def test_a_refund_before_its_payment(shop: Shop) -> None:
@@ -785,7 +785,9 @@ def test_a_refund_before_its_payment(shop: Shop) -> None:
     assert shop.state()["payments"][0]["status"] == "returned"
 
 
-@pytest.mark.parametrize("order_of_events", ["pay link refund", "refund link pay", "link refund pay"])
+@pytest.mark.parametrize(
+    "order_of_events", ["pay link refund", "refund link pay", "link refund pay"]
+)
 async def test_a_refund_of_a_plan_in_any_order(
     shop: Shop, database_urls: DatabaseUrls, order_of_events: str
 ) -> None:
@@ -882,7 +884,7 @@ async def test_an_account_sees_only_its_payments(shop: Shop, database: Database)
         for table in ("payment_events", "payment_reversals", "payment_links", "provider_plans"):
             count = text(f"SELECT count(*) FROM core.{table}")  # noqa: S608
             assert await session.scalar(count) == 0
-    async with database.session(PAYMENTS) as session:
+    async with database.session(WORKER) as session:
         assert await session.scalar(text("SELECT count(*) FROM core.payment_events")) == 1
 
 

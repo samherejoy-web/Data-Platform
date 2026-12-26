@@ -125,7 +125,9 @@ def test_stripe_payments() -> None:
         assert read_stripe("checkout.session.completed", item) is None
     item = stripe_session("cs_9", 3900)
     assert isinstance(read_stripe("checkout.session.async_payment_succeeded", item), Paid)
-    assert read_stripe("invoice.paid", stripe_invoice("o", "in", 5, NOW, LATER, parent=None)) is None
+    assert (
+        read_stripe("invoice.paid", stripe_invoice("o", "in", 5, NOW, LATER, parent=None)) is None
+    )
 
 
 def test_stripe_links_refunds_and_disputes() -> None:
@@ -161,7 +163,9 @@ def test_stripe_end_of_a_subscription() -> None:
         "id": "sub_1", "customer": "cus_1", "metadata": {"order": "o1"},
         "ended_at": int(LATER.timestamp()),
     }  # fmt: skip
-    assert read_stripe("customer.subscription.deleted", item) == Ended("sub_1", LATER, "cus_1", "o1")
+    assert read_stripe("customer.subscription.deleted", item) == Ended(
+        "sub_1", LATER, "cus_1", "o1"
+    )
 
 
 def test_razorpay_events() -> None:

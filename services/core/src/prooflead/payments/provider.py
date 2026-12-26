@@ -20,6 +20,8 @@ class Order:
     """The values of a stored order that a provider needs."""
 
     id: str
+    # A random ID of the customer. The provider does not get the ID of the account.
+    billing_id: str
     item_name: str
     period: Period | None
     amount: int
@@ -39,11 +41,13 @@ class Opened:
 
 
 class Store(Protocol):
-    """Keeps the references that more than one order uses."""
+    """Keeps a reference that more than one order uses: a Stripe customer or a Razorpay plan."""
 
     async def get(self) -> str | None: ...
 
-    async def put(self, ref: str) -> str: ...
+    async def put(self, ref: str) -> str:
+        """Gives the stored reference. It is a different one if another request was first."""
+        ...
 
 
 def unavailable() -> ApiError:

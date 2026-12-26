@@ -24,8 +24,8 @@ ISSUER = "prooflead-web"
 AUDIENCE = "prooflead-core"
 MAX_LIFETIME_SECONDS = 60
 CLOCK_TOLERANCE_SECONDS = 5
-# These paths, and all paths below them, need no token.
-OPEN_PATHS = ("/health", "/v1/brand/public")
+# These paths, and all paths below them, need no token. A webhook has a signature of its provider.
+OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks")
 
 # Visible ASCII only. PostgreSQL refuses some other characters.
 _Id = Annotated[str, StringConstraints(pattern=r"^[!-~]{1,200}$")]
