@@ -315,7 +315,7 @@ async def test_a_fault_of_the_last_check_gives_no_rows(
     async def broken(*args: Any) -> Any:
         raise ConnectionError
 
-    monkeypatch.setattr(service, "_visible", broken)
+    monkeypatch.setattr(service, "visible", broken)
     answer = await api.call("POST", URL, {})
     assert answer.status_code == 500
     assert "rows" not in answer.text

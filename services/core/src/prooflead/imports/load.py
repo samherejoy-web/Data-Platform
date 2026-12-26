@@ -382,12 +382,12 @@ async def _add_merges(session: AsyncSession, entity: Entity, merges: Sequence[_M
         await session.execute(_ADD_MERGES, values)
 
 
-async def _roots(session: AsyncSession, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+async def roots_of(session: AsyncSession, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
     rows = await session.execute(_FIND_ROOTS, {"ids": list(set(ids))})
     return {start: root for start, root in rows}
 
 
-async def _members(
+async def members_of(
     session: AsyncSession, roots: Iterable[uuid.UUID]
 ) -> dict[uuid.UUID, list[uuid.UUID]]:
     found: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
@@ -404,10 +404,10 @@ async def _match(
     values = {"kinds": [kind for kind, _ in wanted], "digests": [digest for _, digest in wanted]}
     rows = (await session.execute(_FIND_KEYS, values)).all()
     known = {(row.kind, row.digest): row.record_id for row in rows}
-    roots = await _roots(session, known.values())
+    roots = await roots_of(session, known.values())
     owner = {
         member: root
-        for root, members in (await _members(session, roots.values())).items()
+        for root, members in (await members_of(session, roots.values())).items()
         for member in members
     }
     singles: dict[uuid.UUID, Singles] = defaultdict(lambda: defaultdict(set))
@@ -532,8 +532,8 @@ async def _rebuild(
     ids = set(touched)
     if not ids:
         return
-    roots = set((await _roots(session, ids)).values())
-    parts = await _members(session, roots)
+    roots = set((await roots_of(session, ids)).values())
+    parts = await members_of(session, roots)
     members = [member for group in parts.values() for member in group]
     rows = await session.execute(
         text(
@@ -571,7 +571,7 @@ async def _rebuild(
         {"ids": members},
     )
     stored: dict[uuid.UUID, bytes | None] = {row.id: row.contacts for row in present}
-    companies = await _roots(
+    companies = await roots_of(
         session, {s.company_id for group in found.values() for s in group if s.company_id}
     )
     records, gone = [], []
@@ -798,7 +798,7 @@ async def _save_values(
     await _rebuild(session, cipher, schema, entity, [*sources, *losers])
     if entity == Entity.company and losers:
         # The company of a person is always a visible one, so one statement is sufficient.
-        roots = await _roots(session, losers)
+        roots = await roots_of(session, losers)
         await session.execute(
             text(
                 "UPDATE core.people p SET company_id = m.winner, changed_at = now()"
@@ -1021,10 +1021,10 @@ async def _undo_merges(
             mine = [row.loser_id for row in rows if row.entity == entity]
             if not mine:
                 continue
-            tops = set((await _roots(session, mine)).values())
+            tops = set((await roots_of(session, mine)).values())
             before = {
                 member: root
-                for root, members in (await _members(session, tops)).items()
+                for root, members in (await members_of(session, tops)).items()
                 for member in members
             }
             after = await _group_again(session, entity, batch_id, before)
@@ -1132,8 +1132,8 @@ async def _restore_keys(session: AsyncSession, ids: Sequence[uuid.UUID]) -> None
     """
 
     async def parts(records: Iterable[uuid.UUID]) -> list[uuid.UUID]:
-        roots = set((await _roots(session, records)).values())
-        return [m for group in (await _members(session, roots)).values() for m in group]
+        roots = set((await roots_of(session, records)).values())
+        return [m for group in (await members_of(session, roots)).values() for m in group]
 
     async def restore(records: Sequence[uuid.UUID]) -> None:
         await session.execute(

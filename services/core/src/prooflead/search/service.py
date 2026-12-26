@@ -166,12 +166,13 @@ def mask(kind: str, value: str) -> str:
         return HIDDEN
 
 
-async def _visible(
+async def visible(
     session: AsyncSession, entity: Entity, ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, Mapping[str, Any]]:
     """The records that a customer can get. Release 5 adds the suppression list here.
 
-    An error here must stop the search, so no caller can catch it.
+    The search, the reveal and the export all use this check. The session needs staff rights.
+    An error here must stop the request, so no caller can catch it.
     """
     rows = await session.execute(
         text(
@@ -329,11 +330,11 @@ class Search:
     ) -> list[SearchRow]:
         ids = [uuid.UUID(hit["_id"]) for hit in hits]
         async with self._database.session(WORKER) as session:
-            records = await _visible(session, self._entity, ids)
+            records = await visible(session, self._entity, ids)
             companies: dict[uuid.UUID, Mapping[str, Any]] = {}
             if self._entity == Entity.person:
                 wanted = {row["company_id"] for row in records.values() if row["company_id"]}
-                companies = await _visible(session, Entity.company, list(wanted))
+                companies = await visible(session, Entity.company, list(wanted))
         rows = []
         for hit, key in zip(hits, ids, strict=True):
             record = records.get(key)

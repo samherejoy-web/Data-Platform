@@ -30,12 +30,17 @@ async def active(session: AsyncSession, at: datetime | None = None) -> RateVersi
     return version
 
 
+def for_plan(card: RateCard, plan: str) -> RateCard:
+    """The card with the prices of this plan."""
+    override = card.plans.get(plan)
+    return card.model_copy(update=override.model_dump(exclude_none=True)) if override else card
+
+
 def quote(
     card: RateCard, plan: str, emails: int, mobiles: int, other_phones: int, companies: int
 ) -> int:
     """The price in credits. The company price rounds up."""
-    if override := card.plans.get(plan):
-        card = card.model_copy(update=override.model_dump(exclude_none=True))
+    card = for_plan(card, plan)
     return (
         emails * card.email_record
         + mobiles * card.mobile_phone

@@ -18,6 +18,7 @@ from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
 from prooflead.credits import routes as credits
 from prooflead.db import Database
+from prooflead.delivery import routes as delivery
 from prooflead.errors import add_error_handlers
 from prooflead.fields import routes as fields
 from prooflead.imports import routes as imports
@@ -109,6 +110,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(rates.router)
     app.include_router(plans.router)
     app.include_router(credits.router)
+    app.include_router(delivery.router)
     app.include_router(imports.router)
     app.include_router(search.router)
     app.include_router(audit_routes.router)

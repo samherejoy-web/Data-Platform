@@ -527,6 +527,9 @@ class _Cleaner:
             if status is not None:
                 words = " ".join(_match_words(str(status)))
                 person[f"{key}_status"] = _EMAIL_STATUS.get(words, "Unknown")
+                if words in ("catch all", "accept all"):
+                    # Risky does not say this, and a customer must select such an email.
+                    person[f"{key}_catch_all"] = True
             if key not in person:
                 continue
             email = str(person[key]).lower()

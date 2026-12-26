@@ -13,6 +13,7 @@ from prooflead.errors import ApiError
 from prooflead.plans.models import (
     AccountOut,
     AccountPatch,
+    AccountStatus,
     Catalog,
     Plan,
     PlanVersion,
@@ -24,6 +25,7 @@ _RAISED_BY_TRIGGER = "P0001"  # The PostgreSQL code of RAISE EXCEPTION.
 # Two new versions must see each other, so that no plan gets lost.
 _LOCK = text("SELECT pg_advisory_xact_lock(hashtext('plan_versions'))")
 _ACCOUNT_PLAN = text("SELECT plan FROM core.account_settings WHERE account_id = :account")
+_STATUS = text("SELECT status FROM core.account_settings WHERE account_id = :account")
 _ADD_ACCOUNT = text(
     "INSERT INTO core.account_settings (account_id) VALUES (:account) ON CONFLICT DO NOTHING"
 )
@@ -66,6 +68,11 @@ async def active_plan(session: AsyncSession, account: str) -> Plan:
     """The plan of the account. An account without settings has the free plan."""
     key = await session.scalar(_ACCOUNT_PLAN, {"account": account})
     return _find((await active_catalog(session)).plans, key)
+
+
+async def check_not_suspended(session: AsyncSession, account: str) -> None:
+    if await session.scalar(_STATUS, {"account": account}) == AccountStatus.suspended:
+        raise ApiError(403, "account_suspended", "This account is suspended.")
 
 
 def plan_at_least(plans: Sequence[Plan], have: str, need: str | None) -> bool:

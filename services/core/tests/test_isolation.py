@@ -241,6 +241,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "credit_ledger",
         "credit_limits",
         "credit_lots",
+        "deliveries",
         "field_defs",
         "import_batches",
         "import_parts",
@@ -254,6 +255,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "record_keys",
         "record_merges",
         "record_sources",
+        "reveals",
         "review_pairs",
         "saved_views",
     ]

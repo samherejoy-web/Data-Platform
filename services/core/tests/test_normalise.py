@@ -172,6 +172,8 @@ def test_a_disposable_domain_gets_a_flag() -> None:
 def test_an_email_status_uses_the_product_words(raw: str, status: str) -> None:
     person = clean(primary_email="asha@acme.example", primary_email_status=raw).person
     assert person["primary_email_status"] == status
+    # "Risky" alone does not say that the domain accepts each address.
+    assert person.get("primary_email_catch_all") == (True if raw == "Catch-All" else None)
 
 
 # Phones: S-E06
