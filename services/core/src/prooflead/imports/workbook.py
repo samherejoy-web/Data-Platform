@@ -14,7 +14,7 @@ from xml.parsers import expat
 from prooflead.imports.archives import CHUNK, BadFile, Budget, open_zip, zip_entries
 
 # These limits keep the memory for one sheet below about 400 MB.
-MAX_CELLS = 3_000_000
+MAX_CELLS = 2_000_000
 MAX_TEXT = 64 * 2**20
 MAX_XML = 256 * 2**20
 _MAX_PARTS = 5000

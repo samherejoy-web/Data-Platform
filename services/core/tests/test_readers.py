@@ -401,6 +401,25 @@ def test_a_false_size_in_a_zip_does_not_pass_the_limit(tmp_path: Path) -> None:
     assert_bad("unreadable", tmp_path, "a.zip", bytes(data), Limits(total_bytes=1000))
 
 
+def test_a_zip_with_a_place_before_its_start_is_unreadable(tmp_path: Path) -> None:
+    data = bytearray(zipped({"a.csv": b"A\n1\n"}))
+    end = data.index(b"PK\x05\x06") + 16
+    data[end : end + 4] = struct.pack("<I", struct.unpack("<I", data[end : end + 4])[0] + 5)
+    assert_bad("unreadable", tmp_path, "a.zip", bytes(data))
+
+
+def test_a_damaged_parquet_file_is_unreadable(tmp_path: Path) -> None:
+    data = parquet(pl.DataFrame({"A": ["SECRET", "x"] * 50}))
+    for cut in range(8, len(data) - 8, 40):
+        changed = data[:cut] + bytes(8) + data[cut + 8 :]
+        try:
+            rows = [list(table.rows()) for table in read(tmp_path, "a.parquet", changed)]
+        except BadFile as error:
+            assert str(error) == "unreadable"
+        else:
+            assert rows
+
+
 def test_a_copy_stops_before_the_disk_is_full(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

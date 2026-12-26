@@ -1,5 +1,6 @@
 """Limits and checks for uploaded files. Each file here is hostile input."""
 
+import errno
 import gzip
 import shutil
 import tempfile
@@ -60,8 +61,11 @@ def guard() -> Iterator[None]:
     except _BROKEN:
         raise BadFile("unreadable") from None
     except BaseException as error:
-        # A panic of a Rust library is not an Exception.
-        if type(error).__name__ == "PanicException":
+        # A panic of a Rust library is not an Exception. A zip file can give a place before its
+        # start, and then the seek fails with EINVAL.
+        if type(error).__name__ == "PanicException" or (
+            isinstance(error, OSError) and error.errno == errno.EINVAL
+        ):
             raise BadFile("unreadable") from None
         raise
 
