@@ -5,7 +5,9 @@ export class RequestError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly fields: Record<string, string> = {}
+    readonly fields: Record<string, string> = {},
+    /** The seconds to wait before the next request, or 0. */
+    readonly retryAfter = 0
   ) {
     super(message);
   }
@@ -30,7 +32,9 @@ export const send = async (url: string, init?: RequestInit) => {
   // The second factor or the login has ended. The page cannot do more.
   if (code === 'mfa_required') window.location.assign('/admin/security');
   if (response.status === 401) window.location.assign('/auth/login');
-  throw new RequestError(response.status, code, message, fields);
+  // The header can also have a date, and that gives 0.
+  const wait = Number(response.headers.get('retry-after')) || 0;
+  throw new RequestError(response.status, code, message, fields, wait);
 };
 
 const CORE = '/api/core/v1/admin';
@@ -58,11 +62,16 @@ export const uploadAsset = (file: File): Promise<{ key: string }> =>
   });
 
 /** Sends one part of a file. The body is the part itself. */
-export const uploadPart = (path: string, part: Blob): Promise<undefined> =>
+export const uploadPart = (
+  path: string,
+  part: Blob,
+  signal?: AbortSignal
+): Promise<undefined> =>
   send(`${CORE}${path}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/octet-stream' },
     body: part,
+    signal,
   });
 
 /** Calls a staff route of the web app. */

@@ -1,6 +1,6 @@
 import { ChevronDownIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'next-i18next';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -16,7 +16,7 @@ import {
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
-import { isConflict, textOf } from '@/lib/admin/request';
+import { RequestError, isConflict, textOf } from '@/lib/admin/request';
 import {
   type View,
   createView,
@@ -98,10 +98,20 @@ export const Views = ({
   const [naming, setNaming] = useState(false);
   const [removing, setRemoving] = useState(false);
 
+  // After a slow save, the person can have a different view open. That view must stay.
+  const openId = useRef(current?.id);
+  useEffect(() => {
+    openId.current = current?.id;
+  }, [current?.id]);
+  const replace = (before: string | undefined, next: View | null) => {
+    if (openId.current === before) onCurrent(next);
+  };
+
   const save = async () => {
     if (!current) return;
     try {
-      onCurrent(await updateView(teamId, current, toView(state)));
+      const saved = await updateView(teamId, current, toView(state));
+      replace(current.id, saved);
       toast.success(t('search-view-saved'));
     } catch (problem) {
       toast.error(
@@ -162,7 +172,7 @@ export const Views = ({
           onClose={() => setNaming(false)}
           onSave={async (name) => {
             const view = await createView(teamId, { name, ...toView(state) });
-            onCurrent(view);
+            replace(current?.id, view);
             toast.success(t('search-view-saved'));
             void mutate();
           }}
@@ -179,8 +189,12 @@ export const Views = ({
         danger
         onConfirm={async () => {
           if (!current) return;
-          await deleteView(teamId, current.id);
-          onCurrent(null);
+          await deleteView(teamId, current.id).catch((problem) => {
+            // A colleague deleted it first.
+            if (!(problem instanceof RequestError) || problem.status !== 404)
+              throw problem;
+          });
+          replace(current.id, null);
           void mutate();
         }}
       />

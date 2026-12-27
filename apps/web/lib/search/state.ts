@@ -71,6 +71,9 @@ export const WIDTHS: Record<Width, number> = {
 };
 /** A search for words in the main text fields. It is not a field of the registry. */
 export const ANYWHERE = 'anywhere';
+export const ANYWHERE_OPS: Op[] = ['contains', 'phrase'];
+/** These operators have no value. */
+export const NO_VALUE: Op[] = ['known', 'unknown'];
 
 const START: Record<Entity, string[]> = {
   person: [
@@ -101,6 +104,33 @@ export const startState = (entity: Entity): SearchState => ({
   sort: [],
   size: 25,
 });
+
+const WHOLE = /^-?\d{1,18}$/;
+const DECIMAL = /^-?\d{1,18}(\.\d{1,18})?$/;
+const isDay = (value: string) => {
+  const day = new Date(`${value}T00:00:00Z`);
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(day.getTime()) &&
+    day.toISOString().startsWith(value)
+  );
+};
+
+/** What is wrong with the values, or null. The service has the same rules. */
+export const valueFault = (
+  type: SearchField['type'] | undefined,
+  op: Op,
+  values: string[]
+): 'number' | 'date' | 'range' | null => {
+  const given = values.filter(Boolean);
+  const isNumber = type === 'integer' || type === 'decimal';
+  const form = type === 'integer' ? WHOLE : DECIMAL;
+  if (isNumber && !given.every((value) => form.test(value))) return 'number';
+  if (type === 'date' && !given.every(isDay)) return 'date';
+  if (op !== 'between' || given.length < 2) return null;
+  const [low, high] = isNumber ? given.map(Number) : given;
+  return low > high ? 'range' : null;
+};
 
 export const isRule = (node: Node): node is Rule => 'field' in node;
 
@@ -233,11 +263,47 @@ export const toView = ({
 
 const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 
-/** The keys of all fields in a part of the tree. */
-const keysIn = (node: Node): string[] =>
-  isRule(node)
-    ? [node.field]
-    : [...(node.all ?? []), ...(node.any ?? [])].flatMap(keysIn);
+/** The mark for a part of a view that has no name. */
+const NO_NAME = '?';
+
+/**
+ * A part of a stored tree in its full form, or null. The service does not examine the tree, so it
+ * can have each form. `onLost` gets the key of each field that cannot be used.
+ */
+const readNode = (
+  node: any,
+  opsOf: (key: string) => Op[],
+  onLost: (key: string) => void
+): Node | null => {
+  if (typeof node?.field === 'string') {
+    const { field, op, values = [], exclude, match } = node;
+    const good =
+      opsOf(field).includes(op) &&
+      Array.isArray(values) &&
+      values.every((value) => typeof value === 'string') &&
+      (NO_VALUE.includes(op) ? !values.length : values.some(Boolean));
+    if (!good) {
+      onLost(field);
+      return null;
+    }
+    return {
+      field,
+      op,
+      values,
+      exclude: exclude === true,
+      match: match === 'all' ? 'all' : 'any',
+    };
+  }
+  const name = node?.any?.length ? 'any' : 'all';
+  const parts = node?.[name];
+  if (!Array.isArray(parts)) {
+    onLost(NO_NAME);
+    return null;
+  }
+  const read = parts.map((part) => readNode(part, opsOf, onLost));
+  // Without one of its parts, a group has a different meaning.
+  return read.every((part) => part !== null) ? { [name]: read } : null;
+};
 
 export const entityOfView = (filters: Record<string, unknown>): Entity =>
   filters.entity === 'company' ? 'company' : 'person';
@@ -253,16 +319,13 @@ export const fromView = (
   const entity = entityOfView(view.filters);
   const known = new Map(fields.map((field) => [field.key, field]));
   const missing = new Set<string>();
-  const canFilter = (key: string) =>
-    key === ANYWHERE || !!known.get(key)?.operators.length;
-
-  const filters = fromFilters((view.filters.tree ?? {}) as Filters).filter(
-    (node) => {
-      const lost = keysIn(node).filter((key) => !canFilter(key));
-      lost.forEach((key) => missing.add(key));
-      return lost.length === 0;
-    }
-  );
+  const opsOf = (key: string) =>
+    key === ANYWHERE ? ANYWHERE_OPS : (known.get(key)?.operators ?? []);
+  const { tree } = view.filters;
+  const parts = list(tree?.any).length ? fromFilters(tree) : list(tree?.all);
+  const filters = parts
+    .map((node) => readNode(node, opsOf, (key) => missing.add(key)))
+    .filter((node) => node !== null);
   const layout = new Map(
     list(view.filters.layout).map((column) => [column?.key, column])
   );
@@ -276,13 +339,16 @@ export const fromView = (
       {
         key,
         pinned: pinned === true,
-        width: width in WIDTHS ? width : 'normal',
+        width: Object.keys(WIDTHS).includes(width) ? width : 'normal',
       },
     ];
   });
-  const sort = list(view.filters.sort).filter(
-    (item) => known.get(item?.field)?.sortable
-  );
+  const sort = list(view.filters.sort)
+    .filter((item) => known.get(item?.field)?.sortable)
+    .map(({ field, descending }) => ({
+      field,
+      descending: descending === true,
+    }));
   const start = startState(entity);
   return {
     state: {

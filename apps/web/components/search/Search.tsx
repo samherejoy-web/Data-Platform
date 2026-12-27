@@ -6,7 +6,7 @@ import { Balance } from '@/components/credits/Balance';
 import { Button } from '@/components/ui/button';
 import { PageState } from '@/components/ui/page-state';
 import { toast } from '@/components/ui/toast';
-import { RequestError, textOf } from '@/lib/admin/request';
+import { textOf } from '@/lib/admin/request';
 import type { Contact } from '@/lib/money/api';
 import {
   type SearchResult,
@@ -16,6 +16,7 @@ import {
   listFields,
   listViews,
 } from '@/lib/search/api';
+import { SearchCursor } from '@/lib/search/cursor';
 import {
   type Entity,
   type Node,
@@ -25,6 +26,7 @@ import {
   fromView,
   isRule,
   nextSort,
+  pageCount,
   requestColumns,
   startState,
   toFilters,
@@ -39,15 +41,15 @@ import { RevealDialog } from './RevealDialog';
 import { SentenceBox } from './SentenceBox';
 import { Views } from './Views';
 
-const isExpired = (error: unknown) =>
-  error instanceof RequestError && error.code === 'search_expired';
-
 // One reveal has 100 records at most.
 const MOST_SELECTED = 100;
 
 /** The search of one team. */
 export const Search = ({ teamId }: { teamId: string }) => {
   const { t, i18n } = useTranslation('common');
+  // These get the focus when a button of the filters goes away.
+  const addButton = useRef<HTMLButtonElement>(null);
+  const countText = useRef<HTMLParagraphElement>(null);
   const router = useRouter();
   const [state, setState] = useState<SearchState>(() => startState('person'));
   /** Filters from a sentence. The search uses them only after the user agrees. */
@@ -68,7 +70,17 @@ export const Search = ({ teamId }: { teamId: string }) => {
     Record<string, Record<string, Contact>>
   >({});
   const [asking, setAsking] = useState<'reveal' | 'export' | null>(null);
+  const [cursor, setCursor] = useState(() => new SearchCursor());
   const { entity, filters, columns, sort, size } = state;
+
+  // A view that is on its way must not replace something that the person did later.
+  const turn = useRef(0);
+  const startSearch = useCallback((next: SearchState) => {
+    turn.current += 1;
+    setState(next);
+    setPage(1);
+    setCursor(new SearchCursor());
+  }, []);
 
   const {
     data: fields,
@@ -78,47 +90,37 @@ export const Search = ({ teamId }: { teamId: string }) => {
     listFields(teamId, entity)
   );
 
-  // The first page gives the cursor. The other pages of the same search use it.
   const query = JSON.stringify([entity, filters, sort, size]);
-  const cursor = useRef({ query: '', value: '' });
   const selected = chosen.query === query ? chosen.ids : [];
   const wanted = fields ? requestColumns(columns, fields) : [];
   const { data, error, isValidating, mutate } = useSWR(
-    fields ? ['search-rows', teamId, query, wanted.join(), page] : null,
-    async (): Promise<SearchResult & { entity: Entity }> => {
-      const find = async (value: string | null) => {
-        const result = await findRows(teamId, entity, {
+    fields ? ['search-rows', teamId, cursor.id, wanted.join(), page] : null,
+    async (): Promise<SearchResult & { entity: Entity; page: number }> => {
+      const found = await cursor.run((value) =>
+        findRows(teamId, entity, {
           filters: toFilters(filters),
           columns: wanted,
           sort,
           size,
           page,
           cursor: value,
-        });
-        cursor.current = { query, value: result.cursor };
-        return { ...result, entity };
-      };
-      const present =
-        page > 1 && cursor.current.query === query
-          ? cursor.current.value
-          : null;
-      try {
-        return await find(present);
-      } catch (problem) {
-        // The page was open for a long time. A new search gives new places to the rows.
-        if (!isExpired(problem)) throw problem;
-        return find(null);
-      }
+        })
+      );
+      return { ...found, entity, page };
     },
     { keepPreviousData: true, shouldRetryOnError: false }
   );
   // The old rows stay during a change, but not the rows of the other kind.
   const result = !error && data?.entity === entity ? data : undefined;
 
-  const change = (more: Partial<SearchState>) => {
-    setState((old) => ({ ...old, ...more }));
-    setPage(1);
-  };
+  // The search started again after a long time, and now it has fewer pages.
+  const last = result?.page === page ? pageCount(result.total, size) : page;
+  useEffect(() => {
+    if (page > last) setPage(last);
+  }, [page, last]);
+
+  const change = (more: Partial<SearchState>) =>
+    startSearch({ ...state, ...more });
   const shownFilters = draft ?? filters;
   const setFilters = (next: Node[]) =>
     draft ? setDraft(next) : change({ filters: next });
@@ -137,20 +139,24 @@ export const Search = ({ teamId }: { teamId: string }) => {
 
   const open = useCallback(
     async (next: View) => {
+      const mine = ++turn.current;
       try {
         const kind = entityOfView(next.filters);
-        const found = fromView(next, await listFields(teamId, kind));
-        setState(found.state);
+        const usable = await listFields(teamId, kind);
+        if (turn.current !== mine) return;
+        const found = fromView(next, usable);
+        startSearch(found.state);
         setMissing(found.missing);
         setDraft(null);
-        setPage(1);
+        // An open dialog has the number of a filter that is not there now.
+        setEditing(null);
         setView(next);
         setAddress(next.id);
       } catch (problem) {
-        toast.error(textOf(problem));
+        if (turn.current === mine) toast.error(textOf(problem));
       }
     },
-    [teamId, setAddress]
+    [teamId, setAddress, startSearch]
   );
 
   // The address can have a view, so a person can send it to a colleague.
@@ -172,11 +178,10 @@ export const Search = ({ teamId }: { teamId: string }) => {
 
   const select = (next: Entity) => {
     if (next === entity) return;
-    setState({ ...startState(next), size });
+    startSearch({ ...startState(next), size });
     setDraft(null);
     setMissing([]);
     setView(null);
-    setPage(1);
     setAddress();
   };
 
@@ -198,7 +203,8 @@ export const Search = ({ teamId }: { teamId: string }) => {
     setEditing(null);
   };
 
-  if (fieldError)
+  // The filters and an open dialog stay when only a later load fails.
+  if (fieldError && !fields)
     return (
       <PageState
         kind="error"
@@ -241,7 +247,8 @@ export const Search = ({ teamId }: { teamId: string }) => {
         <Balance teamId={teamId} />
         <Views
           teamId={teamId}
-          state={state}
+          // A view has the filters that the page shows, also before their search.
+          state={{ ...state, filters: shownFilters }}
           current={view}
           onOpen={open}
           onCurrent={(next) => {
@@ -254,9 +261,15 @@ export const Search = ({ teamId }: { teamId: string }) => {
         key={entity}
         teamId={teamId}
         entity={entity}
+        basis={
+          editing === null
+            ? JSON.stringify([view?.id, shownFilters])
+            : 'A dialog changes the filters.'
+        }
         onFilters={setDraft}
       />
       <FilterTokens
+        addButton={addButton}
         filters={shownFilters}
         fields={fields ?? []}
         onEdit={setEditing}
@@ -266,30 +279,54 @@ export const Search = ({ teamId }: { teamId: string }) => {
         onAdd={() => setEditing('new')}
         onClear={() => setFilters([])}
       />
-      {draft && (
-        <div className="flex flex-wrap items-center gap-2 rounded-[7px] border border-act px-3 py-2">
-          <p role="status" className="mr-auto">
-            {t('search-check-filters')}
-          </p>
-          <Button onClick={() => setDraft(null)}>{t('cancel')}</Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              change({ filters: draft });
-              setDraft(null);
-            }}
-          >
-            {t('search-show-results')}
-          </Button>
-        </div>
-      )}
-      {missing.length > 0 && (
-        <p role="status" className="rounded-[7px] border border-warn px-3 py-2">
-          {t('search-view-missing', { fields: missing.join(', ') })}
+      {/* A screen reader reads only a change of a status that was there before. */}
+      <div
+        className={
+          draft
+            ? 'flex flex-wrap items-center gap-2 rounded-[7px] border border-act px-3 py-2'
+            : 'sr-only'
+        }
+      >
+        <p role="status" className="mr-auto">
+          {draft && t('search-check-filters')}
         </p>
-      )}
+        {draft && (
+          <>
+            <Button
+              onClick={() => {
+                setDraft(null);
+                addButton.current?.focus();
+              }}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                change({ filters: draft });
+                setDraft(null);
+                countText.current?.focus();
+              }}
+            >
+              {t('search-show-results')}
+            </Button>
+          </>
+        )}
+      </div>
+      <p
+        role="status"
+        className="rounded-[7px] border border-warn px-3 py-2 empty:sr-only"
+      >
+        {missing.length > 0 &&
+          t('search-view-missing', { fields: missing.join(', ') })}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
-        <p role="status" className="mr-auto text-lg font-semibold tabular-nums">
+        <p
+          ref={countText}
+          tabIndex={-1}
+          role="status"
+          className="mr-auto text-lg font-semibold tabular-nums"
+        >
           {result &&
             (entity === 'person'
               ? t('search-count-people', { number })
@@ -348,7 +385,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
               setChosen({ query, ids: ids.slice(0, MOST_SELECTED) });
             }}
             revealed={revealed}
-            loading={isValidating || !result}
+            loading={isValidating || !result || page > last}
             empty={
               <PageState
                 kind="empty"

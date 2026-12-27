@@ -1,5 +1,5 @@
 import { useTranslation } from 'next-i18next';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Alert } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,10 +11,13 @@ import { type Entity, type Node, fromFilters } from '@/lib/search/state';
 export const SentenceBox = ({
   teamId,
   entity,
+  basis,
   onFilters,
 }: {
   teamId: string;
   entity: Entity;
+  /** The present filters as text. If it changes, an answer that is on its way has no use. */
+  basis: string;
   onFilters: (filters: Node[]) => void;
 }) => {
   const { t } = useTranslation('common');
@@ -22,6 +25,13 @@ export const SentenceBox = ({
   const [busy, setBusy] = useState(false);
   const [rest, setRest] = useState<string[]>([]);
   const [problem, setProblem] = useState('');
+  const present = useRef<string | null>(null);
+  useEffect(() => {
+    present.current = basis;
+    return () => {
+      present.current = null;
+    };
+  }, [basis]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -31,6 +41,7 @@ export const SentenceBox = ({
     setRest([]);
     try {
       const found = await readSentence(teamId, entity, text.trim());
+      if (present.current !== basis) return setProblem(t('search-too-late'));
       setRest(found.rest);
       const filters = fromFilters(found.filters);
       if (filters.length) onFilters(filters);
@@ -57,7 +68,7 @@ export const SentenceBox = ({
           {t('search-set-filters')}
         </Button>
       </form>
-      <p role="status" className="text-sm text-mut empty:hidden">
+      <p role="status" className="text-sm text-mut empty:sr-only">
         {rest.length > 0 && t('search-not-used', { words: rest.join(', ') })}
       </p>
       {problem && <Alert status="error">{problem}</Alert>}
