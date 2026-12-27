@@ -98,7 +98,8 @@ def upgrade() -> None:
         "CREATE INDEX bounce_items_waiting ON core.bounce_items (report_id) WHERE state = 'waiting'"
     )
     op.execute(
-        "CREATE INDEX bounce_items_account ON core.bounce_items (account_id) WHERE charge_id IS NOT NULL"
+        "CREATE INDEX bounce_items_account ON core.bounce_items (account_id)"
+        " WHERE charge_id IS NOT NULL"
     )
     _secure("bounce_items", "SELECT, INSERT, UPDATE (state, reason)")
 

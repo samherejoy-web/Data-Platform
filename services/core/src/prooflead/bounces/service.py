@@ -121,7 +121,8 @@ _FIRST_SEEN = text("SELECT min(created_at) FROM core.credit_ledger WHERE account
 _RATIO = text(
     "SELECT (SELECT count(DISTINCT i.record_id) FROM core.bounce_items i"
     "   JOIN core.bounce_reports r ON r.id = i.report_id"
-    "   WHERE i.account_id = :account AND i.charge_id IS NOT NULL AND r.created_at > :since) AS bounced,"
+    "   WHERE i.account_id = :account AND i.charge_id IS NOT NULL"
+    "   AND r.created_at > :since) AS bounced,"
     " (SELECT count(*) FROM core.deliveries d WHERE d.account_id = :account"
     "   AND d.last_at > :since AND EXISTS (SELECT FROM jsonb_array_elements(d.paid) AS item"
     "     WHERE item ->> 'kind' = 'email' AND item -> 'delivered' <> '[]'"
