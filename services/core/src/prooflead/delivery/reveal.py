@@ -3,7 +3,8 @@
 import json
 import logging
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -17,7 +18,7 @@ from prooflead.delivery.models import Contact, PriceIn, PriceOut, PriceRow, Reve
 from prooflead.delivery.models import RevealRow as Row
 from prooflead.delivery.service import Priced, Record
 from prooflead.errors import ApiError
-from prooflead.fields.models import CONTACT_TYPES
+from prooflead.fields.models import CONTACT_TYPES, FieldDef
 from prooflead.plans.service import active_plan, check_not_suspended
 from prooflead.rates.models import RateCard
 from prooflead.rates.service import active, for_plan
@@ -36,9 +37,20 @@ _KEEP = text(
 )
 
 
-async def _card(session: AsyncSession, account: str) -> RateCard:
-    card = RateCard.model_validate((await active(session)).card)
+async def _card(session: AsyncSession, account: str, now: datetime) -> RateCard:
+    """The card at the time after the lock. The start of the transaction can be earlier."""
+    card = RateCard.model_validate((await active(session, now)).card)
     return for_plan(card, (await active_plan(session, account)).key)
+
+
+def _need_contacts(body: PriceIn | RevealIn, fields: Iterable[FieldDef]) -> None:
+    faults = {
+        f"fields.{body.fields.index(item.key)}": "The search shows this value without a price."
+        for item in fields
+        if item.type not in CONTACT_TYPES
+    }
+    if faults:
+        raise ApiError(422, "invalid_request", "The request is not valid.", faults)
 
 
 def _price_row(record: Record, priced: Priced) -> PriceRow:
@@ -56,10 +68,15 @@ async def price(
     """The price now. A later reveal can have a different price."""
     await check_not_suspended(session, account)
     fields = await service.chosen_fields(session, account, body.entity, body.fields)
+    export = body.purpose == "export"
+    if not export:
+        _need_contacts(body, fields)
     records = await service.read_records(session, cipher, body.entity, body.ids)
+    now = await credits.clock(session)
+    card = await _card(session, account, now)
     priced = await service.price_records(
-        session, account, records, fields, await _card(session, account),
-        allow_unknown=body.allow_unknown,
+        session, account, records, fields, card,
+        allow_unknown=body.allow_unknown, now=now, whole_records=export,
     )  # fmt: skip
     rows = [_price_row(*pair) for pair in zip(records, priced, strict=True)]
     return PriceOut(rows=rows, credits=sum(row.credits for row in rows))
@@ -80,28 +97,28 @@ async def reveal(
             raise credits.key_reused()
         ids = [uuid.UUID(row["id"]) for row in old.rows]
         records = await service.read_records(session, cipher, body.entity, ids)
-        return RevealOut(rows=_rows(old.rows, records), charged=old.charged, balance=old.balance)
+        allowed = await service.allowed_fields(session, account, body.entity)
+        rows = _rows(old.rows, records, allowed)
+        return RevealOut(rows=rows, charged=old.charged, balance=old.balance)
 
     fields = await service.chosen_fields(session, account, body.entity, body.fields)
-    if faults := {
-        f"fields.{body.fields.index(item.key)}": "The search shows this value without a price."
-        for item in fields
-        if item.type not in CONTACT_TYPES
-    }:
-        raise ApiError(422, "invalid_request", "The request is not valid.", faults)
+    _need_contacts(body, fields)
     records = await service.read_records(session, cipher, body.entity, body.ids)
+    card = await _card(session, account, now)
     priced = await service.price_records(
-        session, account, records, fields, await _card(session, account),
-        allow_unknown=body.allow_unknown, now=now,
-    )  # fmt: skip
+        session, account, records, fields, card, allow_unknown=body.allow_unknown, now=now
+    )
     charged = sum(item.credits for item in priced)
+    if body.max_credits is not None and charged > body.max_credits:
+        raise ApiError(409, "price_changed", f"The price is now {charged:,} credits.")
+    await service.check_limits(session, account, priced, card, now)
     charge = None
     if charged:
         charge = await credits.charge(session, account, charged, f"reveal:{body.key}", ctx.user_id)
     await service.save_deliveries(session, account, priced, charge, ctx.user_id, now)
     balance = (await credits.balance(session, account)).available
     # Only the hashes of the values, so that the answer can find the same values again.
-    rows = [
+    stored = [
         _price_row(record, item).model_dump(mode="json")
         | {"digests": {key: _open(record)[1][key] for key in service.given(item)}}
         for record, item in zip(records, priced, strict=True)
@@ -114,9 +131,10 @@ async def reveal(
     }
     values |= {"charge": charge, "charged": charged, "balance": balance, "now": now}
     async with service.staff_rights(session):
-        await session.execute(_KEEP, values | {"rows": json.dumps(rows)})
-    log.info("reveal", extra={"records": len(rows), "credits": charged})
-    return RevealOut(rows=_rows(rows, records), charged=charged, balance=balance)
+        await session.execute(_KEEP, values | {"rows": json.dumps(stored)})
+    log.info("reveal", extra={"records": len(stored), "credits": charged})
+    allowed = await service.allowed_fields(session, account, body.entity)
+    return RevealOut(rows=_rows(stored, records, allowed), charged=charged, balance=balance)
 
 
 def _open(record: Record) -> tuple[dict[str, str], dict[str, str]]:
@@ -125,39 +143,46 @@ def _open(record: Record) -> tuple[dict[str, str], dict[str, str]]:
     return firm.contacts | record.contacts, firm.digests | record.digests
 
 
-def _rows(stored: Iterable[dict[str, Any]], records: Sequence[Record]) -> list[Row]:
-    """The rows of an answer. A value that changed after the payment is not in them."""
+def _rows(
+    stored: Iterable[dict[str, Any]], records: Sequence[Record], allowed: Mapping[str, FieldDef]
+) -> list[Row]:
+    """The rows of an answer, with the rights that the account has now.
+
+    A value that changed after the payment is not in them.
+    """
     found = {one: record for record in records for one in (record.id, *record.requested)}
     result = []
     for row in stored:
         if record := found.get(uuid.UUID(row["id"])):
             digests = _open(record)[1]
             contacts = {
-                key: _contact(record, key)
+                key: _contact(record, key, allowed)
                 for key, digest in row["digests"].items()
-                if digests.get(key) == digest
+                if key in allowed and digests.get(key) == digest
             }
             values = {name: value for name, value in row.items() if name != "digests"}
             result.append(Row(**values, contacts=contacts))
     return result
 
 
-def _contact(record: Record, key: str) -> Contact:
+def _contact(record: Record, key: str, allowed: Mapping[str, FieldDef]) -> Contact:
     owner = record if key in record.contacts else record.company
     assert owner is not None  # noqa: S101 - the caller found the hash of this value
     value = owner.contacts[key]
+    details: dict[str, Any] = {}
     if key in owner.emails:
-        return Contact(value=value, **owner.emails[key]._asdict())
-    more = owner.row["attributes"]
-    extension = more.get(f"{key}_extension")
-    return Contact(
-        value=value,
-        extension=None if extension is None else str(extension),
-        line_type=more.get(f"{key}_line_type"),
-        # The person asked for this, so the flag is for the number in each field.
-        do_not_call=any(
-            more.get(f"{name}_do_not_call") is True
+        details = owner.emails[key]._asdict()
+    else:
+        for name in ("extension", "line_type"):
+            found = owner.row["attributes"].get(f"{key}_{name}")
+            details[name] = None if found is None else str(found)
+    details = {name: item for name, item in details.items() if f"{key}_{name}" in allowed}
+    if key not in owner.emails:
+        # The person asked for this, so the flag is for the number in each field, and it is
+        # always in the answer.
+        details["do_not_call"] = any(
+            owner.row["attributes"].get(f"{name}_do_not_call") is True
             for name, other in owner.contacts.items()
             if other == value
-        ),
-    )
+        )
+    return Contact(value=value, **details)

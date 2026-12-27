@@ -31,15 +31,37 @@ def upgrade() -> None:
             account_id text NOT NULL,
             record_id uuid NOT NULL,
             entity text NOT NULL CHECK (entity IN ('person', 'company')),
-            -- Each payment adds one item: kind (email, phone, company), fields, digests, credits,
-            -- charge (the ledger row), user, at. No item goes away.
+            -- Each payment adds one item, and no item goes away:
+            -- kind: email, phone, company, or record (a person without contact fields).
+            -- covers: the hashes that the payment makes free. delivered: the hashes that the
+            -- account got at this time for the first time. The two lists can be different.
+            -- credits: the price. charge: the ledger row that paid. worth: the credits of that
+            -- payment. fields, user, at.
+            -- A covered address that goes out later adds an item with a price of 0, an empty
+            -- `covers`, and the charge and worth of the first payment.
             paid jsonb NOT NULL CHECK (jsonb_typeof(paid) = 'array'),
             first_at timestamptz NOT NULL,
             last_at timestamptz NOT NULL,
+            -- The last time that this record counted for the limits. Null: it is only the
+            -- company of a person.
+            counted_at timestamptz,
             PRIMARY KEY (account_id, record_id)
         )
     """)
-    _secure_account("deliveries", "SELECT, INSERT, UPDATE (paid, last_at)")
+    op.execute("CREATE INDEX deliveries_counted ON core.deliveries (account_id, counted_at)")
+    _secure_account("deliveries", "SELECT, INSERT, UPDATE (paid, last_at, counted_at)")
+
+    # The new companies of each request with more than one group, because their price rounds up
+    # one time for the request.
+    op.execute("""
+        CREATE TABLE core.delivery_companies (
+            account_id text NOT NULL,
+            request text NOT NULL,
+            company_id uuid NOT NULL,
+            PRIMARY KEY (account_id, request, company_id)
+        )
+    """)
+    _secure_account("delivery_companies", "SELECT, INSERT")
 
     op.execute("""
         CREATE TABLE core.reveals (
@@ -62,4 +84,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TABLE core.reveals, core.deliveries")
+    op.execute("DROP TABLE core.reveals, core.delivery_companies, core.deliveries")
