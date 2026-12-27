@@ -29,6 +29,8 @@ test('the overview shows the present state', async ({ page }) => {
     'Overview',
     'Fields',
     'Imports',
+    'Customers',
+    'Plans',
     'Rates',
     'Brand',
     'Audit',
@@ -36,7 +38,7 @@ test('the overview shows the present state', async ({ page }) => {
   ]);
   await nav.getByRole('link', { name: 'Security' }).click();
   await expect(page.getByText('The second factor is active')).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(7);
+  await expect(nav.getByRole('link')).toHaveCount(9);
   await checkPage(page, 'security');
 });
 
@@ -46,7 +48,9 @@ test('a support user has no other page and no rights', async ({ page }) => {
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav.getByRole('link')).toHaveText(['Overview', 'Security']);
   await checkPage(page, 'overview-support');
-  for (const name of ['fields', 'imports', 'rates', 'brand', 'audit']) {
+  expect((await page.request.get('/admin/customers')).status()).toBe(404);
+  const areas = ['fields', 'imports', 'plans', 'rates', 'brand', 'audit'];
+  for (const name of areas) {
     expect((await page.request.get(`/admin/${name}`)).status()).toBe(404);
     const reply = await page.request.get(`${core}/${name}`);
     expect(reply.status()).toBe(403);
