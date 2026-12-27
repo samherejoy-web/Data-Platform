@@ -128,11 +128,12 @@ export const Search = ({ teamId }: { teamId: string }) => {
   const setAddress = useCallback(
     (id?: string) => {
       // The other values are the team or the customer of this page.
-      const { view: _old, ...rest } = router.query;
+      const query = { ...router.query };
+      delete query.view;
       void router.replace(
         {
           pathname: router.pathname,
-          query: { ...rest, ...(id && { view: id }) },
+          query: { ...query, ...(id && { view: id }) },
         },
         undefined,
         { shallow: true }

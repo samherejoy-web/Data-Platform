@@ -297,7 +297,7 @@ async def test_a_rebuild_keeps_the_old_index_until_its_end(
 ) -> None:
     await index.kit.load(ASHA)
     await index.copy()
-    documents = copy._documents
+    documents = copy.documents_of
     seen = []
 
     async def during(*args: Any) -> Any:
@@ -306,7 +306,7 @@ async def test_a_rebuild_keeps_the_old_index_until_its_end(
         return await documents(*args)
 
     with monkeypatch.context() as patch:
-        patch.setattr(copy, "_documents", during)
+        patch.setattr(copy, "documents_of", during)
         new = await rebuild_index(index.database, index.client, index.kit.cipher, Entity.person)
     assert seen == [{"Asha Rao"}]
     assert list(await copy._targets(index.client, Entity.person)) == [new]
@@ -318,7 +318,7 @@ async def test_a_change_during_a_rebuild_goes_to_both_indexes(
 ) -> None:
     await index.kit.load(ASHA)
     await index.copy()
-    documents = copy._documents
+    documents = copy.documents_of
     done = []
 
     async def during(*args: Any) -> Any:
@@ -330,7 +330,7 @@ async def test_a_change_during_a_rebuild_goes_to_both_indexes(
             await index.copy()
         return old
 
-    monkeypatch.setattr(copy, "_documents", during)
+    monkeypatch.setattr(copy, "documents_of", during)
     await rebuild_index(index.database, index.client, index.kit.cipher, Entity.person)
     assert [doc["city"] for doc in (await index.all()).values()] == ["Mumbai"]
 

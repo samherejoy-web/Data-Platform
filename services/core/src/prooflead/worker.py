@@ -29,6 +29,7 @@ from prooflead.payments.providers import Providers
 from prooflead.payments.service import run_due as settle_due_payments
 from prooflead.payments.service import stop_due
 from prooflead.search.client import SearchClient
+from prooflead.search.compare import CHECK, check_index, queue_check
 from prooflead.search.copy import REBUILD, copy_some, needs_rebuild, rebuild_index
 from prooflead.storage import S3Storage, Storage
 
@@ -39,6 +40,7 @@ FAULT_SECONDS = 5
 CREDIT_SECONDS = 60
 PAYMENT_SECONDS = 60
 EXPORT_SECONDS = 60
+CHECK_SECONDS = 3600
 # The status of a batch while its job runs.
 STEPS = {
     service.PROFILE: Status.profiling,
@@ -93,7 +95,12 @@ def handlers(
         async def rebuild(job: Job) -> None:
             await rebuild_index(database, search, cipher, Entity(job.payload["entity"]))
 
+        async def check(job: Job) -> None:
+            for entity in Entity:
+                await check_index(database, search, cipher, entity)
+
         found[REBUILD] = rebuild
+        found[CHECK] = check
     return found
 
 
@@ -211,6 +218,17 @@ async def settle_exports(database: Database, storage: Storage) -> None:
         await asyncio.sleep(EXPORT_SECONDS)
 
 
+async def check_each_night(database: Database) -> None:
+    """Compares a part of the search index with the database one time each day."""
+    while True:
+        # The first check waits, so that a new index can fill.
+        await asyncio.sleep(CHECK_SECONDS)
+        try:
+            await queue_check(database)
+        except Exception as error:
+            log.error("index check not queued", extra={"error": type(error).__name__})
+
+
 async def settle_payments(database: Database, providers: Providers) -> None:
     """Gives the monthly credits, ends the plans, and stops renewals at the providers."""
     while True:
@@ -252,7 +270,7 @@ async def main() -> None:
     http = httpx2.AsyncClient(trust_env=False)
     checks = email_check(settings, database, cipher, http)
     jobs = [
-        work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD})),
+        work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD, CHECK})),
         work(make_queue(database, storage, cipher, None, checks, kinds={EXPORT})),
         settle_exports(database, storage),
         work(make_bounce_queue(database, cipher)),
@@ -263,6 +281,7 @@ async def main() -> None:
     ]
     if search is not None:
         jobs.append(copy_records(database, search, cipher))
+        jobs.append(check_each_night(database))
     task = asyncio.gather(*jobs)
     for name in (signal.SIGTERM, signal.SIGINT):
         # The queue gives the open job back, so a different worker can take it at once.

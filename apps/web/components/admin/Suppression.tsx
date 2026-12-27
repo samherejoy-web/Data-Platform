@@ -149,7 +149,7 @@ const FileForm = ({ onDone }: { onDone: () => Promise<unknown> }) => {
         reason,
         ...(country && { country }),
       });
-      const answers = [];
+      const answers: { first: number; answer: FileAnswer }[] = [];
       // A value that comes again makes no second entry. So after a fault, the person sends the
       // same file again.
       for (const { first, lines } of partsOf(await file.text()))

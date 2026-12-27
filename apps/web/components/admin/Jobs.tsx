@@ -11,7 +11,6 @@ import { toast } from '@/components/ui/toast';
 import type { JobRow } from '@/lib/admin/control';
 import { showTime } from '@/lib/admin/format';
 import { core } from '@/lib/admin/request';
-import type { StaffPageProps } from '@/lib/staff/guard';
 import { AdminPage, LoadError } from './AdminPage';
 import { StaffConfirm } from './StaffConfirm';
 import { usePages } from './usePages';
@@ -44,7 +43,7 @@ const Target = ({ job }: { job: JobRow }) =>
   );
 
 /** The work of the worker. A failed index job can start again here. */
-export const Jobs = (_: Pick<StaffPageProps, 'staff'>) => {
+export const Jobs = () => {
   const [status, setStatus] = useState('');
   const { rows, loaded, error, busy, more, loadMore, reload } =
     usePages<JobRow>(`/jobs${status && `?status=${status}`}`);

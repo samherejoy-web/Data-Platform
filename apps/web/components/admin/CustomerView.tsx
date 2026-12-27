@@ -89,7 +89,7 @@ export const CustomerView = ({ team }: { team: TeamOfPage }) => {
             <Search teamId={team.id} />
           </TabsContent>
           <TabsContent value="exports">
-            <Exports teamId={team.id} />
+            <Exports teamId={team.id} slug={team.slug} />
           </TabsContent>
           <TabsContent value="billing">
             <BillingOf team={team} role="OWNER" readOnly />

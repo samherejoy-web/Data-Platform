@@ -72,7 +72,7 @@ async def needs_rebuild(client: SearchClient, entity: Entity) -> bool:
     return not found or any(meta.get("format") != FORMAT for meta in found.values())
 
 
-async def _documents(
+async def documents_of(
     session: AsyncSession,
     cipher: ContactCipher,
     fields: Sequence[FieldDef],
@@ -272,7 +272,7 @@ async def copy_some(
             versions = dict.fromkeys((row.record_id for row in mine), version)
             # The order is important. A rebuild that starts after this line sees the new records.
             targets = await _targets(client, entity)
-            documents = await _documents(session, cipher, fields, entity, versions)
+            documents = await documents_of(session, cipher, fields, entity, versions)
             await _write(client, targets, versions, documents)
             spread: dict[uuid.UUID, uuid.UUID] = {}
             for row in mine:
@@ -329,7 +329,7 @@ async def rebuild_index(
                 )
                 if not ids:
                     break
-                documents = await _documents(session, cipher, fields, entity, ids)
+                documents = await documents_of(session, cipher, fields, entity, ids)
                 # The version 0 never replaces a document from the queue.
                 await _write(client, [new], dict.fromkeys(documents, 0), documents)
             after = ids[-1]

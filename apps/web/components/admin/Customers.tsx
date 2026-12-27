@@ -13,7 +13,7 @@ import { toast } from '@/components/ui/toast';
 import { reloadCore, useCore, useNames, useStaffData } from '@/lib/admin/data';
 import { showNumber, showTime } from '@/lib/admin/format';
 import { type PlanVersion, activePlans } from '@/lib/admin/plans';
-import { core, staffData, textOf } from '@/lib/admin/request';
+import { core, staffData } from '@/lib/admin/request';
 import { newKey } from '@/lib/money/api';
 import type { StaffPageProps } from '@/lib/staff/guard';
 import { AdminPage, LoadError } from './AdminPage';
