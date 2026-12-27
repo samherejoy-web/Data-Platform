@@ -273,6 +273,11 @@ def _email(text: str) -> tuple[str | None, bool]:
     return f"{local}@{domain}", any("@" in part for part in rest)
 
 
+def email_address(text: str) -> str | None:
+    """The first address of a cell, in the form that a record has. None if there is none."""
+    return _email(text)[0]
+
+
 def _is_junk_email(email: str) -> bool:
     local, _, domain = email.lower().partition("@")
     label = domain.partition(".")[0]

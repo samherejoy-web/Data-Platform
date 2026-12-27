@@ -22,6 +22,7 @@ from anyio import to_thread
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.bounces.evidence import UNDELIVERABLE, Lower, lower
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldStatus
@@ -579,6 +580,16 @@ async def _rebuild(
     companies = await roots_of(
         session, {s.company_id for group in found.values() for s in group if s.company_id}
     )
+    worse: Lower = {}
+    if entity == Entity.person:
+        addresses = {
+            value
+            for group in found.values()
+            for source in group
+            for name, value in source.values.items()
+            if name in contacts and "@" in value
+        }
+        worse = await lower(session, cipher, addresses)
     records, gone = [], []
     for root, group in parts.items():
         everything = [source for member in group for source in found[member]]
@@ -590,6 +601,11 @@ async def _rebuild(
             columns = schema.columns[entity]
             values, company = _fold(sources, frozenset(contacts))
             hidden = {n: values.pop(n) for n in list(values) if n in contacts}
+            for name, value in hidden.items():
+                # A bounce report is newer than the status of a file, so it wins.
+                status = f"{name}_status"
+                if value in worse and values.get(status) != UNDELIVERABLE:
+                    values[status] = worse[value]
             sealed = stored.get(member)
             if hidden != _open(cipher, sealed) or (sealed and not cipher.is_current(sealed)):
                 # Equal values keep their bytes. New bytes would send the record to the index.
@@ -614,6 +630,14 @@ async def _rebuild(
     await _write_records(session, schema, entity, records)
     if gone:
         await _delete_records(session, entity, gone)
+
+
+async def rebuild_people(
+    session: AsyncSession, cipher: ContactCipher, people: Iterable[uuid.UUID]
+) -> None:
+    """Makes these people again, for example after a bounce report about their addresses."""
+    await session.execute(_LOCK)
+    await _rebuild(session, cipher, await _schema(session), Entity.person, people)
 
 
 async def _write_records(

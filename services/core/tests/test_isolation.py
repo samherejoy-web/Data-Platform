@@ -234,6 +234,8 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "account_settings",
         "audit_log",
         "billing_accounts",
+        "bounce_items",
+        "bounce_reports",
         "brand_versions",
         "check_service",
         "companies",
