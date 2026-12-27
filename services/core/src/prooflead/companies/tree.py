@@ -25,7 +25,8 @@ from prooflead.fields.models import Entity
 
 MAX_DEPTH = 10
 # Any fixed number. All loads, undos and changes of the tree take the same lock, so two batches
-# cannot make the same record two times. A load cleans its rows without the lock. A dry run keeps it.
+# cannot make the same record two times. A load cleans its rows without it. A dry run
+# keeps it.
 LOCK = text("SELECT pg_advisory_xact_lock(7266003)")
 
 
