@@ -2,12 +2,13 @@
 
 import uuid
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from prooflead.credits.models import Key
 from prooflead.fields.models import Entity
+from prooflead.rates.models import Count
 
 REVEAL_LIMIT = 100
 
@@ -28,7 +29,7 @@ GIVEN = frozenset({Why.charged, Why.paid_before})
 FieldKey = Annotated[str, StringConstraints(max_length=100)]
 
 
-class PriceIn(BaseModel):
+class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     entity: Entity
@@ -36,12 +37,20 @@ class PriceIn(BaseModel):
     fields: list[FieldKey] = Field(min_length=1, max_length=100)
     # Also take an email with the status Unknown, or of a domain that accepts each address.
     allow_unknown: bool = False
+
+
+class PriceIn(_Body):
+    # The price of a reveal has the same rules as the reveal: only email and phone fields. An
+    # export can have all fields, and a person without contact fields then has a price.
+    purpose: Literal["reveal", "export"] = "reveal"
     # A price does not use the key. It is here so that both requests can have the same body.
     key: Key | None = None
 
 
-class RevealIn(PriceIn):
+class RevealIn(_Body):
     key: Key
+    # The reveal is refused if its price is higher. Null: each price is good.
+    max_credits: Count | None = None
 
 
 class PriceRow(BaseModel):
@@ -60,6 +69,8 @@ class PriceOut(BaseModel):
 
 
 class Contact(BaseModel):
+    """A detail is null if there is no value, or if the account cannot use its field."""
+
     value: str
     # For an email.
     status: str | None = None

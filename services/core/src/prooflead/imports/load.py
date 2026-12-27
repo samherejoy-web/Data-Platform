@@ -152,6 +152,11 @@ def _fold(
         # This value describes the leader, so it comes only from a source with the same leader.
         same = [s for s in ordered if s.values.get(leader) == result[leader]]
         same.sort(key=lambda source: source is not winners[leader])
+        if name == f"{leader}_catch_all":
+            # A newer status without this value replaces it.
+            status = f"{leader}_status"
+            last = max((s.rank for s in same if s.values.get(status)), default=same[-1].rank)
+            same = [s for s in same if s.rank >= last]
         found = [s.values[name] for s in same if s.values.get(name) is not None]
         if found:
             result[name] = found[0]
@@ -690,6 +695,8 @@ def _prepare(
             company_keys = sorted(digest.hex() for _, digest in found[Entity.company])
             value = json.dumps([clean.person, company_keys], sort_keys=True, default=str)
             found[Entity.person].append(("same_row", cipher.digest("same_row", value)))
+        if clean.person:
+            clean.person |= clean.derived
         ready.append(
             _Ready(
                 row.number,

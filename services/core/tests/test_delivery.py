@@ -757,9 +757,7 @@ async def export(
         if total:
             key = f"{request}:{uuid.uuid4().hex}"
             charge = await credits.charge(session, "a", total, key, "user-1")
-        await delivery.save_deliveries(
-            session, "a", priced, charge, "user-1", now, request=request
-        )
+        await delivery.save_deliveries(session, "a", priced, charge, "user-1", now, request=request)
         return priced
 
 
@@ -938,11 +936,15 @@ async def test_a_new_card_during_the_wait_applies(paid: Api) -> None:
     await paid.kit.load(GOOD)
     asha = await paid.one()
     lock = text("SELECT pg_advisory_xact_lock(hashtext('credits'), hashtext('a'))")
-    waits = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+    # Other test databases on this server also have locks.
+    waits = text(
+        "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database"
+        " WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted"
+    )
     async with paid.kit.database.session(WORKER) as session:
         await session.execute(lock)
         task = asyncio.create_task(paid.reveal(asha))
-        while not await session.scalar(waits):
+        while not await session.scalar(waits):  # noqa: ASYNC110 - no event exists
             await asyncio.sleep(0.02)
         await set_card(paid.kit, email_record=3)
     assert (await task)["charged"] == 3

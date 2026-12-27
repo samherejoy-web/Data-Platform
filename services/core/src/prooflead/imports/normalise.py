@@ -76,6 +76,9 @@ class Clean:
 
     person: dict[str, object] = field(default_factory=dict, repr=False)
     company: dict[str, object] = field(default_factory=dict, repr=False)
+    # Values of the person that the key `same_row` must not contain. A file from before these
+    # values existed must find its people again.
+    derived: dict[str, object] = field(default_factory=dict, repr=False)
     keys: list[MatchKey] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
     reject: str | None = None  # no_identity or junk
@@ -529,7 +532,7 @@ class _Cleaner:
                 person[f"{key}_status"] = _EMAIL_STATUS.get(words, "Unknown")
                 if words in ("catch all", "accept all"):
                     # Risky does not say this, and a customer must select such an email.
-                    person[f"{key}_catch_all"] = True
+                    self.record.derived[f"{key}_catch_all"] = True
             if key not in person:
                 continue
             email = str(person[key]).lower()
