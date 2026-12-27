@@ -238,6 +238,7 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
         " core.account_suppressions",
         "DELETE FROM core.plan_versions WHERE created_by <> 'system'",
         "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
+        "DELETE FROM core.gate_versions WHERE created_by <> 'system'",
         "DELETE FROM core.brand_versions WHERE version <> 1",
         "UPDATE core.brand_versions SET status = 'published'",
     )

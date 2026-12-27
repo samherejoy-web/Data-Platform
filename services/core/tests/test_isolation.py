@@ -252,6 +252,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "export_rows",
         "exports",
         "field_defs",
+        "gate_versions",
         "import_batches",
         "import_parts",
         "import_rejects",

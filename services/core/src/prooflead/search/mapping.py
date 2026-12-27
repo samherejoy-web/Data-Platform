@@ -10,10 +10,13 @@ from typing import Any
 from prooflead.fields.models import Entity, FieldDef, FieldType, Storage, is_hidden
 
 # Increase this number after a change of this file. The worker then makes new indexes.
-FORMAT = 3
+FORMAT = 4
 ALIASES = {Entity.person: "people", Entity.company: "companies"}
 
 HIDDEN_FOR = "hidden_for"
+# The countries of a person, and their number. All of them must be open.
+MARKET = "market_codes"
+MARKET_SIZE = "market_size"
 
 # A longer value is not in the index as one term. The text form still finds its words.
 _TERM = 1000
@@ -91,6 +94,8 @@ def index_body(
                 "company_tree": {"type": "keyword"},
                 # The accounts whose own suppression list names the record.
                 HIDDEN_FOR: {"type": "keyword"},
+                MARKET: {"type": "keyword"},
+                MARKET_SIZE: {"type": "integer"},
                 **properties(used),
             },
         },
@@ -118,14 +123,17 @@ def document(
     contacts: Collection[str],
     tree: Sequence[str],
     hidden_for: Sequence[str] = (),
+    market: Sequence[str] = (),
 ) -> dict[str, Any]:
     """`fields` are the active fields. `contacts` has the keys of the contact fields with a value.
 
-    For a company, `record` and `company` are the same row.
+    For a company, `record` and `company` are the same row, and it has no `market`.
     """
     result: dict[str, Any] = {"id": str(record["id"]), "company_tree": list(tree)}
     if hidden_for:
         result[HIDDEN_FOR] = list(hidden_for)
+    if market:
+        result |= {MARKET: list(market), MARKET_SIZE: len(market)}
     if company is not None:
         result["company_id"] = str(company["id"])
     known = set(contacts)

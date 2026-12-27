@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control import gates
 from prooflead.control.check import hidden_for
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
@@ -79,7 +80,8 @@ async def _documents(
     """The documents of the active records that the global suppression list does not name.
 
     A record that is not in the result goes away from the index. `hidden_for` has the accounts
-    whose own list names the record, so that the totals of these accounts are correct.
+    whose own list names the record, so that the totals of these accounts are correct. A person
+    also has the market, and the search compares it with the gates of that moment.
     """
     rows = (
         await session.execute(
@@ -116,6 +118,9 @@ async def _documents(
         )
         for below, top in above:
             trees[below].add(str(top))
+    markets = {}
+    if entity == Entity.person:
+        markets = await gates.markets_of(session, cipher, records)
     result = {}
     for key, row in records.items():
         company = row if entity == Entity.company else companies.get(row["company_id"])
@@ -127,7 +132,8 @@ async def _documents(
         tree = sorted(trees[company["id"]] | {str(company["id"])}) if company else []
         used = [f for f in fields if f.entity == entity or entity == Entity.person]
         accounts = sorted(account for account in hidden[key] if account is not None)
-        result[key] = document(used, row, company, contacts, tree, accounts)
+        market = gates.codes(markets[key]) if key in markets else []
+        result[key] = document(used, row, company, contacts, tree, accounts, market)
     return result
 
 

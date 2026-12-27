@@ -11,7 +11,7 @@ import test_exports
 import test_index
 import test_load
 import test_search
-from conftest import DatabaseUrls, claims, run_as, sign
+from conftest import DatabaseUrls, run_as
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from test_delivery import EMAIL, GOOD, MOBILE
@@ -25,7 +25,6 @@ from prooflead.control import check, gates
 from prooflead.control.gates import UNKNOWN, FieldClass, gate_open, market_of
 from prooflead.control.models import Gate, Gates, GatesIn
 from prooflead.db import AccessContext, Role
-from prooflead.errors import ApiError
 from prooflead.fields.models import Entity
 from prooflead.jobs import WORKER
 
@@ -56,7 +55,7 @@ def opened(*countries: str, **more: Any) -> Gates:
 async def set_gates(kit: Kit, new: Gates) -> None:
     async with kit.database.session(STAFF) as session:
         version = (await gates.active_version(session)).id
-        body = GatesIn(gates=new, reason=REASON, version=version)
+        body = GatesIn(gates=new.model_dump(), reason=REASON, version=version)
         await gates.change(session, STAFF, body)
 
 
@@ -229,13 +228,13 @@ async def test_no_record_goes_out_without_the_gates(
             assert answer.status_code == 500, path
             assert "rows" not in answer.text
 
+    async with index.kit.database.session(WORKER) as session:
+        first = json.dumps((await gates.active_version(session)).gates)
     superuser = index.kit.urls.superuser
     off = "SET session_replication_role = replica"
     row = "INSERT INTO core.gate_versions (gates, created_by, reason) VALUES"
     await run_as(superuser, off, f"{row} ('{{\"open\": 1}}', 'staff-1', 'Not a correct form')")
     await refused()
-    async with index.kit.database.session(WORKER) as session:
-        first = json.dumps((await gates.first_version(session)).gates)
     await run_as(superuser, off, "DELETE FROM core.gate_versions")
     await refused()
     await run_as(superuser, f"{row} ('{first}', 'system', 'Start values')")

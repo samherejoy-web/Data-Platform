@@ -44,7 +44,9 @@ WAIT_HOURS = 24
 FAULT_WAIT = timedelta(minutes=30)
 _EXTENSION = "_extension"
 # These faults end the export. The account keeps what it got.
-_ENDS = frozenset({"account_suspended", "approval_needed", "daily_limit", "invalid_request"})
+_ENDS = frozenset(
+    {"account_suspended", "approval_needed", "country_refused", "daily_limit", "invalid_request"}
+)
 
 _GROUP = text(
     "SELECT position, record_id FROM core.export_rows WHERE export_id = :id AND state = 'waiting'"

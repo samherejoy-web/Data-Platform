@@ -1,6 +1,7 @@
-"""The routes of the suppression lists."""
+"""The routes of the suppression lists and of the market gates."""
 
 import re
+import uuid
 from typing import Annotated
 
 from anyio import to_thread
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.auth import require_account, require_staff, session_for
-from prooflead.control import suppression
+from prooflead.control import gates, suppression
 from prooflead.control.keys import (
     ACCOUNT_KINDS,
     GLOBAL_KINDS,
@@ -26,10 +27,14 @@ from prooflead.control.models import (
     EntryOut,
     EntryPage,
     FileAdded,
+    GatesIn,
+    GateVersionOut,
+    GateVersionPage,
     ReversalOut,
     ReversalPage,
     ReverseIn,
     SafeReason,
+    SignalsOut,
     Source,
     SuppressIn,
 )
@@ -230,3 +235,33 @@ async def find_own(
 async def remove_own(entry_id: Id, ctx: Admin, session: AdminSession) -> Response:
     await suppression.remove_own(session, ctx, str(ctx.account_id), entry_id)
     return Response(status_code=204)
+
+
+# The market gates
+
+
+@router.get("/admin/gates")
+async def read_gates(
+    ctx: Staff, session: StaffSession, before: Before = None, limit: Limit = 50
+) -> GateVersionPage:
+    rows = await gates.list_versions(session, before, limit + 1)
+    more = len(rows) > limit
+    return GateVersionPage(
+        rows=[GateVersionOut.model_validate(row) for row in rows[:limit]],
+        next_before=rows[limit - 1].id if more else None,
+    )
+
+
+@router.post("/admin/gates", status_code=201)
+async def change_gates(
+    body: GatesIn, ctx: Compliance, session: ComplianceSession
+) -> GateVersionOut:
+    return GateVersionOut.model_validate(await gates.change(session, ctx, body))
+
+
+@router.get("/admin/gates/people/{person_id}")
+async def read_signals(
+    person_id: uuid.UUID, ctx: Staff, cipher: Cipher, session: StaffSession
+) -> SignalsOut:
+    found, plans = await gates.signals_for_staff(session, cipher, person_id)
+    return SignalsOut(**found.model_dump(), open_plans=plans)

@@ -229,7 +229,7 @@ async def test_a_record_without_a_source_stays_out(index: Index, api: Api) -> No
 async def test_the_check_needs_an_account(kit: Kit) -> None:
     async with kit.database.session(WORKER) as session:
         with pytest.raises(ValueError, match="account"):
-            await check.allowed(session, "", Entity.person, [uuid.uuid4()])
+            await check.allowed(session, kit.cipher, "", Entity.person, [uuid.uuid4()])
 
 
 # The price, the reveal and the export
