@@ -23,6 +23,7 @@ from typing import Any, Literal, NamedTuple
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control import check
 from prooflead.credits import service as credits
 from prooflead.crypto import ContactCipher
 from prooflead.db import StaffRole
@@ -240,9 +241,13 @@ def _record(
 
 
 async def read_records(
-    session: AsyncSession, cipher: ContactCipher, entity: Entity, ids: Sequence[uuid.UUID]
+    session: AsyncSession,
+    cipher: ContactCipher,
+    account: str,
+    entity: Entity,
+    ids: Sequence[uuid.UUID],
 ) -> list[Record]:
-    """The records that a customer can get, in the order of the IDs.
+    """The records that this account can get now, in the order of the IDs.
 
     A record that became a part of a different record gives that record.
     """
@@ -251,11 +256,11 @@ async def read_records(
         requested: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
         for one in dict.fromkeys(ids):
             requested[roots[one]].append(one)
-        rows = await search.visible(session, entity, list(requested))
+        rows = await check.allowed(session, account, entity, list(requested))
         companies: Mapping[uuid.UUID, Mapping[str, Any]] = {}
         if entity == Entity.person:
             wanted = {row["company_id"] for row in rows.values() if row["company_id"]}
-            companies = await search.visible(session, Entity.company, list(wanted))
+            companies = await check.allowed(session, account, Entity.company, list(wanted))
         members = await members_of(session, [*rows, *companies])
     firms = {key: _record(cipher, Entity.company, row, []) for key, row in companies.items()}
     records = [

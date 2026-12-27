@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control import check
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database
 from prooflead.errors import ApiError
@@ -26,6 +27,7 @@ from prooflead.plans.service import active_catalog, active_plan, plan_at_least
 from prooflead.search.client import SearchClient, SearchRefused
 from prooflead.search.copy import active_fields, alias
 from prooflead.search.filters import Group, Op, Rule, can_filter, operators, problems
+from prooflead.search.mapping import HIDDEN_FOR
 from prooflead.search.query import MATCHED, to_query
 
 RESULT_LIMIT = 10_000
@@ -40,7 +42,6 @@ _DEFAULT_SORT = {
     Entity.person: (("seniority_rank", False), ("full_name", False)),
     Entity.company: (("employee_count", True), ("company_name", False)),
 }
-_TABLES = {Entity.person: "people", Entity.company: "companies"}
 
 FieldKey = Annotated[str, StringConstraints(max_length=100)]
 
@@ -166,24 +167,6 @@ def mask(kind: str, value: str) -> str:
         return HIDDEN
 
 
-async def visible(
-    session: AsyncSession, entity: Entity, ids: Sequence[uuid.UUID]
-) -> dict[uuid.UUID, Mapping[str, Any]]:
-    """The records that a customer can get. Release 5 adds the suppression list here.
-
-    The search, the reveal and the export all use this check. The session needs staff rights.
-    An error here must stop the request, so no caller can catch it.
-    """
-    rows = await session.execute(
-        text(
-            f"SELECT * FROM core.{_TABLES[entity]}"  # noqa: S608 - a fixed name
-            " WHERE id = ANY(CAST(:ids AS uuid[])) AND status = 'active'"
-        ),
-        {"ids": list(ids)},
-    )
-    return {row["id"]: dict(row) for row in rows.mappings()}
-
-
 class Snapshot(NamedTuple):
     made: int
     name: str
@@ -271,7 +254,7 @@ class Search:
         given = self._open(body.cursor) if body.cursor else None
         snapshot = given or await self._snapshots.get(self._entity)
         query = {
-            "query": to_query(body.filters, self._fields),
+            "query": self._query(body.filters),
             "sort": self._sort(body.sort),
             "from": (body.page - 1) * body.size,
             "size": body.size,
@@ -295,6 +278,14 @@ class Search:
             exact=found["total"]["relation"] == "eq",
             cursor=self._seal(snapshot),
         )
+
+    def _query(self, filters: Group) -> dict[str, Any]:
+        """The filters, without the records that the list of the account names.
+
+        So the rows, the totals and the counts all leave out the same records.
+        """
+        mine = {"term": {HIDDEN_FOR: str(self._ctx.account_id)}}
+        return {"bool": {"filter": [to_query(filters, self._fields)], "must_not": [mine]}}
 
     async def _hits(self, query: dict[str, Any], snapshot: Snapshot) -> dict[str, Any]:
         body = query | {"pit": {"id": snapshot.name, "keep_alive": SNAPSHOT_LIFE}}
@@ -329,17 +320,18 @@ class Search:
         self, hits: Sequence[dict[str, Any]], columns: Sequence[str]
     ) -> list[SearchRow]:
         ids = [uuid.UUID(hit["_id"]) for hit in hits]
+        account = str(self._ctx.account_id or "")
         async with self._database.session(WORKER) as session:
-            records = await visible(session, self._entity, ids)
+            records = await check.allowed(session, account, self._entity, ids)
             companies: dict[uuid.UUID, Mapping[str, Any]] = {}
             if self._entity == Entity.person:
                 wanted = {row["company_id"] for row in records.values() if row["company_id"]}
-                companies = await visible(session, Entity.company, list(wanted))
+                companies = await check.allowed(session, account, Entity.company, list(wanted))
         rows = []
         for hit, key in zip(hits, ids, strict=True):
             record = records.get(key)
             if record is None:
-                continue  # Somebody removed it after the snapshot.
+                continue  # Somebody removed or suppressed it after the snapshot.
             company = record if self._entity == Entity.company else None
             company = company or companies.get(record.get("company_id") or uuid.UUID(int=0))
             rows.append(
@@ -407,7 +399,7 @@ class Search:
         """The exact number of records."""
         self._check(body.filters)
         index = alias(self._client, self._entity)
-        query = {"query": to_query(body.filters, self._fields)}
+        query = {"query": self._query(body.filters)}
         return int((await self._client.request("POST", f"/{index}/_count", query))["count"])
 
     async def counts(self, body: CountsBody) -> dict[str, list[ValueCount]]:
@@ -452,7 +444,7 @@ class Search:
             if item.starts_with:
                 terms["include"] = _literal(_folded(item.starts_with)) + ".*"
         return {
-            "filter": to_query(_without(filters, item.field), self._fields),
+            "filter": self._query(_without(filters, item.field)),
             "aggs": {"values": values},
         }
 

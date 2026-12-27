@@ -10,12 +10,13 @@ import dns.asyncresolver
 
 from prooflead.checks.mx import MailProviders
 from prooflead.config import Settings
+from prooflead.control import suppression
 from prooflead.credits.changes import run_due
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.fields.models import Entity
 from prooflead.imports import service
-from prooflead.imports.load import run_batch, undo_batch
+from prooflead.imports.load import fill_hashes, run_batch, undo_batch
 from prooflead.imports.models import Status
 from prooflead.jobs import WORKER, Handler, Job, Queue, enqueue
 from prooflead.logging import configure_logging
@@ -116,6 +117,21 @@ async def copy_records(database: Database, search: SearchClient, cipher: Contact
             await asyncio.sleep(IDLE_SECONDS)
 
 
+async def keep_suppression(database: Database, cipher: ContactCipher) -> None:
+    """Moves the records of new and ended suppression entries, and ends due entries."""
+    while True:
+        try:
+            found = await fill_hashes(database, cipher)
+            found += await suppression.match_new(database)
+            await suppression.apply_due(database)
+        except Exception as error:
+            log.error("suppression work failed", extra={"error": type(error).__name__})
+            await asyncio.sleep(FAULT_SECONDS)
+            continue
+        if not found:
+            await asyncio.sleep(IDLE_SECONDS)
+
+
 async def settle_credits(database: Database) -> None:
     """Ends old credits, and applies the credit changes that waited 24 hours."""
     while True:
@@ -179,6 +195,7 @@ async def main() -> None:
     jobs = [
         work(make_queue(database, S3Storage(settings), cipher, search)),
         find_providers(mail),
+        keep_suppression(database, cipher),
         settle_credits(database),
         settle_payments(database, payments),
     ]

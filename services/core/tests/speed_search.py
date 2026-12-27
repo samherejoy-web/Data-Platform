@@ -30,7 +30,7 @@ def _pick(values: list[str], number: str) -> str:
     return f"(ARRAY[{listed}])[1 + (hashtext({number}::text) & 1048575) % {len(values)}]"
 
 
-def _record_rows() -> tuple[str, str]:
+def _record_rows() -> tuple[str, ...]:
     companies = max(PEOPLE // 10, 1)
     company_id = "md5('company' || {0})::uuid"
     return (
@@ -44,6 +44,12 @@ def _record_rows() -> tuple[str, str]:
         " 'First' || n % 5000, 'Last' || n, 'First' || n % 5000 || ' Last' || n,"
         f" {_pick(TITLES, 'n')}, 1 + n % 9, {_pick(CITIES, 'n * 31')}"
         f" FROM generate_series(1, {PEOPLE}) n",
+        *(
+            # The check refuses a record without a source.
+            "INSERT INTO core.record_sources (record_id, batch_id, entity, priority, fields, keys,"  # noqa: S608
+            f" hashes) SELECT id, id, '{entity}', 1, '{{}}', '[]', '{{}}' FROM core.{table}"
+            for entity, table in (("company", "companies"), ("person", "people"))
+        ),
     )
 
 

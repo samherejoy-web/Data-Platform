@@ -22,6 +22,8 @@ from anyio import to_thread
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control.entries import find_entries, queue_records, source_hashes
+from prooflead.control.keys import MATCH_KINDS, record_hashes
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldStatus
@@ -464,6 +466,8 @@ class _Source:
 
     rows: list[_Values] = field(default_factory=list)
     keys: set[Key] = field(default_factory=set)
+    # All hashes that a suppression entry can name, also those of values that did not win.
+    hashes: set[bytes] = field(default_factory=set)
 
 
 async def _save_sources(
@@ -479,7 +483,7 @@ async def _save_sources(
         return
     rows = await session.execute(
         text(
-            "SELECT record_id, fields, contacts, keys, company_id FROM core.record_sources"
+            "SELECT record_id, fields, contacts, keys, hashes, company_id FROM core.record_sources"
             " WHERE batch_id = :batch AND record_id = ANY(CAST(:ids AS uuid[]))"
         ),
         {"batch": batch.id, "ids": list(sources)},
@@ -488,6 +492,7 @@ async def _save_sources(
         source = sources[row.record_id]
         source.rows.insert(0, _Values(row.fields | _open(cipher, row.contacts), row.company_id))
         source.keys |= {(kind, bytes.fromhex(digest)) for kind, digest in row.keys}
+        source.hashes |= _stored_hashes(cipher, row)
     values = []
     for record, source in sources.items():
         fields, company = _fold(source.rows, schema.contacts)
@@ -503,18 +508,66 @@ async def _save_sources(
                 "contacts": _seal(cipher, contacts),
                 "keys": json.dumps([[kind, digest.hex()] for kind, digest in sorted(source.keys)]),
                 "company": company,
+                "hashes": sorted(source.hashes),
             }
         )
     await session.execute(
         text(
             "INSERT INTO core.record_sources (record_id, batch_id, entity, source_date, priority,"
-            " fields, contacts, keys, company_id) VALUES (:record, :batch, :entity, :date,"
-            " :priority, CAST(:fields AS jsonb), :contacts, CAST(:keys AS jsonb), :company)"
+            " fields, contacts, keys, company_id, hashes) VALUES (:record, :batch, :entity, :date,"
+            " :priority, CAST(:fields AS jsonb), :contacts, CAST(:keys AS jsonb), :company,"
+            " CAST(:hashes AS bytea[]))"
             " ON CONFLICT (record_id, batch_id) DO UPDATE SET fields = excluded.fields,"
-            " contacts = excluded.contacts, keys = excluded.keys, company_id = excluded.company_id"
+            " contacts = excluded.contacts, keys = excluded.keys, company_id = excluded.company_id,"
+            " hashes = excluded.hashes"
         ),
         values,
     )
+
+
+def _stored_hashes(cipher: ContactCipher, row: Any) -> set[bytes]:
+    """The hashes of a source. A source from before the suppression lists has none stored."""
+    if row.hashes is not None:
+        return set(row.hashes)
+    contacts = map(str, _open(cipher, row.contacts).values())
+    keys = {bytes.fromhex(digest) for kind, digest in row.keys if kind in MATCH_KINDS}
+    return keys | record_hashes(cipher, contacts)
+
+
+async def fill_hashes(database: Database, cipher: ContactCipher, limit: int = 1000) -> int:
+    """Calculates the hashes of sources from before the suppression lists."""
+    async with database.session(WORKER) as session:
+        rows = (
+            await session.execute(
+                text(
+                    "SELECT record_id, batch_id, entity, contacts, keys, hashes"
+                    " FROM core.record_sources WHERE hashes IS NULL"
+                    " LIMIT :limit FOR UPDATE SKIP LOCKED"
+                ),
+                {"limit": limit},
+            )
+        ).all()
+        if not rows:
+            return 0
+        await session.execute(
+            text(
+                "UPDATE core.record_sources SET hashes = CAST(:hashes AS bytea[])"
+                " WHERE record_id = :record AND batch_id = :batch"
+            ),
+            [
+                {
+                    "record": row.record_id,
+                    "batch": row.batch_id,
+                    "hashes": sorted(_stored_hashes(cipher, row)),
+                }
+                for row in rows
+            ],
+        )
+        # The check refused these records until now, so the index does not have them.
+        for entity in Entity:
+            mine = [row.record_id for row in rows if row.entity == entity]
+            await queue_records(session, entity, (await roots_of(session, mine)).values())
+    return len(rows)
 
 
 def _seal(cipher: ContactCipher, contacts: dict[str, Any]) -> bytes | None:
@@ -587,6 +640,8 @@ async def _rebuild(
             continue
         for member in group:
             sources = everything if member == root else found[member]
+            # The sources of a suppressed person have only hashes. Such a person is never active.
+            empty = entity == Entity.person and not any(s.values for s in everything)
             columns = schema.columns[entity]
             values, company = _fold(sources, frozenset(contacts))
             hidden = {n: values.pop(n) for n in list(values) if n in contacts}
@@ -604,7 +659,7 @@ async def _rebuild(
                 record
                 | {
                     "id": str(member),
-                    "status": "active" if member == root else "merged",
+                    "status": "merged" if member != root else "removed" if empty else "active",
                     "merged_into": None if member == root else str(root),
                     "attributes": values,
                     # The text form of bytea, because the row goes to the database as JSON.
@@ -665,6 +720,16 @@ class _Ready:
     quarantine: str | None = None
     person_keys: list[Key] = field(default_factory=list)
     company_keys: list[Key] = field(default_factory=list)
+    # The hashes for the suppression lists.
+    person_hashes: set[bytes] = field(default_factory=set)
+    company_hashes: set[bytes] = field(default_factory=set)
+
+
+def _hashes(
+    cipher: ContactCipher, schema: _Schema, values: dict[str, object], keys: Iterable[Key]
+) -> set[bytes]:
+    contacts = [str(value) for name, value in values.items() if name in schema.contacts and value]
+    return record_hashes(cipher, contacts) | {d for kind, d in keys if kind in MATCH_KINDS}
 
 
 def _prepare(
@@ -703,6 +768,8 @@ def _prepare(
                 clean,
                 person_keys=list(dict.fromkeys(found[Entity.person])),
                 company_keys=list(dict.fromkeys(found[Entity.company])),
+                person_hashes=_hashes(cipher, schema, clean.person, found[Entity.person]),
+                company_hashes=_hashes(cipher, schema, clean.company, found[Entity.company]),
             )
         )
     return ready
@@ -753,7 +820,8 @@ async def write_chunk(
     no_company = (None, None)
     await _save_values(
         session, cipher, schema, batch, Entity.company, chosen,
-        [(row.company_keys, clean.company, None) for row, clean in with_company],
+        [(row.company_keys, row.company_hashes, clean.company, None)
+         for row, clean in with_company],
     )  # fmt: skip
     with_person = [(row, clean) for row, clean in good if clean.person]
     people = [
@@ -766,7 +834,7 @@ async def write_chunk(
         session, cipher, schema, batch, Entity.person, decided,
         [
             ([*item.keys, (_SOFT, item.soft)] if item.soft else item.keys,
-             clean.person, companies.get(row.number, no_company)[1])
+             row.person_hashes, clean.person, companies.get(row.number, no_company)[1])
             for item, (row, clean) in zip(people, with_person, strict=True)
         ],
     )  # fmt: skip
@@ -792,16 +860,18 @@ async def _save_values(
     batch: Batch,
     entity: Entity,
     decision: _Decision,
-    rows: Sequence[tuple[list[Key], dict[str, object], uuid.UUID | None]],
+    rows: Sequence[tuple[list[Key], set[bytes], dict[str, object], uuid.UUID | None]],
 ) -> None:
     sources: dict[uuid.UUID, _Source] = defaultdict(_Source)
-    for member, (keys, values, company) in zip(decision.members, rows, strict=True):
+    for member, (keys, hashes, values, company) in zip(decision.members, rows, strict=True):
         plain = {name: _plain(value) for name, value in values.items() if value is not None}
         plain |= {name: str(plain[name]) for name in schema.contacts & plain.keys()}
         sources[member].rows.append(_Values(plain, company))
         sources[member].keys.update(keys)
-    await _save_sources(session, cipher, schema, batch, entity, sources)
+        sources[member].hashes.update(hashes)
     losers = [merge.loser for merge in decision.merges]
+    listed = await _hide(session, entity, sources, losers)
+    await _save_sources(session, cipher, schema, batch, entity, sources)
     await _rebuild(session, cipher, schema, entity, [*sources, *losers])
     if entity == Entity.company and losers:
         # The company of a person is always a visible one, so one statement is sufficient.
@@ -814,6 +884,38 @@ async def _save_values(
             ),
             {"losers": list(roots), "winners": list(roots.values())},
         )
+    await queue_records(session, entity, listed)
+
+
+async def _hide(
+    session: AsyncSession,
+    entity: Entity,
+    sources: dict[uuid.UUID, _Source],
+    losers: Sequence[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Removes the new values of each person that the global suppression list names.
+
+    Only the hashes stay, so that a later file finds the same person. One entry is for the full
+    merged person. The result is each record that a list names, also the list of an account. The
+    index must read them again, because a hash can be new when no visible value changed.
+    """
+    roots = await roots_of(session, [*sources, *losers])
+    groups = await members_of(session, roots.values())
+    stored = await source_hashes(session, (one for group in groups.values() for one in group))
+    hashes: dict[uuid.UUID, set[bytes]] = defaultdict(set)
+    for root, members in groups.items():
+        for member in members:
+            hashes[root] |= stored.get(member) or set()
+            if member in sources:
+                hashes[root] |= sources[member].hashes
+    entries = await find_entries(session, set().union(*hashes.values()))
+    hits = {root: {hit for one in mine for hit in entries.get(one, ())}
+            for root, mine in hashes.items()}  # fmt: skip
+    if entity == Entity.person:
+        for member, source in sources.items():
+            if any(hit.account is None for hit in hits[roots[member]]):
+                source.rows = [_Values({})]
+    return {root for root, found in hits.items() if found}
 
 
 async def _rebuild_people_of(
@@ -1036,6 +1138,9 @@ async def _undo_merges(
             }
             after = await _group_again(session, entity, batch_id, before)
             await _rebuild(session, cipher, schema, entity, before)
+            stored = await source_hashes(session, before)
+            listed = set().union(*(mine or () for mine in stored.values()))
+            await _queue_listed(session, entity, dict.fromkeys(set(after.values()), listed))
             if entity == Entity.company:
                 moved = [member for member, root in before.items() if after[member] != root]
                 await _rebuild_people_of(session, cipher, schema, moved)
@@ -1097,6 +1202,16 @@ async def _group_again(
     return {member: root(member) for member in before}
 
 
+async def _queue_listed(
+    session: AsyncSession, entity: Entity, hashes: dict[uuid.UUID, set[bytes]]
+) -> None:
+    """After an undo, a list can name fewer records, and no visible value changed."""
+    entries = await find_entries(session, set().union(*hashes.values()))
+    listed = [record for record, mine in hashes.items() if mine & entries.keys()]
+    if listed:
+        await queue_records(session, entity, (await roots_of(session, listed)).values())
+
+
 async def _undo_sources(
     database: Database,
     cipher: ContactCipher,
@@ -1107,16 +1222,17 @@ async def _undo_sources(
     async with database.session(WORKER) as session:
         await session.execute(_LOCK)
         values: dict[str, Any] = {"batch": batch_id, "entity": str(entity), "limit": UNDO_RECORDS}
-        ids = (
-            await session.scalars(
+        gone = (
+            await session.execute(
                 text(
                     "DELETE FROM core.record_sources WHERE batch_id = :batch AND record_id IN"
                     " (SELECT record_id FROM core.record_sources WHERE batch_id = :batch"
-                    " AND entity = :entity LIMIT :limit) RETURNING record_id"
+                    " AND entity = :entity LIMIT :limit) RETURNING record_id, hashes"
                 ),
                 values,
             )
         ).all()
+        ids = [row.record_id for row in gone]
         if not ids:
             return 0
         await session.execute(
@@ -1124,10 +1240,12 @@ async def _undo_sources(
                 "DELETE FROM core.record_keys WHERE batch_id = :batch"
                 " AND record_id = ANY(CAST(:ids AS uuid[]))"
             ),
-            {"batch": batch_id, "ids": list(ids)},
+            {"batch": batch_id, "ids": ids},
         )
         await _restore_keys(session, ids)
         await _rebuild(session, cipher, schema, entity, ids)
+        hashes = {row.record_id: set(row.hashes or ()) for row in gone}
+        await _queue_listed(session, entity, hashes)
     return len(ids)
 
 

@@ -19,6 +19,7 @@ from test_load import ASHA
 
 from prooflead.app import create_app
 from prooflead.config import Settings
+from prooflead.control import check
 from prooflead.db import Database
 from prooflead.fields.models import Entity
 from prooflead.search import routes, service
@@ -315,7 +316,7 @@ async def test_a_fault_of_the_last_check_gives_no_rows(
     async def broken(*args: Any) -> Any:
         raise ConnectionError
 
-    monkeypatch.setattr(service, "visible", broken)
+    monkeypatch.setattr(check, "allowed", broken)
     answer = await api.call("POST", URL, {})
     assert answer.status_code == 500
     assert "rows" not in answer.text

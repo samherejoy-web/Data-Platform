@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control.check import hidden_for
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.fields.models import Entity, FieldDef, FieldStatus, Storage
@@ -75,7 +76,11 @@ async def _documents(
     entity: Entity,
     ids: Iterable[uuid.UUID],
 ) -> dict[uuid.UUID, dict[str, Any]]:
-    """The documents of the active records. A record that is not in the result is not active."""
+    """The documents of the active records that the global suppression list does not name.
+
+    A record that is not in the result goes away from the index. `hidden_for` has the accounts
+    whose own list names the record, so that the totals of these accounts are correct.
+    """
     rows = (
         await session.execute(
             text(
@@ -85,7 +90,9 @@ async def _documents(
             {"ids": list(ids)},
         )
     ).mappings()
-    records: dict[uuid.UUID, Mapping[str, Any]] = {row["id"]: dict(row) for row in rows}
+    active: dict[uuid.UUID, Mapping[str, Any]] = {row["id"]: dict(row) for row in rows}
+    hidden = await hidden_for(session, entity, active)
+    records = {key: row for key, row in active.items() if None not in hidden[key]}
     companies: dict[uuid.UUID, Mapping[str, Any]] = {}
     if entity == Entity.company:
         companies = dict(records)
@@ -94,7 +101,10 @@ async def _documents(
             text("SELECT * FROM core.companies WHERE id = ANY(CAST(:ids AS uuid[]))"),
             {"ids": list(wanted)},
         )
-        companies = {row["id"]: dict(row) for row in found.mappings()}
+        firms = {row["id"]: dict(row) for row in found.mappings()}
+        # The search does not show such a company, so its people also do not have it here.
+        closed = await hidden_for(session, Entity.company, firms)
+        companies = {key: row for key, row in firms.items() if None not in closed[key]}
     trees: dict[uuid.UUID, set[str]] = defaultdict(set)
     if companies:
         above = await session.execute(
@@ -116,7 +126,8 @@ async def _documents(
                 contacts |= {name for name, value in opened.items() if value}
         tree = sorted(trees[company["id"]] | {str(company["id"])}) if company else []
         used = [f for f in fields if f.entity == entity or entity == Entity.person]
-        result[key] = document(used, row, company, contacts, tree)
+        accounts = sorted(account for account in hidden[key] if account is not None)
+        result[key] = document(used, row, company, contacts, tree, accounts)
     return result
 
 

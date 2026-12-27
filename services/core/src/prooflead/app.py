@@ -16,6 +16,7 @@ from prooflead import audit_routes
 from prooflead.auth import TokenMiddleware
 from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
+from prooflead.control import routes as control
 from prooflead.credits import routes as credits
 from prooflead.db import Database
 from prooflead.delivery import routes as delivery
@@ -119,6 +120,7 @@ def create_app(
     app.include_router(plans.router)
     app.include_router(credits.router)
     app.include_router(delivery.router)
+    app.include_router(control.router)
     app.include_router(payments.router)
     app.include_router(imports.router)
     app.include_router(search.router)

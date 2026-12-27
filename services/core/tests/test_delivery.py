@@ -19,6 +19,7 @@ from test_load import ASHA, Kit
 
 from prooflead.app import create_app
 from prooflead.config import Settings
+from prooflead.control import check
 from prooflead.credits import service as credits
 from prooflead.db import AccessContext, Role
 from prooflead.delivery import service as delivery
@@ -28,7 +29,6 @@ from prooflead.jobs import WORKER
 from prooflead.logging import configure_logging
 from prooflead.rates.models import DEFAULT_CARD, RateCard
 from prooflead.rates.service import active
-from prooflead.search import service as search
 
 kit = test_load.kit
 clock = test_credits.clock
@@ -681,7 +681,7 @@ async def test_the_shared_check_stops_a_suppressed_record(
     async def nothing(*args: Any) -> dict[Any, Any]:
         return {}
 
-    monkeypatch.setattr(search, "visible", nothing)
+    monkeypatch.setattr(check, "allowed", nothing)
     # Also in the answer of an earlier request.
     assert (await api.post("/v1/reveal", body)).json()["rows"] == []
     assert (await api.reveal(asha))["rows"] == []
@@ -745,7 +745,7 @@ async def export(
     async with api.kit.database.session(ctx) as session:
         now = await credits.lock_account(session, "a")
         fields = await delivery.chosen_fields(session, "a", entity, keys)
-        records = await delivery.read_records(session, api.kit.cipher, entity, group)
+        records = await delivery.read_records(session, api.kit.cipher, "a", entity, group)
         if checks is not None:
             delivery.use_checks(records, checks)
         priced = await delivery.price_records(
@@ -823,7 +823,7 @@ async def test_an_export_uses_a_check_only_for_the_same_address(paid: Api) -> No
     ctx = AccessContext("user-1", "a", Role.member, None, False)
     async with paid.kit.database.session(ctx) as session:
         fields = await delivery.chosen_fields(session, "a", Entity.person, [EMAIL])
-        records = await delivery.read_records(session, paid.kit.cipher, Entity.person, ids)
+        records = await delivery.read_records(session, paid.kit.cipher, "a", Entity.person, ids)
     wanted = delivery.addresses(records, fields)
     assert sorted(wanted.values()) == ["asha.rao@acme.example", "meera@acme.example"]
     good = delivery.EmailState("deliverable", False, "2026-12-26")
@@ -959,11 +959,11 @@ async def test_the_rights_for_records_end_after_the_read(api: Api) -> None:
     ctx = AccessContext("user-1", "a", Role.member, None, False)
     count = text("SELECT count(*) FROM core.people")
     async with api.kit.database.session(ctx) as session:
-        [record] = await delivery.read_records(session, api.kit.cipher, Entity.person, [asha])
+        [record] = await delivery.read_records(session, api.kit.cipher, "a", Entity.person, [asha])
         assert await session.scalar(count) == 0
         assert "asha.rao" not in repr(record)
     async with api.kit.database.session(WORKER) as session:
-        await delivery.read_records(session, api.kit.cipher, Entity.person, [asha])
+        await delivery.read_records(session, api.kit.cipher, "a", Entity.person, [asha])
         assert await session.scalar(count) == 1
 
 

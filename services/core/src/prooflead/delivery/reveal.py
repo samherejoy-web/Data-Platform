@@ -71,7 +71,7 @@ async def price(
     export = body.purpose == "export"
     if not export:
         _need_contacts(body, fields)
-    records = await service.read_records(session, cipher, body.entity, body.ids)
+    records = await service.read_records(session, cipher, account, body.entity, body.ids)
     now = await credits.clock(session)
     card = await _card(session, account, now)
     priced = await service.price_records(
@@ -96,14 +96,14 @@ async def reveal(
         if old.request_hash != digest:
             raise credits.key_reused()
         ids = [uuid.UUID(row["id"]) for row in old.rows]
-        records = await service.read_records(session, cipher, body.entity, ids)
+        records = await service.read_records(session, cipher, account, body.entity, ids)
         allowed = await service.allowed_fields(session, account, body.entity)
         rows = _rows(old.rows, records, allowed)
         return RevealOut(rows=rows, charged=old.charged, balance=old.balance)
 
     fields = await service.chosen_fields(session, account, body.entity, body.fields)
     _need_contacts(body, fields)
-    records = await service.read_records(session, cipher, body.entity, body.ids)
+    records = await service.read_records(session, cipher, account, body.entity, body.ids)
     card = await _card(session, account, now)
     priced = await service.price_records(
         session, account, records, fields, card, allow_unknown=body.allow_unknown, now=now

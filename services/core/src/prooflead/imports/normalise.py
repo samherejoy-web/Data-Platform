@@ -273,6 +273,12 @@ def _email(text: str) -> tuple[str | None, bool]:
     return f"{local}@{domain}", any("@" in part for part in rest)
 
 
+def email_address(text: str) -> str | None:
+    """One address in lower-case letters, or None. This is the form of the match key."""
+    email, more = _email(text.strip()[:500])
+    return None if email is None or more else email.lower()
+
+
 def _is_junk_email(email: str) -> bool:
     local, _, domain = email.lower().partition("@")
     label = domain.partition(".")[0]
@@ -349,6 +355,12 @@ def parse_phone(raw: str, country: str | None) -> Phone | None:
     return _phone(raw, country_code(country))[0]
 
 
+def phone_parts(e164: str) -> tuple[str, str]:
+    """The country code and the national number."""
+    code = str(phonenumbers.parse(e164).country_code)
+    return code, e164[1 + len(code) :]
+
+
 # Web addresses
 
 _LINKEDIN = re.compile(
@@ -394,6 +406,12 @@ def _site_domain(url: str) -> str | None:
 def _is_shared_site(domain: str) -> bool:
     parts = domain.split(".")
     return any(".".join(parts[start:]) in _SHARED_SITES for start in range(len(parts) - 1))
+
+
+def own_domain(text: str) -> str | None:
+    """The domain of a company. None for a site or a mail service that many people share."""
+    domain = _site_domain(text.strip().removeprefix("@"))
+    return None if domain is None or _is_shared_site(domain) else domain
 
 
 # Companies

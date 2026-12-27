@@ -232,6 +232,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
 
     assert asyncio.run(scalars(urls.superuser, tables)) == [
         "account_settings",
+        "account_suppressions",
         "audit_log",
         "billing_accounts",
         "brand_versions",
@@ -271,4 +272,6 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "reveals",
         "review_pairs",
         "saved_views",
+        "suppression_reversals",
+        "suppressions",
     ]
