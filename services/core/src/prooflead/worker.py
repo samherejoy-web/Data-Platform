@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 import dns.asyncresolver
 
+from prooflead.bounces import service as bounces
 from prooflead.checks.mx import MailProviders
 from prooflead.config import Settings
 from prooflead.credits.changes import run_due
@@ -88,6 +89,21 @@ def make_queue(
             await service.fail(database, _batch(job), "internal_error", STEPS[job.kind])
 
     return Queue(database, handlers(database, storage, cipher, search), gave_up=gave_up)
+
+
+def make_bounce_queue(database: Database, cipher: ContactCipher) -> Queue:
+    """A queue of its own, because an import can need hours."""
+
+    async def process(job: Job) -> None:
+        def moved() -> None:
+            job.moved = True
+
+        await bounces.process(database, cipher, uuid.UUID(job.payload["report"]), moved)
+
+    async def gave_up(job: Job) -> None:
+        await bounces.fail(database, uuid.UUID(job.payload["report"]), "internal_error")
+
+    return Queue(database, {bounces.PROCESS: process}, gave_up=gave_up)
 
 
 async def queue_rebuilds(database: Database, search: SearchClient) -> None:
@@ -178,6 +194,7 @@ async def main() -> None:
     mail = MailProviders(database, dns.asyncresolver.Resolver())
     jobs = [
         work(make_queue(database, S3Storage(settings), cipher, search)),
+        work(make_bounce_queue(database, cipher)),
         find_providers(mail),
         settle_credits(database),
         settle_payments(database, payments),
