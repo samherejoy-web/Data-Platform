@@ -59,7 +59,9 @@ const Ask = ({ recaptchaSiteKey, onDone }: Props) => {
           onChange={setRecaptchaToken}
           siteKey={recaptchaSiteKey}
         />
-        <SubmitButton busy={formik.isSubmitting}>{t('opt-out-ask')}</SubmitButton>
+        <SubmitButton busy={formik.isSubmitting}>
+          {t('opt-out-ask')}
+        </SubmitButton>
       </Form>
     </Card>
   );
@@ -100,7 +102,7 @@ const OptOut: NextPageWithLayout<
     <>
       {/* The region is there from the start, so a screen reader reads the new text. */}
       <p role="status">
-        {done && t(token ? 'opt-out-done' : 'opt-out-sent')}
+        {done && (token ? t('opt-out-done') : t('opt-out-sent'))}
       </p>
       {!done && token && <Confirm token={token} onDone={onDone} />}
       {!done && !token && (

@@ -25,22 +25,19 @@ it.each([
   '/invitations/x',
   '/api/x',
   '/opt-out',
-])(
-  'sends the security headers on %s',
-  async (path) => {
-    const site = await load();
-    const { headers } = await site.get(path);
-    site.restore();
-    const policy = headers.get('content-security-policy');
-    expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).not.toContain('unsafe-eval');
-    expect(policy).not.toContain('google');
-    expect(policy).not.toContain('gstatic');
-    expect(headers.get('referrer-policy')).toBe(
-      'strict-origin-when-cross-origin'
-    );
-  }
-);
+])('sends the security headers on %s', async (path) => {
+  const site = await load();
+  const { headers } = await site.get(path);
+  site.restore();
+  const policy = headers.get('content-security-policy');
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(policy).not.toContain('unsafe-eval');
+  expect(policy).not.toContain('google');
+  expect(policy).not.toContain('gstatic');
+  expect(headers.get('referrer-policy')).toBe(
+    'strict-origin-when-cross-origin'
+  );
+});
 
 it('permits only the script files of our own server', async () => {
   const site = await load();

@@ -52,8 +52,14 @@ The proxy gets a TLS certificate at the first start. This fails if the DNS recor
    0 2 * * * cd /opt/prooflead && make prod-backup >> /var/log/prooflead-backup.log 2>&1
    ```
 
-2. Copy each backup to encrypted storage that is not on this server.
-3. Delete old backups, because the script does not delete them.
+2. Add an hourly job for the suppression lists. They have the persons who opted out:
+
+   ```
+   15 * * * * cd /opt/prooflead && sh scripts/suppression-export.sh >> /var/log/prooflead-backup.log 2>&1
+   ```
+
+3. Copy each backup and `backups/suppression.jsonl` to encrypted storage that is not on this server.
+4. Delete old backups, because the script does not delete them.
 
 A folder name that ends with `.part` is an incomplete backup.
 
@@ -64,6 +70,14 @@ sh scripts/restore.sh backups/FOLDER replace-all-data
 ```
 
 The restore needs the `.env.production` file from the time of the backup.
+
+The restore also adds the suppression entries that are newer than the backup. It reads them from the database that it replaces. If that database is lost, give the newest file:
+
+```sh
+sh scripts/restore.sh backups/FOLDER replace-all-data backups/suppression.jsonl
+```
+
+If the lists cannot come back, the app stays down. Only if no newer list exists, write `no-newer-list` in place of the file.
 
 ## 5. Install a new version
 

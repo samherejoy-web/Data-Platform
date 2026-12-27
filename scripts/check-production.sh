@@ -34,6 +34,11 @@ export STAFF_COMMAND="sh scripts/prod.sh exec -T -e STAFF_NAME=Check web node sc
 stack() { NODE_EXTRA_CA_CERTS="$work/root.crt" node scripts/stack-check.mjs https://localhost http://127.0.0.1:18025; }
 is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2, not $3"; exit 1; fi; }
 users() { prod exec -T postgres psql -U prooflead -tAc 'SELECT count(*) FROM "User"' prooflead; }
+# A person who opted out after the backup must stay in the list after the restore.
+sql() { prod exec -T postgres psql -U prooflead -tAc "$1" prooflead; }
+opted_out() { sql "SELECT count(*) FROM core.suppressions WHERE digest = sha256('$1')"; }
+opt_out() { sql "INSERT INTO core.suppressions (kind, digest, source, reason, created_by)
+  VALUES ('email', sha256('$1'), 'opt_out', 'An entry of this check', 'check')" > /dev/null; }
 # Writes or reads one file through the storage code of the core service.
 file() { prod exec -T core /app/.venv/bin/python -c "
 import asyncio, sys
@@ -47,13 +52,16 @@ is "HTTP goes to HTTPS" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}
 is "only the proxy has public ports" "$(docker ps --filter label=com.docker.compose.project=prooflead-check --filter publish=1-65535 --format '{{.Label "com.docker.compose.service"}}')" proxy
 stack
 file put before
+opt_out before
 before=$(users)
 folder=$(sh scripts/backup.sh "$work/backups")
 file put after
+opt_out after
 stack > /dev/null
 is "a new account after the backup" "$(users)" "$((before + 1))"
 sh scripts/restore.sh "$folder" replace-all-data > /dev/null
 is "accounts after the restore" "$(users)" "$before"
+is "opt-outs after the restore" "$(opted_out before) $(opted_out after)" "1 1"
 is "files after the restore" "$(file get)" before
 stack > /dev/null
 echo "PASS the app works after the restore"
