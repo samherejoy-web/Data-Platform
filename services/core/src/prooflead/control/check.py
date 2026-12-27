@@ -11,8 +11,10 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control import gates
 from prooflead.control.entries import group_hits
 from prooflead.control.keys import Kind
+from prooflead.crypto import ContactCipher
 from prooflead.fields.models import Entity
 from prooflead.imports.load import members_of
 
@@ -47,15 +49,24 @@ async def hidden_for(
 
 
 async def allowed(
-    session: AsyncSession, account: str, entity: Entity, ids: Sequence[uuid.UUID]
+    session: AsyncSession,
+    cipher: ContactCipher,
+    account: str,
+    entity: Entity,
+    ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, Mapping[str, Any]]:
     """The records that this account can get now. The session needs staff rights.
 
     It leaves out a record if one hash of the full merged record is in the global list or in the
     list of the account. A record whose hashes are not known also stays out.
+
+    It also leaves out a person of a closed market. If only the emails or only the phone numbers
+    of the market are open, the person has no other contact values. It refuses a buyer of a
+    refused country.
     """
     if not account:
         raise ValueError("the check needs an account")
+    now, plan = await gates.for_account(session, account)
     rows = await session.execute(
         text(
             f"SELECT * FROM core.{_TABLES[entity]}"  # noqa: S608 - a fixed name
@@ -65,4 +76,13 @@ async def allowed(
     )
     records: dict[uuid.UUID, Mapping[str, Any]] = {row["id"]: dict(row) for row in rows.mappings()}
     hidden = await hidden_for(session, entity, records, account)
-    return {key: row for key, row in records.items() if not hidden[key]}
+    records = {key: row for key, row in records.items() if not hidden[key]}
+    if entity == Entity.company:
+        return records
+    markets = await gates.markets_of(session, cipher, records)
+    classes = {key: gates.open_classes(now, plan, market) for key, market in markets.items()}
+    return {
+        key: gates.without_closed(cipher, row, classes[key])
+        for key, row in records.items()
+        if classes[key]
+    }

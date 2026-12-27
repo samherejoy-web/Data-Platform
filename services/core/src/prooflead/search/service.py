@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from prooflead.control import check
+from prooflead.control import check, gates
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database
 from prooflead.errors import ApiError
@@ -27,7 +27,7 @@ from prooflead.plans.service import active_catalog, active_plan, plan_at_least
 from prooflead.search.client import SearchClient, SearchRefused
 from prooflead.search.copy import active_fields, alias
 from prooflead.search.filters import Group, Op, Rule, can_filter, operators, problems
-from prooflead.search.mapping import HIDDEN_FOR
+from prooflead.search.mapping import HIDDEN_FOR, MARKET, MARKET_SIZE
 from prooflead.search.query import MATCHED, to_query
 
 RESULT_LIMIT = 10_000
@@ -264,7 +264,7 @@ class Search:
         given = self._open(body.cursor) if body.cursor else None
         snapshot = given or await self._snapshots.get(self._entity)
         query = {
-            "query": self._query(body.filters),
+            "query": self._query(body.filters, await self._open_markets()),
             "sort": self._sort(body.sort),
             "from": (body.page - 1) * body.size,
             "size": body.size,
@@ -289,13 +289,29 @@ class Search:
             cursor=self._seal(snapshot),
         )
 
-    def _query(self, filters: Group) -> dict[str, Any]:
-        """The filters, without the records that the list of the account names.
+    async def _open_markets(self) -> list[dict[str, Any]]:
+        """The condition for the markets that are open now. A company needs none.
+
+        An index of an older form has no markets, so it shows no person until its rebuild ends.
+        """
+        async with self._database.session(WORKER) as session:
+            now, plan = await gates.for_account(session, str(self._ctx.account_id or ""))
+        if self._entity == Entity.company:
+            return []
+        parts = [
+            {"terms_set": {MARKET: {"terms": one, "minimum_should_match_field": MARKET_SIZE}}}
+            for one in gates.open_sets(now, plan)
+        ]
+        return [{"bool": {"should": parts, "minimum_should_match": 1}} if parts
+                else {"match_none": {}}]  # fmt: skip
+
+    def _query(self, filters: Group, markets: list[dict[str, Any]]) -> dict[str, Any]:
+        """The filters, without closed markets and the records in the list of the account.
 
         So the rows, the totals and the counts all leave out the same records.
         """
         mine = {"term": {HIDDEN_FOR: str(self._ctx.account_id)}}
-        return {"bool": {"filter": [to_query(filters, self._fields)], "must_not": [mine]}}
+        return {"bool": {"filter": [to_query(filters, self._fields), *markets], "must_not": [mine]}}
 
     async def ids(self, filters: Group, sort: Sequence[Sort], count: int) -> list[uuid.UUID]:
         """The IDs of the first results, in the order of the page. It can read above the pages."""
@@ -307,7 +323,7 @@ class Search:
             raise _invalid(faults)
         snapshot = await self._snapshots.get(self._entity)
         query: dict[str, Any] = {
-            "query": self._query(filters),
+            "query": self._query(filters, await self._open_markets()),
             "sort": self._sort(sort),
             "track_total_hits": False,
             "_source": False,
@@ -363,11 +379,13 @@ class Search:
         ids = [uuid.UUID(hit["_id"]) for hit in hits]
         account = str(self._ctx.account_id or "")
         async with self._database.session(WORKER) as session:
-            records = await check.allowed(session, account, self._entity, ids)
+            records = await check.allowed(session, self._cipher, account, self._entity, ids)
             companies: dict[uuid.UUID, Mapping[str, Any]] = {}
             if self._entity == Entity.person:
                 wanted = {row["company_id"] for row in records.values() if row["company_id"]}
-                companies = await check.allowed(session, account, Entity.company, list(wanted))
+                companies = await check.allowed(
+                    session, self._cipher, account, Entity.company, list(wanted)
+                )
         rows = []
         for hit, key in zip(hits, ids, strict=True):
             record = records.get(key)
@@ -440,7 +458,7 @@ class Search:
         """The exact number of records."""
         self._check(body.filters)
         index = alias(self._client, self._entity)
-        query = {"query": self._query(body.filters)}
+        query = {"query": self._query(body.filters, await self._open_markets())}
         return int((await self._client.request("POST", f"/{index}/_count", query))["count"])
 
     async def counts(self, body: CountsBody) -> dict[str, list[ValueCount]]:
@@ -458,7 +476,8 @@ class Search:
                 faults[f"fields.{number}.field"] = "This field has no list of values."
         if faults:
             raise _invalid(faults)
-        parts = {item.field: self._count_query(item, body.filters) for item in body.fields}
+        markets = await self._open_markets()
+        parts = {item.field: self._count_query(item, body.filters, markets) for item in body.fields}
         index = alias(self._client, self._entity)
         answer = await self._client.request(
             "POST", f"/{index}/_search", {"size": 0, "track_total_hits": False, "aggs": parts}
@@ -475,7 +494,9 @@ class Search:
             for name, found in answer["aggregations"].items()
         }
 
-    def _count_query(self, item: CountField, filters: Group) -> dict[str, Any]:
+    def _count_query(
+        self, item: CountField, filters: Group, markets: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         terms: dict[str, Any] = {"field": item.field, "size": COUNT_VALUES}
         values: dict[str, Any] = {"terms": terms}
         kind = self._keys[item.field].type
@@ -485,7 +506,7 @@ class Search:
             if item.starts_with:
                 terms["include"] = _literal(_folded(item.starts_with)) + ".*"
         return {
-            "filter": self._query(_without(filters, item.field)),
+            "filter": self._query(_without(filters, item.field), markets),
             "aggs": {"values": values},
         }
 

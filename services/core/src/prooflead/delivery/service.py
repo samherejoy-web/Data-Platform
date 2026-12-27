@@ -262,11 +262,11 @@ async def read_records(
         requested: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
         for one in dict.fromkeys(ids):
             requested[roots[one]].append(one)
-        rows = await check.allowed(session, account, entity, list(requested))
+        rows = await check.allowed(session, cipher, account, entity, list(requested))
         companies: Mapping[uuid.UUID, Mapping[str, Any]] = {}
         if entity == Entity.person:
             wanted = {row["company_id"] for row in rows.values() if row["company_id"]}
-            companies = await check.allowed(session, account, Entity.company, list(wanted))
+            companies = await check.allowed(session, cipher, account, Entity.company, list(wanted))
         members = await members_of(session, [*rows, *companies])
     firms = {key: _record(cipher, Entity.company, row, []) for key, row in companies.items()}
     records = [

@@ -161,7 +161,18 @@ Reason = Annotated[str, AfterValidator(clean_text), StringConstraints(min_length
 
 
 # The search index uses these names itself.
-RESERVED_KEYS = frozenset({"id", "known", "company_id", "company_tree", "anywhere"})
+RESERVED_KEYS = frozenset(
+    {
+        "id",
+        "known",
+        "company_id",
+        "company_tree",
+        "anywhere",
+        "hidden_for",
+        "market_codes",
+        "market_size",
+    }
+)
 
 
 def _not_reserved(value: str) -> str:
