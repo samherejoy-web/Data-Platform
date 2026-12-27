@@ -105,7 +105,11 @@ export const Limits = ({ team }: { team: Team }) => {
         closeLabel={t('close')}
       >
         <form onSubmit={submit} noValidate>
-          <Field label={t('limit-month')} hint={t('limit-hint')} error={problem}>
+          <Field
+            label={t('limit-month')}
+            hint={t('limit-hint')}
+            error={problem}
+          >
             {(props) => (
               <Input
                 {...props}

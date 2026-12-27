@@ -59,7 +59,10 @@ const useTexts = () => {
     account_suspended: t('reason-suspended'),
     fields_changed: t('reason-fields'),
   };
-  return { status, reasonOf: (code: string) => reasons[code] ?? t('reason-other') };
+  return {
+    status,
+    reasonOf: (code: string) => reasons[code] ?? t('reason-other'),
+  };
 };
 
 const LeftOut = ({ counts }: { counts: Record<string, number> }) => {
@@ -217,7 +220,9 @@ export const Exports = ({ teamId }: { teamId: string }) => {
             cell: (row) => (
               <span className="grid gap-1">
                 <span>
-                  <Badge tone={TONES[row.status]}>{statusText[row.status]}</Badge>
+                  <Badge tone={TONES[row.status]}>
+                    {statusText[row.status]}
+                  </Badge>
                 </span>
                 {row.fault && (
                   <span className="text-[13px] text-mut">

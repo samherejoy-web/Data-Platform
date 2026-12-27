@@ -6,12 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
 import { RequestError, textOf } from '@/lib/admin/request';
-import {
-  type RevealRow,
-  newKey,
-  priceReveal,
-  reveal,
-} from '@/lib/money/api';
+import { type RevealRow, newKey, priceReveal, reveal } from '@/lib/money/api';
 import type { Entity, SearchField } from '@/lib/search/state';
 
 const isContact = ({ type, visible }: SearchField) =>

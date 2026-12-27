@@ -397,7 +397,8 @@ const Changes = ({ role, me }: { role: string; me?: string }) => {
             : 'Cancel the credit change'
         }
         description={
-          deciding && `${shown!.credits} credits for ${shown!.team}. Reason: ${deciding.change.reason}`
+          deciding &&
+          `${shown!.credits} credits for ${shown!.team}. Reason: ${deciding.change.reason}`
         }
         confirmLabel={
           deciding?.action === 'approve' ? 'Approve' : 'Cancel the change'

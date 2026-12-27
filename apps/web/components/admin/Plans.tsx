@@ -56,7 +56,9 @@ const Items = ({
   onChange: (items: ItemForm[]) => void;
 }) => {
   const change = (id: number, more: Partial<ItemForm>) =>
-    onChange(items.map((item) => (item.id === id ? { ...item, ...more } : item)));
+    onChange(
+      items.map((item) => (item.id === id ? { ...item, ...more } : item))
+    );
   return (
     <div className="space-y-4">
       {items.map((item, index) => {

@@ -232,8 +232,7 @@ export type Payments = {
   }[];
 };
 
-export const readPayments = (team: string) =>
-  call<Payments>(team, '/payments');
+export const readPayments = (team: string) => call<Payments>(team, '/payments');
 
 export const cancelPlan = (team: string) =>
   call<Payments>(team, '/payments/cancel', 'POST');

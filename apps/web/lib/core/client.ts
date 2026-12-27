@@ -155,7 +155,10 @@ export const callFile = async (caller: Caller, path: string) =>
 const ACCOUNT_PATH = /^\/v1\/admin\/accounts\/([^/]+)/;
 const LIMIT_PATH = /^\/v1\/credits\/limits\/([^/]+)/;
 
-export const checkTarget = async ({ accountId, staff }: Caller, path: string) => {
+export const checkTarget = async (
+  { accountId, staff }: Caller,
+  path: string
+) => {
   const { pathname } = new URL(path, 'http://core');
   const account = ACCOUNT_PATH.exec(pathname)?.[1];
   const user = LIMIT_PATH.exec(pathname)?.[1];

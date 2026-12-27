@@ -36,7 +36,10 @@ export default function AccountLayout({
             ? [
                 { label: t('search'), href: `/teams/${slug}/search` },
                 { label: t('exports'), href: `/teams/${slug}/exports` },
-                { label: t('credits-and-billing'), href: `/teams/${slug}/billing` },
+                {
+                  label: t('credits-and-billing'),
+                  href: `/teams/${slug}/billing`,
+                },
               ]
             : []),
           { label: t('all-teams'), href: '/teams' },

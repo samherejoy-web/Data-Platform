@@ -15,8 +15,7 @@ export const activePlans = (versions: PlanVersion[], now = Date.now()) =>
   versions
     .filter(({ starts_at }) => Date.parse(starts_at) <= now)
     .sort(
-      (a, b) =>
-        Date.parse(b.starts_at) - Date.parse(a.starts_at) || b.id - a.id
+      (a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at) || b.id - a.id
     )[0];
 
 /** One plan or one pack as text fields. A pack has no year price. */
@@ -154,18 +153,16 @@ const price = ({ inr, usd }: Price) => `₹${amount(inr)} / $${amount(usd)}`;
 
 const factsOf = (catalog: Catalog) =>
   new Map([
-    ...catalog.plans.map(
-      (plan): [string, Record<string, string>] => [
-        `plan ${plan.key}`,
-        {
-          name: plan.name,
-          credits: showNumber(plan.monthly_credits),
-          'price for a month': price(plan.month),
-          'price for a year': price(plan.year),
-          'for sale': plan.for_sale ? 'yes' : 'no',
-        },
-      ]
-    ),
+    ...catalog.plans.map((plan): [string, Record<string, string>] => [
+      `plan ${plan.key}`,
+      {
+        name: plan.name,
+        credits: showNumber(plan.monthly_credits),
+        'price for a month': price(plan.month),
+        'price for a year': price(plan.year),
+        'for sale': plan.for_sale ? 'yes' : 'no',
+      },
+    ]),
     ...catalog.packs.map((pack): [string, Record<string, string>] => [
       `pack ${pack.key}`,
       {
