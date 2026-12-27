@@ -173,42 +173,85 @@ const canRepeat = (error: unknown) =>
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Sends the file in parts. A part that fails goes again, and the other parts stay. */
+/** Does the work again after a fault that can go away. */
+const repeat = async <T>(
+  work: () => Promise<T>,
+  pause: number,
+  canStop: () => boolean
+): Promise<T> => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (canStop() || attempt === ATTEMPTS || !canRepeat(error)) throw error;
+      const { retryAfter } = error as RequestError;
+      await wait(Math.max(pause * 2 ** (attempt - 1), retryAfter * 1000));
+      if (canStop()) throw error;
+    }
+  }
+};
+
+/** Ends the upload. The server can accept this and its answer can still be lost. */
+const endUpload = async (id: string) => {
+  try {
+    await core(`/imports/${id}/complete`, 'POST');
+  } catch (error) {
+    if (!(error instanceof RequestError) || error.code !== 'wrong_status')
+      throw error;
+    const { status } = await core<Batch>(`/imports/${id}`);
+    if (status === 'uploading') throw error;
+  }
+};
+
+/**
+ * Sends the file in parts. A part that fails goes again, and the other parts stay. `sent` gets the
+ * numbers of the parts that arrived. With the same `sent`, a second call sends only the others.
+ */
 export const uploadFile = async (
   file: Blob,
   { id, part_bytes }: { id: string; part_bytes: number },
   onProgress: (share: number) => void,
-  pause = 1000
+  {
+    pause = 1000,
+    sent = new Set<number>(),
+    signal,
+  }: { pause?: number; sent?: Set<number>; signal?: AbortSignal } = {}
 ) => {
   const count = Math.ceil(file.size / part_bytes);
-  let next = 1;
-  let sent = 0;
+  const missing = Array.from({ length: count }, (_, i) => i + 1).filter(
+    (number) => !sent.has(number)
+  );
   let failed = false;
-  const sendOne = async (number: number) => {
-    const part = file.slice((number - 1) * part_bytes, number * part_bytes);
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await uploadPart(`/imports/${id}/parts/${number}`, part);
-      } catch (error) {
-        if (failed || attempt === ATTEMPTS || !canRepeat(error)) throw error;
-        await wait(pause * 2 ** (attempt - 1));
-      }
-    }
-  };
+  const canStop = () => failed || !!signal?.aborted;
   const work = async () => {
-    while (next <= count && !failed) {
+    while (missing.length && !canStop()) {
+      const number = missing.shift() as number;
+      const part = file.slice((number - 1) * part_bytes, number * part_bytes);
       try {
-        await sendOne(next++);
+        await repeat(
+          () => uploadPart(`/imports/${id}/parts/${number}`, part, signal),
+          pause,
+          canStop
+        );
       } catch (error) {
         failed = true;
         throw error;
       }
-      sent += 1;
-      onProgress(sent / count);
+      sent.add(number);
+      // After a fault, a part that was on its way can still arrive.
+      if (!canStop()) onProgress(sent.size / count);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(TOGETHER, count) }, work));
-  await core(`/imports/${id}/complete`, 'POST');
+  onProgress(sent.size / count);
+  await Promise.all(Array.from({ length: TOGETHER }, work));
+  signal?.throwIfAborted();
+  try {
+    await repeat(() => endUpload(id), pause, canStop);
+  } catch (error) {
+    if (error instanceof RequestError && error.code === 'parts_missing')
+      sent.clear();
+    throw error;
+  }
 };
 
 /** One item for each column, also for a column that the saved mapping does not name. */

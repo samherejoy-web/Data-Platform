@@ -16,6 +16,15 @@ const exceptionList = [
   'privacy',
 ];
 
+// A text with a number has one key for each plural form.
+const PLURALS = ['_one', '_other'];
+const isKnown = (id) =>
+  id in localeFile || PLURALS.every((end) => id + end in localeFile);
+const baseOf = (key) => {
+  const end = PLURALS.find((item) => key.endsWith(item));
+  return end && !allStrings[key] ? key.slice(0, -end.length) : key;
+};
+
 const allStrings = {};
 
 const localeFile = require('./locales/en/common.json');
@@ -45,7 +54,7 @@ files.forEach((file) => {
     (fileContent.match(regExp) || []).forEach((match) => {
       const id = match.replace("t('", '').replace("'", '');
       allStrings[id] = true;
-      if (!localeFile[id]) {
+      if (!isKnown(id)) {
         error = true;
         console.error(
           `Missing key: ${path.join(file.parentPath, file.name)} - ${id}`
@@ -56,7 +65,7 @@ files.forEach((file) => {
     (fileContent.match(altRegExp) || []).forEach((match) => {
       const id = match.replace('i18nKey="', '').replace('"', '');
       allStrings[id] = true;
-      if (!localeFile[id]) {
+      if (!isKnown(id)) {
         error = true;
         console.error(
           `Missing key: ${path.join(file.parentPath, file.name)} - ${id}`
@@ -74,7 +83,7 @@ files.forEach((file) => {
             : part.replace('description="', '').replace('"', '');
 
           allStrings[id] = true;
-          if (!localeFile[id]) {
+          if (!isKnown(id)) {
             error = true;
             console.error(
               `Missing key: ${path.join(file.parentPath, file.name)} - ${id}`
@@ -87,7 +96,7 @@ files.forEach((file) => {
 });
 
 Object.keys(localeFile).forEach((key) => {
-  if (!allStrings[key] && !exceptionList.includes(key)) {
+  if (!allStrings[baseOf(key)] && !exceptionList.includes(key)) {
     error = true;
     console.error(`Unused key: ${key}`);
   }

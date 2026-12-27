@@ -66,23 +66,13 @@ const env = {
     sso: authProviders.includes('saml'),
     dsync: process.env.FEATURE_TEAM_DSYNC === 'true',
     apiKey: process.env.FEATURE_TEAM_API_KEY !== 'false',
-    payments:
-      process.env.FEATURE_TEAM_PAYMENTS === 'false'
-        ? false
-        : Boolean(
-            process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET
-          ),
+    payments: process.env.FEATURE_TEAM_PAYMENTS !== 'false',
     deleteTeam: process.env.FEATURE_TEAM_DELETION !== 'false',
   },
 
   recaptcha: {
     siteKey: process.env.RECAPTCHA_SITE_KEY || null,
     secretKey: process.env.RECAPTCHA_SECRET_KEY || null,
-  },
-
-  stripe: {
-    secretKey: process.env.STRIPE_SECRET_KEY,
-    webhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
   },
 };
 

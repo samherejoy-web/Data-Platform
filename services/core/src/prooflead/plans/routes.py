@@ -21,6 +21,7 @@ from prooflead.plans.service import (
     change_account,
     create_version,
     delete_version,
+    list_accounts,
     list_versions,
 )
 
@@ -66,6 +67,15 @@ async def delete_plans(
 ) -> Response:
     await delete_version(session, ctx, version_id)
     return Response(status_code=204)
+
+
+@router.get("/admin/accounts")
+async def read_accounts(
+    session: FinanceSession,
+    account: Annotated[list[AccountId], Query(min_length=1, max_length=100)],
+) -> list[AccountOut]:
+    """The web app has the list of the accounts, and this service has their settings."""
+    return await list_accounts(session, account)
 
 
 @router.patch("/admin/accounts/{account_id}")

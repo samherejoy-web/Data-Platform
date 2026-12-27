@@ -49,11 +49,12 @@ const CountList = ({ counts, label }: { counts: Counts; label: string }) => (
   </dl>
 );
 
-const Rejects = ({ id }: { id: string }) => {
+const Rejects = ({ id, total }: { id: string; total: number }) => {
   const [after, setAfter] = useState<number[]>([0]);
   const start = after[after.length - 1];
   const { data, error, isLoading, mutate } = useCore<Reject[]>(
-    `/imports/${id}/rejects?after=${start}`
+    // The server does not read `total`. With it, a new number of rows loads the list again.
+    `/imports/${id}/rejects?after=${start}&total=${total}`
   );
   const rows = data ?? [];
   return (
@@ -98,7 +99,9 @@ const Rejects = ({ id }: { id: string }) => {
             Previous
           </Button>
           <Button
-            disabled={rows.length < REJECT_PAGE}
+            disabled={!isLoading && rows.length < REJECT_PAGE}
+            // The old rows stay during the load, and their last number is not the next place.
+            busy={isLoading}
             onClick={() =>
               setAfter([...after, rows[rows.length - 1].row_number])
             }
@@ -197,7 +200,7 @@ const Steps = ({
           : undefined)
       }
       footer={
-        (isOpen || canUndo) && (
+        (isOpen || canUndo || again) && (
           <>
             {isOpen && (
               <Button
@@ -304,6 +307,7 @@ export const ImportDetail = ({ id }: { id: string }) => {
     );
   const isOpen = data.status === 'mapping' || data.status === 'ready';
   const { counts } = data;
+  const refused = counts ? counts.rejected + counts.quarantined : 0;
   const kind = sourceClasses.find(([name]) => name === data.source_class)?.[1];
   return (
     <AdminPage
@@ -331,8 +335,9 @@ export const ImportDetail = ({ id }: { id: string }) => {
         />
       )}
       <Steps batch={data} unsaved={unsaved} reload={() => mutate()} />
-      {counts && counts.rejected + counts.quarantined > 0 && !isOpen && (
-        <Rejects id={id} />
+      {/* During the import, the list grows. So it comes at the end. */}
+      {refused > 0 && !isOpen && !isWorking(data.status) && (
+        <Rejects key={refused} id={id} total={refused} />
       )}
     </AdminPage>
   );

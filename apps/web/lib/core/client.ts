@@ -8,6 +8,8 @@ import { mintCoreToken } from './token';
 
 // The proxy must answer in less than 10 seconds.
 const TIMEOUT_MS = 8000;
+// A large file goes on in parts, and a slow line needs more time.
+const FILE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
 
 export class CoreError extends ApiError {
@@ -89,12 +91,13 @@ const readAnswer = async (response: Response) => {
   return Buffer.concat(chunks);
 };
 
-// The body is complete when this returns.
-const send = async (
+const request = async <T>(
   path: string,
   headers: Headers,
-  init: RequestInit
-): Promise<{ response: Response; body: Buffer }> => {
+  init: RequestInit,
+  timeout: number,
+  read: (response: Response) => Promise<T>
+): Promise<T> => {
   try {
     const response = await fetch(`${process.env.PL_CORE_URL}${path}`, {
       ...init,
@@ -102,9 +105,9 @@ const send = async (
       cache: 'no-store',
       // A redirect could send the token to a different server.
       redirect: 'error',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
-    return { response, body: await readAnswer(response) };
+    return await read(response);
   } catch (error) {
     if (error instanceof CoreError) throw error;
     throw new CoreError(
@@ -115,17 +118,70 @@ const send = async (
   }
 };
 
+// The body is complete when this returns.
+const send = (path: string, headers: Headers, init: RequestInit) =>
+  request(path, headers, init, TIMEOUT_MS, async (response) => ({
+    response,
+    body: await readAnswer(response),
+  }));
+
+const callerHeaders = async (caller: Caller, first?: HeadersInit) => {
+  const headers = new Headers(first);
+  headers.delete('x-account-id');
+  headers.set('authorization', `Bearer ${await mintCoreToken(caller)}`);
+  return headers;
+};
+
 // Calls the core service for this caller.
 export const callCore = async (
   caller: Caller,
   path: string,
   init: RequestInit = {}
 ) => {
-  const headers = new Headers(init.headers);
-  headers.delete('x-account-id');
-  const token = await mintCoreToken(caller);
-  headers.set('authorization', `Bearer ${token}`);
-  return send(path, headers, init);
+  return send(path, await callerHeaders(caller, init.headers), init);
+};
+
+// Gives a file. The body is a stream, so its size has no limit here.
+export const callFile = async (caller: Caller, path: string) =>
+  request(
+    path,
+    await callerHeaders(caller),
+    { method: 'GET' },
+    FILE_TIMEOUT_MS,
+    async (response) => response
+  );
+
+// The core service does not know the users and the accounts, so it cannot refuse a wrong ID.
+const ACCOUNT_PATH = /^\/v1\/admin\/accounts\/([^/]+)/;
+const LIMIT_PATH = /^\/v1\/credits\/limits\/([^/]+)/;
+
+export const checkTarget = async (
+  { accountId, staff }: Caller,
+  path: string
+) => {
+  const { pathname } = new URL(path, 'http://core');
+  const account = ACCOUNT_PATH.exec(pathname)?.[1];
+  const user = LIMIT_PATH.exec(pathname)?.[1];
+  let known = true;
+  // For all other persons, the core service refuses the request.
+  if (account && staff)
+    known = !!(await prisma.team.findUnique({
+      where: { id: decodeURIComponent(account) },
+      select: { id: true },
+    }));
+  if (user && accountId)
+    known = !!(await prisma.teamMember.findUnique({
+      where: {
+        teamId_userId: { teamId: accountId, userId: decodeURIComponent(user) },
+      },
+      select: { id: true },
+    }));
+  if (!known)
+    throw new CoreError(
+      404,
+      'not_found',
+      account ? 'This team does not exist.' : 'This person is not in the team.'
+    );
 };
 
 // Sends a signed event of a payment provider. It has no token, because it is for no user.

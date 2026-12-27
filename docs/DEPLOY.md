@@ -1,8 +1,8 @@
 # Deploy ProofLead on one server
 
-This guide installs releases 1 and 2 on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
+This guide installs releases 1 to 3 on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
 
-They have login, teams, staff access, the field registry, credit rates, the brand and the import of files. They have no search or export of contacts. The Kubernetes setup for 100 million records is a part of release 7.
+They have login, teams, staff access, the field registry, credit rates, the brand, the import of files and the search. They have no full contact values, export or payments. The Kubernetes setup for 100 million records is a part of release 7.
 
 ## 1. Prepare the server
 
@@ -24,6 +24,7 @@ Open only these ports in the firewall: 80 and 443 for all addresses, and 22 for 
 4. If a value contains `$` or `#`, put the value between single quotation marks.
 5. Copy `.env.production` to a password manager. If you lose `PL_TOTP_KEY`, all staff need a reset of the second factor.
    If you lose `PL_DATA_KEYS`, nobody can read the emails and phone numbers. If you lose `PL_HASH_KEY`, an import cannot find duplicates.
+   If you add a new key to `PL_DATA_KEYS`, keep the old one. A record keeps its old key until an import writes it again.
 6. Run `make prod-up`. This builds the images, runs the migrations and starts the app.
 7. Open `https://YOUR_DOMAIN/api/health`. The answer shows the version of the app.
 

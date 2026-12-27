@@ -1,8 +1,10 @@
 import { GlobeAltIcon } from '@heroicons/react/24/outline';
 import cn from 'classnames';
 import { useTranslation } from 'next-i18next';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { PageState } from '@/components/ui/page-state';
+import type { Contact } from '@/lib/money/api';
 import type { SearchRow } from '@/lib/search/api';
 import {
   type SearchField,
@@ -50,6 +52,10 @@ const IconLink = ({
 /** The width on the screen. On a phone, a wide first column leaves room for the others. */
 const widthOf = ({ width, pinned }: ShownColumn) =>
   pinned ? `min(${WIDTHS[width]}px, 46vw)` : `${WIDTHS[width]}px`;
+const SELECT_PIXELS = 44;
+const SELECT_WIDTH = `${SELECT_PIXELS}px`;
+/** The largest part of the area for the columns that stay in place. */
+const PINNED_SHARE = 0.6;
 const sum = (parts: string[]) => `calc(${['0px', ...parts].join(' + ')})`;
 
 export const ResultTable = ({
@@ -62,6 +68,9 @@ export const ResultTable = ({
   compact,
   loading,
   empty,
+  selected,
+  onSelect,
+  revealed,
 }: {
   label: string;
   columns: ShownColumn[];
@@ -72,15 +81,69 @@ export const ResultTable = ({
   compact: boolean;
   loading: boolean;
   empty: ReactNode;
+  /** The IDs of the selected rows. */
+  selected: string[];
+  onSelect: (ids: string[]) => void;
+  /** The contact values that the person paid for, by the ID of the row. */
+  revealed: Record<string, Record<string, Contact>>;
 }) => {
   const { t, i18n } = useTranslation('common');
   const known = new Map(fields.map((field) => [field.key, field]));
   const shown = inOrder(columns).filter(({ key }) => known.get(key)?.visible);
   const widths = shown.map(widthOf);
+  const leftOf = (index: number) =>
+    sum([SELECT_WIDTH, ...widths.slice(0, index)]);
+  const everyRow =
+    rows.length > 0 && rows.every(({ id }) => selected.includes(id));
+  const area = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(Infinity);
+  useEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setRoom(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // The other columns need a part of the area. The first pinned column always stays in place.
+  const isFixed = (index: number) =>
+    shown[index].pinned &&
+    (index === 0 ||
+      shown
+        .slice(0, index + 1)
+        .reduce((total, { width }) => total + WIDTHS[width], SELECT_PIXELS) <=
+        room * PINNED_SHARE);
   const isNumber = (key: string) =>
     ['integer', 'decimal'].includes(known.get(key)?.type ?? '');
 
-  const contentOf = (key: string, { values }: SearchRow): ReactNode => {
+  const contactOf = (contact: Contact) => {
+    const details = [
+      contact.status,
+      contact.catch_all && t('contact-catch-all'),
+      contact.line_type,
+      contact.do_not_call && t('contact-do-not-call'),
+    ].filter(Boolean);
+    return (
+      <span className="block select-text leading-tight">
+        <span className="block truncate font-medium">
+          {contact.extension
+            ? t('contact-extension', {
+                value: contact.value,
+                extension: contact.extension,
+              })
+            : contact.value}
+        </span>
+        {!compact && details.length > 0 && (
+          <span className="block truncate text-[13px] text-mut">
+            {details.join(' · ')}
+          </span>
+        )}
+      </span>
+    );
+  };
+
+  const contentOf = (key: string, { id, values }: SearchRow): ReactNode => {
+    const contact = revealed[id]?.[key];
+    if (contact) return contactOf(contact);
     const value = values[key];
     const type = known.get(key)?.type;
     if (value === undefined || value === null || value === '')
@@ -176,6 +239,7 @@ export const ResultTable = ({
       )}
       {/* The keyboard can scroll this area, so it can have the focus. */}
       <div
+        ref={area}
         role="region"
         aria-label={t('search-scroll-area')}
         aria-busy={loading}
@@ -185,12 +249,35 @@ export const ResultTable = ({
         <table
           aria-label={label}
           className="w-full table-fixed border-separate border-spacing-0 text-left"
-          style={{ minWidth: sum(widths) }}
+          style={{ minWidth: sum([SELECT_WIDTH, ...widths]) }}
         >
           <thead>
             <tr>
+              <th
+                scope="col"
+                style={{ width: SELECT_WIDTH }}
+                className="sticky left-0 z-[2] h-[38px] border-ln bg-p1 px-3.5"
+              >
+                <Checkbox
+                  aria-label={t('select-all-rows')}
+                  checked={everyRow}
+                  disabled={rows.length === 0}
+                  onChange={() =>
+                    onSelect(
+                      everyRow
+                        ? selected.filter(
+                            (id) => !rows.some((row) => row.id === id)
+                          )
+                        : Array.from(
+                            new Set([...selected, ...rows.map(({ id }) => id)])
+                          )
+                    )
+                  }
+                />
+              </th>
               {shown.map((column, index) => {
-                const { key, pinned } = column;
+                const { key } = column;
+                const pinned = isFixed(index);
                 const field = known.get(key) as SearchField;
                 const present = sort[0]?.field === key ? sort[0] : null;
                 return (
@@ -208,7 +295,7 @@ export const ResultTable = ({
                     }
                     style={{
                       width: widths[index],
-                      left: pinned ? sum(widths.slice(0, index)) : undefined,
+                      left: pinned ? leftOf(index) : undefined,
                     }}
                     className={cn(
                       'h-[38px] truncate border-ln bg-p1 px-3.5 text-sm font-medium text-mut',
@@ -242,32 +329,59 @@ export const ResultTable = ({
           <tbody>
             {rows.map((row) => (
               <tr key={row.id} className="group">
-                {shown.map(({ key, pinned }, index) => (
-                  <td
-                    key={key}
-                    style={{
-                      left: pinned ? sum(widths.slice(0, index)) : undefined,
-                    }}
-                    className={cn(
-                      'truncate border-t border-ln px-3.5 group-hover:bg-p1',
-                      compact ? 'h-8' : 'h-11',
-                      isNumber(key) && 'text-right tabular-nums',
-                      pinned && 'sticky z-[1] border-r bg-bg',
-                      pinned && index > 0 && 'max-sm:static'
-                    )}
-                  >
-                    {contentOf(key, row)}
-                    {index === 0 && row.matched.length > 0 && !compact && (
-                      <span className="block truncate text-[13px] text-mut">
-                        {t('search-found-in', {
-                          fields: row.matched
-                            .map((item) => known.get(item)?.label ?? item)
-                            .join(', '),
-                        })}
-                      </span>
-                    )}
-                  </td>
-                ))}
+                <td
+                  className={cn(
+                    'sticky left-0 z-[1] border-t border-ln bg-bg px-3.5 group-hover:bg-p1',
+                    compact ? 'h-8' : 'h-11'
+                  )}
+                >
+                  <Checkbox
+                    aria-label={t('select-row', {
+                      name: String(
+                        row.values.full_name ??
+                          row.values.company_name ??
+                          t('search-empty-value')
+                      ),
+                    })}
+                    checked={selected.includes(row.id)}
+                    onChange={() =>
+                      onSelect(
+                        selected.includes(row.id)
+                          ? selected.filter((id) => id !== row.id)
+                          : [...selected, row.id]
+                      )
+                    }
+                  />
+                </td>
+                {shown.map(({ key }, index) => {
+                  const pinned = isFixed(index);
+                  return (
+                    <td
+                      key={key}
+                      style={{
+                        left: pinned ? leftOf(index) : undefined,
+                      }}
+                      className={cn(
+                        'truncate border-t border-ln px-3.5 group-hover:bg-p1',
+                        compact ? 'h-8' : 'h-11',
+                        isNumber(key) && 'text-right tabular-nums',
+                        pinned && 'sticky z-[1] border-r bg-bg',
+                        pinned && index > 0 && 'max-sm:static'
+                      )}
+                    >
+                      {contentOf(key, row)}
+                      {index === 0 && row.matched.length > 0 && !compact && (
+                        <span className="block truncate text-[13px] text-mut">
+                          {t('search-found-in', {
+                            fields: row.matched
+                              .map((item) => known.get(item)?.label ?? item)
+                              .join(', '),
+                          })}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

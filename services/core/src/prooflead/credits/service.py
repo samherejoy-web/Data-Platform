@@ -99,6 +99,10 @@ _RETURNED = text(
 _LIMIT = text(
     "SELECT credits FROM core.credit_limits WHERE account_id = :account AND user_id = :user"
 )
+_LIMITS = text(
+    "SELECT user_id, credits FROM core.credit_limits"
+    " WHERE account_id = :account AND credits IS NOT NULL ORDER BY user_id"
+)
 _SET_LIMIT = text(
     "INSERT INTO core.credit_limits (account_id, user_id, credits, updated_by)"
     " VALUES (:account, :user, :credits, :by)"
@@ -419,6 +423,12 @@ async def release_old_hold(
         session, ctx, "credits.release_hold", f"account:{row.account_id}",
         {"hold": str(hold), "credits": row.credits}, None, reason,
     )  # fmt: skip
+
+
+async def list_limits(session: AsyncSession, account: str) -> list[LimitOut]:
+    """The users that have a monthly limit."""
+    rows = await session.execute(_LIMITS, {"account": account})
+    return [LimitOut.model_validate(row) for row in rows]
 
 
 async def set_limit(

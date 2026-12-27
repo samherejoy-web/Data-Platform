@@ -120,6 +120,9 @@ class SearchField(BaseModel):
     group: str
     sortable: bool
     visible: bool
+    # What the plan can get. The free plan shows that a phone number exists, but not the number.
+    can_reveal: bool
+    can_export: bool
     operators: list[Op]
 
 
@@ -147,7 +150,8 @@ async def usable_fields(session: AsyncSession, entity: Entity) -> list[FieldDef]
     )
 
 
-def field_out(field: FieldDef) -> SearchField:
+def field_out(field: FieldDef, given: FieldDef | None) -> SearchField:
+    """`given` is the field that the plan gives for this field, or None."""
     return SearchField(
         key=field.key,
         label=field.label,
@@ -156,6 +160,8 @@ def field_out(field: FieldDef) -> SearchField:
         group=field.group_name,
         sortable=field.sortable and not is_hidden(field.key, field.type),
         visible=field.visible,
+        can_reveal=given is not None,
+        can_export=given is not None and given.exportable,
         operators=list(operators(field)) if can_filter(field) else [],
     )
 

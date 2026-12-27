@@ -184,19 +184,25 @@ async def allowed_fields(
     }
 
 
-async def chosen_fields(
-    session: AsyncSession, account: str, entity: Entity, keys: Sequence[str]
-) -> list[FieldDef]:
-    """The fields of these keys, or 422. The session must have the account.
+def find_field(allowed: Mapping[str, FieldDef], key: str) -> FieldDef | None:
+    """The field that a delivery has for this key.
 
     The extension of a phone number is a part of the number, so it gives the number.
     """
+    found = allowed.get(key)
+    if found and is_hidden(key, found.type) and found.type not in CONTACT_TYPES:
+        return allowed.get(key.removesuffix(_EXTENSION))
+    return found
+
+
+async def chosen_fields(
+    session: AsyncSession, account: str, entity: Entity, keys: Sequence[str]
+) -> list[FieldDef]:
+    """The fields of these keys, or 422. The session must have the account."""
     allowed = await allowed_fields(session, account, entity)
     chosen, faults = {}, {}
     for number, key in enumerate(keys):
-        found = allowed.get(key)
-        if found and is_hidden(key, found.type) and found.type not in CONTACT_TYPES:
-            found = allowed.get(key.removesuffix(_EXTENSION))
+        found = find_field(allowed, key)
         if found is None:
             faults[f"fields.{number}"] = "Your plan does not have this field."
         else:

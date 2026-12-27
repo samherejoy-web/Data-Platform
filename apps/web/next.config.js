@@ -22,12 +22,6 @@ const nextConfig = {
   images: {
     // The app has only small images. So the image library (sharp) is not necessary.
     unoptimized: true,
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: 'files.stripe.com',
-      },
-    ],
   },
   i18n,
   rewrites: async () => {

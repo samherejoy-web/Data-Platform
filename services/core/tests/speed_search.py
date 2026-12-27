@@ -27,7 +27,7 @@ INDUSTRIES = ["Software", "Banking", "Retail", "Healthcare", "Logistics"]
 
 def _pick(values: list[str], number: str) -> str:
     listed = ", ".join(f"'{value}'" for value in values)
-    return f"(ARRAY[{listed}])[1 + (hashtext({number}::text) & 1048575) % {len(values)}]"
+    return f"(ARRAY[{listed}])[1 + (hashtext(({number})::text) & 1048575) % {len(values)}]"
 
 
 def _record_rows() -> tuple[str, ...]:

@@ -1,7 +1,7 @@
 /* eslint-disable i18next/no-literal-string -- only staff see this, in English */
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Alert } from '@/components/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,6 +25,14 @@ import { useUnsaved } from '../useUnsaved';
 
 const TYPES = '.csv,.tsv,.txt,.xlsx,.parquet,.zip,.gz';
 
+/** An import on the server that waits for the other parts of its file. */
+type Upload = {
+  /** The file and the answers of the form. A change of them needs a new import. */
+  key: string;
+  batch: Batch & { part_bytes: number };
+  sent: Set<number>;
+};
+
 const NewImport = ({
   onBusy,
   onCancel,
@@ -36,8 +44,13 @@ const NewImport = ({
   const [share, setShare] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
+  const [canContinue, setCanContinue] = useState(false);
   const running = useRef(false);
+  const upload = useRef<Upload | null>(null);
+  const stop = useRef<AbortController | null>(null);
   const busy = share !== null;
+  // The browser can go back during an upload. Then the upload stops.
+  useEffect(() => () => stop.current?.abort(), []);
   // The upload ends when the page closes.
   useUnsaved(busy);
 
@@ -47,9 +60,11 @@ const NewImport = ({
     const form = new FormData(event.currentTarget);
     const file = form.get('file') as File;
     const source_name = String(form.get('source_name')).trim();
+    const priority = String(form.get('priority')).trim();
     const missing = {
       ...(!file.size && { file: 'Select a file that is not empty.' }),
       ...(!source_name && { source_name: 'Write the name of the source.' }),
+      ...(!priority && { priority: 'Write a number from 0 to 100.' }),
     };
     setErrors(missing);
     setProblem('');
@@ -57,24 +72,38 @@ const NewImport = ({
     running.current = true;
     onBusy(true);
     setShare(0);
+    setCanContinue(false);
+    const { signal } = (stop.current = new AbortController());
+    const data = {
+      filename: file.name,
+      size_bytes: file.size,
+      source_name,
+      source_class: form.get('source_class'),
+      source_date: form.get('source_date') || null,
+      priority: Number(priority),
+    };
+    const key = JSON.stringify([data, file.lastModified]);
     try {
-      const batch = await core<Batch & { part_bytes: number }>(
-        '/imports',
-        'POST',
-        {
-          filename: file.name,
-          size_bytes: file.size,
-          source_name,
-          source_class: form.get('source_class'),
-          source_date: form.get('source_date') || null,
-          priority: Number(form.get('priority')),
-        }
-      );
-      await uploadFile(file, batch, setShare);
+      if (upload.current?.key !== key)
+        upload.current = {
+          key,
+          batch: await core('/imports', 'POST', data),
+          sent: new Set(),
+        };
+      const { batch, sent } = upload.current;
+      await uploadFile(file, batch, setShare, { sent, signal });
       onBusy(false);
       await router.push(`/admin/imports/${batch.id}`);
     } catch (error) {
+      if (signal.aborted) return;
       running.current = false;
+      // This import does not take more parts, so the next upload makes a new one.
+      if (
+        error instanceof RequestError &&
+        (error.status === 404 || error.code === 'wrong_status')
+      )
+        upload.current = null;
+      setCanContinue(upload.current?.key === key);
       onBusy(false);
       setShare(null);
       const fields = error instanceof RequestError ? error.fields : {};
@@ -86,7 +115,17 @@ const NewImport = ({
 
   return (
     <form onSubmit={submit} noValidate className="grid gap-4">
-      {problem && <Alert status="error">{problem}</Alert>}
+      {problem && (
+        <Alert status="error">
+          <p>{problem}</p>
+          {canContinue && (
+            <p className="mt-1">
+              Select Upload to continue. The parts that arrived stay on the
+              server.
+            </p>
+          )}
+        </Alert>
+      )}
       <Field
         label="File"
         hint="CSV, Excel, Parquet, or the zip file of the connector. 5 GB maximum."

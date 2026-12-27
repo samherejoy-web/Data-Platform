@@ -1,10 +1,14 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { sendApiError } from '@/lib/api';
 import {
   CoreError,
   authorizeCore,
   callCore,
+  callFile,
   callWebhook,
+  checkTarget,
 } from '@/lib/core/client';
 import { hasGoodOrigin } from '@/lib/core/origin';
 import { RAW_URL, corePath, sendBadPath } from '@/lib/core/path';
@@ -41,6 +45,9 @@ const WEBHOOK_HEADERS: Record<string, string[]> = {
 // The core service has the same limit.
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
+// An export can be larger than the limit of a normal answer.
+const FILE_PATH = /^\/v1\/exports\/[0-9a-f-]{36}\/file$/;
+
 const pickHeaders = (req: NextApiRequest, names: string[]) => {
   const headers = new Headers();
   for (const name of names) {
@@ -63,16 +70,37 @@ const readBody = async (req: NextApiRequest, max = MAX_BODY_BYTES) => {
   return size ? Buffer.concat(chunks) : undefined;
 };
 
-const sendAnswer = (
-  res: NextApiResponse,
-  { response, body }: Awaited<ReturnType<typeof callCore>>
-) => {
+const sendHead = (res: NextApiResponse, response: Response) => {
   res.statusCode = response.status;
   for (const name of RESPONSE_HEADERS) {
     const value = response.headers.get(name);
     if (value !== null) res.setHeader(name, value);
   }
+};
+
+const sendAnswer = (
+  res: NextApiResponse,
+  { response, body }: Awaited<ReturnType<typeof callCore>>
+) => {
+  sendHead(res, response);
   res.end(body);
+};
+
+const sendFile = async (res: NextApiResponse, response: Response) => {
+  sendHead(res, response);
+  const length = response.headers.get('content-length');
+  // With the length, the browser sees that a file is not complete.
+  if (length && !response.headers.get('content-encoding'))
+    res.setHeader('content-length', length);
+  if (!response.body) {
+    res.end();
+    return;
+  }
+  // The status is out now, so an error can only close the connection.
+  await pipeline(
+    Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+    res
+  ).catch(() => res.destroy());
 };
 
 const forward = async (req: NextApiRequest, res: NextApiResponse) => {
@@ -110,6 +138,12 @@ const forward = async (req: NextApiRequest, res: NextApiResponse) => {
   const accountId = req.headers['x-account-id'] as string | undefined;
   const caller = await authorizeCore(req, accountId ?? null, path);
   await limitAccount(req, res, 'core', caller.userId);
+
+  await checkTarget(caller, path);
+  if (method === 'GET' && FILE_PATH.test(path)) {
+    await sendFile(res, await callFile(caller, path));
+    return;
+  }
 
   const headers = pickHeaders(req, REQUEST_HEADERS);
   const body = await readBody(req);
