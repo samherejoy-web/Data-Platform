@@ -39,10 +39,10 @@ def _record_rows() -> tuple[str, ...]:
         f" 'company' || n || '.example', {_pick(INDUSTRIES, 'n')}, 1 + n * 7919 % 20000,"
         f" {_pick(CITIES, 'n')} FROM generate_series(1, {companies}) n",
         "INSERT INTO core.people (id, company_id, first_name, last_name, full_name, title,"  # noqa: S608
-        " seniority_rank, city)"
+        " seniority_rank, city, country)"
         f" SELECT md5('person' || n)::uuid, {company_id.format(f'(1 + n % {companies})')},"
         " 'First' || n % 5000, 'Last' || n, 'First' || n % 5000 || ' Last' || n,"
-        f" {_pick(TITLES, 'n')}, 1 + n % 9, {_pick(CITIES, 'n * 31')}"
+        f" {_pick(TITLES, 'n')}, 1 + n % 9, {_pick(CITIES, 'n * 31')}, 'India'"
         f" FROM generate_series(1, {PEOPLE}) n",
         *(
             # The check refuses a record without a source.
