@@ -489,3 +489,47 @@ async def test_a_search_has_a_time_limit(
     assert [answer.status_code for answer in answers] == [503] * 3
     assert time.monotonic() - start < 5
     monkeypatch.undo()
+
+
+# The IDs for an export
+
+
+async def test_an_export_takes_the_first_results(
+    index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "_IDS_AT_ONCE", 2)
+    names = [f"Person {number}" for number in range(7)]
+    await load(
+        index,
+        *(
+            ASHA | {"full_name": name, "primary_email": f"p{n}@acme.example", "city": "Pune"}
+            for n, name in enumerate(names)
+        ),
+        ASHA | {"full_name": "Other", "primary_email": "other@acme.example", "city": "Kochi"},
+    )
+    body = {
+        "entity": "person",
+        "filters": {"all": [rule("city", "is", "Pune")]},
+        "sort": [{"field": "full_name", "descending": True}],
+        "count": 5,
+        "columns": ["full_name", "primary_email"],
+    }
+    price = await api.call("POST", "/v1/exports/price", body)
+    assert price.json() == {"records": 5, "max_credits": 5, "available": 25}
+    order = body | {"format": "csv", "key": "export-key-1", "max_credits": 5}
+    made = await api.call("POST", "/v1/exports", order)
+    assert (made.status_code, made.json()["total"]) == (201, 5), made.text
+    rows = await index.kit.all(
+        "SELECT p.full_name FROM core.export_rows r JOIN core.people p ON p.id = r.record_id"
+        " ORDER BY r.position"
+    )
+    assert [row["full_name"] for row in rows] == names[:1:-1]
+
+    # More than the search has.
+    price = await api.call("POST", "/v1/exports/price", body | {"count": 100})
+    assert price.json()["records"] == 7
+    nobody = {"filters": {"all": [rule("city", "is", "Nowhere")]}}
+    empty = await api.call("POST", "/v1/exports/price", body | nobody)
+    assert (empty.status_code, empty.json()["error"]["code"]) == (422, "no_records")
+    wrong = {"filters": {"all": [rule("nothing", "is", "x")]}}
+    assert (await api.call("POST", "/v1/exports/price", body | wrong)).status_code == 422
