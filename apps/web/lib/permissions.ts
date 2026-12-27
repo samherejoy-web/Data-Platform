@@ -92,6 +92,10 @@ export const permissions: RolePermissions = {
       actions: '*',
     },
     {
+      resource: 'team_payments',
+      actions: ['read'],
+    },
+    {
       resource: 'team_api_key',
       actions: '*',
     },

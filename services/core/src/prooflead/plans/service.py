@@ -11,6 +11,7 @@ from prooflead.audit import record
 from prooflead.db import AccessContext
 from prooflead.errors import ApiError
 from prooflead.plans.models import (
+    FREE,
     AccountOut,
     AccountPatch,
     AccountStatus,
@@ -32,6 +33,12 @@ _ADD_ACCOUNT = text(
 _READ_ACCOUNT = text(
     "SELECT account_id, status, approved_at, plan, daily_export_limit"
     " FROM core.account_settings WHERE account_id = :account FOR UPDATE"
+)
+_LIST_ACCOUNTS = text(
+    "SELECT w.id AS account_id, coalesce(s.status, 'pending') AS status, s.approved_at,"
+    " coalesce(s.plan, :free) AS plan, s.daily_export_limit"
+    " FROM unnest(CAST(:accounts AS text[])) WITH ORDINALITY AS w (id, position)"
+    " LEFT JOIN core.account_settings s ON s.account_id = w.id ORDER BY w.position"
 )
 _WRITE_ACCOUNT = text(
     "UPDATE core.account_settings SET status = :status, plan = :plan,"
@@ -171,6 +178,12 @@ async def delete_version(session: AsyncSession, ctx: AccessContext, version_id: 
     # The audit log can make us wait. This error also rolls back the delete.
     if version.starts_at <= (await session.execute(select(func.clock_timestamp()))).scalar_one():
         raise _already_started()
+
+
+async def list_accounts(session: AsyncSession, accounts: list[str]) -> list[AccountOut]:
+    """The settings of these accounts. An account without settings has the first settings."""
+    rows = await session.execute(_LIST_ACCOUNTS, {"accounts": accounts, "free": FREE})
+    return [AccountOut.model_validate(row) for row in rows]
 
 
 async def change_account(

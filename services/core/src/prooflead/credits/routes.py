@@ -82,6 +82,11 @@ async def read_ledger(
     return LedgerPage(rows=rows[:limit], next_before=rows[limit - 1].id if more else None)
 
 
+@router.get("/credits/limits")
+async def read_limits(ctx: Owner, session: OwnerSession) -> list[LimitOut]:
+    return await service.list_limits(session, str(ctx.account_id))
+
+
 @router.put("/credits/limits/{user_id}")
 async def put_limit(
     user_id: AccountId, body: LimitIn, ctx: Owner, session: OwnerSession

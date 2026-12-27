@@ -9,6 +9,7 @@ import { useCore } from '@/lib/admin/data';
 import type { FieldRow } from '@/lib/admin/fields';
 import { showNumber, showTime } from '@/lib/admin/format';
 import type { Batch } from '@/lib/admin/imports';
+import { type PlanVersion, activePlans } from '@/lib/admin/plans';
 import { type RateVersion, stateOfVersions } from '@/lib/admin/rates';
 import { AdminPage } from './AdminPage';
 
@@ -40,6 +41,25 @@ const states: Record<string, ReactNode> = {
           ? `Last import: ${showTime(batches[0].created_at)}`
           : 'No imports yet'
       }
+    />
+  ),
+  '/admin/customers': (
+    <State<{ rows: unknown[] }>
+      path="/credit-changes?waiting=true"
+      text={({ rows }) =>
+        rows.length
+          ? `${rows.length} credit changes wait`
+          : 'No credit change waits'
+      }
+    />
+  ),
+  '/admin/plans': (
+    <State<{ rows: PlanVersion[] }>
+      path="/plans"
+      text={({ rows }) => {
+        const active = activePlans(rows);
+        return active ? `Active from ${showTime(active.starts_at)}` : '';
+      }}
     />
   ),
   '/admin/rates': (

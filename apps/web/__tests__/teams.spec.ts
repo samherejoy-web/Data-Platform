@@ -3,10 +3,6 @@ import { type Prisma, Role } from '@prisma/client';
 import * as team from 'pages/api/teams/[slug]/index';
 import * as invitations from 'pages/api/teams/[slug]/invitations';
 import * as members from 'pages/api/teams/[slug]/members';
-import * as checkout from 'pages/api/teams/[slug]/payments/create-checkout-session';
-import * as portal from 'pages/api/teams/[slug]/payments/create-portal-link';
-import * as products from 'pages/api/teams/[slug]/payments/products';
-import env from '@/lib/env';
 import { prisma } from '@/lib/prisma';
 import {
   addMember,
@@ -282,43 +278,6 @@ describe('roles', () => {
     const member = await person(Role.MEMBER);
     expect((await as(member)(members, 'PUT')).status).toBe(200);
     expect(await roleOf(member.id)).toBeUndefined();
-  });
-});
-
-describe('payments', () => {
-  const routes = [
-    [products, 'GET', undefined],
-    [portal, 'POST', {}],
-    [checkout, 'POST', { price: 'price_1' }],
-  ] as const;
-
-  afterEach(() => {
-    env.teamFeatures.payments = false;
-  });
-
-  it('do not exist when they are off', async () => {
-    env.teamFeatures.payments = false;
-    const owner = await person(Role.OWNER);
-    for (const [route, method, body] of routes)
-      expect((await as(owner)(route, method, { body })).status).toBe(404);
-  });
-
-  it.each([Role.MEMBER, Role.ADMIN])('refuse the role %s', async (role) => {
-    env.teamFeatures.payments = true;
-    const user = await person(role);
-    for (const [route, method, body] of routes)
-      expect((await as(user)(route, method, { body })).status).toBe(403);
-  });
-
-  it.each([Role.OWNER, Role.BILLING])('accept the role %s', async (role) => {
-    env.teamFeatures.payments = true;
-    await prisma.team.update({
-      where: { id: ours.id },
-      data: { billingId: `cus_${ours.id}` },
-    });
-    const reply = await as(await person(role))(products, 'GET');
-    expect(reply.status).toBe(200);
-    expect(reply.json.data.subscriptions).toEqual([]);
   });
 });
 

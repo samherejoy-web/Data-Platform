@@ -46,6 +46,26 @@ it('permits only the script files of our own server', async () => {
   expect(policy).toContain("base-uri 'none'");
 });
 
+it('permits the hosts of Razorpay only on the pay page', async () => {
+  const site = await load();
+  const pay = (await site.get('/teams/a/pay')).headers;
+  const other = ['/teams/a/billing', '/teams/a/pay/x', '/pay'].map(
+    async (path) => (await site.get(path)).headers
+  );
+  const others = await Promise.all(other);
+  site.restore();
+  expect(pay.get('content-security-policy')).toContain(
+    'https://checkout.razorpay.com'
+  );
+  expect(pay.get('cross-origin-embedder-policy')).toBe('unsafe-none');
+  for (const headers of others) {
+    expect(headers.get('content-security-policy') ?? '').not.toContain(
+      'razorpay'
+    );
+    expect(headers.get('cross-origin-embedder-policy')).not.toBe('unsafe-none');
+  }
+});
+
 it('permits the Google hosts only with reCAPTCHA', async () => {
   const site = await load({
     RECAPTCHA_SITE_KEY: 'site',

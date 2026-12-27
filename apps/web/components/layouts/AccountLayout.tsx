@@ -33,7 +33,11 @@ export default function AccountLayout({
         nav={[
           // The search belongs to a team, so it is here on the pages of a team.
           ...(typeof slug === 'string'
-            ? [{ label: t('search'), href: `/teams/${slug}/search` }]
+            ? [
+                { label: t('search'), href: `/teams/${slug}/search` },
+                { label: t('exports'), href: `/teams/${slug}/exports` },
+                { label: t('credits-and-billing'), href: `/teams/${slug}/billing` },
+              ]
             : []),
           { label: t('all-teams'), href: '/teams' },
           { label: t('account'), href: '/settings/account' },

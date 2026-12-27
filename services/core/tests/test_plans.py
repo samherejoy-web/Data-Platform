@@ -604,3 +604,34 @@ def test_a_staff_member_of_an_account_sees_only_that_account(client: TestClient)
     token = claims(sub="staff-1", acc="b", role="owner", staff="superadmin", mfa=True)
     both = {"authorization": f"Bearer {sign(token)}"}
     assert client.get("/v1/credits/ledger", headers=both).json()["rows"] == []
+
+
+def test_staff_read_the_settings_of_the_accounts(client: TestClient) -> None:
+    patch = {"status": "approved", "daily_export_limit": 7, "reason": "A good customer"}
+    assert client.patch(ACCOUNT, json=patch, headers=staff()).status_code == 200
+    path = "/v1/admin/accounts?account=new&account=a"
+    answer = client.get(path, headers=staff("finance"))
+    assert answer.status_code == 200, answer.text
+    first, second = answer.json()
+    assert first == {
+        "account_id": "new",
+        "status": "pending",
+        "approved_at": None,
+        "plan": "free",
+        "daily_export_limit": None,
+    }
+    assert (second["account_id"], second["status"]) == ("a", "approved")
+    assert second["daily_export_limit"] == 7
+    assert code(client.get(path, headers=staff("support"))) == (403, "forbidden")
+    assert client.get("/v1/admin/accounts", headers=staff()).status_code == 422
+
+
+def test_an_owner_reads_the_limits_of_the_members(client: TestClient) -> None:
+    owner = user("owner", "owner-1")
+    for name, credits in (("user-1", 5), ("user-2", 9), ("user-1", None)):
+        path = f"/v1/credits/limits/{name}"
+        assert client.put(path, json={"credits": credits}, headers=owner).status_code == 200
+    answer = client.get("/v1/credits/limits", headers=owner)
+    assert answer.json() == [{"user_id": "user-2", "credits": 9}]
+    assert client.get("/v1/credits/limits", headers=user("owner", acc="b")).json() == []
+    assert code(client.get("/v1/credits/limits", headers=user())) == (403, "forbidden")

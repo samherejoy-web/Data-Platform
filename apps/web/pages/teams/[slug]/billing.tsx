@@ -1,82 +1,25 @@
-import useSWR from 'swr';
+import type { GetServerSidePropsContext } from 'next';
 import { useTranslation } from 'next-i18next';
-import { GetServerSidePropsContext } from 'next';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
-
-import env from '@/lib/env';
 import useTeam from 'hooks/useTeam';
-import fetcher from '@/lib/fetcher';
-import useCanAccess from 'hooks/useCanAccess';
-import { TeamTab } from '@/components/team';
-import Help from '@/components/billing/Help';
+import { Billing } from '@/components/billing/Billing';
 import { Error, Loading } from '@/components/shared';
-import LinkToPortal from '@/components/billing/LinkToPortal';
-import Subscriptions from '@/components/billing/Subscriptions';
-import ProductPricing from '@/components/billing/ProductPricing';
+import env from '@/lib/env';
 
-const Payments = ({ teamFeatures }) => {
+const BillingPage = () => {
   const { t } = useTranslation('common');
-  const { canAccess } = useCanAccess();
   const { isLoading, isError, team } = useTeam();
-  const { data } = useSWR(
-    team?.slug ? `/api/teams/${team?.slug}/payments/products` : null,
-    fetcher
-  );
-
-  if (isLoading) {
-    return <Loading />;
-  }
-
-  if (isError) {
-    return <Error message={isError.message} />;
-  }
-
-  if (!team) {
-    return <Error message={t('team-not-found')} />;
-  }
-
-  const plans = data?.data?.products || [];
-  const subscriptions = data?.data?.subscriptions || [];
-
-  return (
-    <>
-      {canAccess('team_payments', ['read']) && (
-        <>
-          <TeamTab
-            activeTab="payments"
-            team={team}
-            teamFeatures={teamFeatures}
-          />
-
-          <div className="space-y-6">
-            <div className="flex flex-col gap-[18px] md:flex-row">
-              <LinkToPortal team={team} />
-              <Help />
-            </div>
-            <Subscriptions subscriptions={subscriptions} />
-            <ProductPricing plans={plans} subscriptions={subscriptions} />
-          </div>
-        </>
-      )}
-    </>
-  );
+  if (isLoading) return <Loading />;
+  if (isError) return <Error message={isError.message} />;
+  if (!team) return <Error message={t('team-not-found')} />;
+  return <Billing key={team.id} team={team} />;
 };
 
-export async function getServerSideProps({
+export const getServerSideProps = async ({
   locale,
-}: GetServerSidePropsContext) {
-  if (!env.teamFeatures.payments) {
-    return {
-      notFound: true,
-    };
-  }
+}: GetServerSidePropsContext) =>
+  env.teamFeatures.payments
+    ? { props: locale ? await serverSideTranslations(locale, ['common']) : {} }
+    : { notFound: true };
 
-  return {
-    props: {
-      ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
-      teamFeatures: env.teamFeatures,
-    },
-  };
-}
-
-export default Payments;
+export default BillingPage;

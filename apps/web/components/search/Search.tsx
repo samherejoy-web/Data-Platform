@@ -2,10 +2,12 @@ import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
+import { Balance } from '@/components/credits/Balance';
 import { Button } from '@/components/ui/button';
 import { PageState } from '@/components/ui/page-state';
 import { toast } from '@/components/ui/toast';
 import { RequestError, textOf } from '@/lib/admin/request';
+import type { Contact } from '@/lib/money/api';
 import {
   type SearchResult,
   type View,
@@ -28,15 +30,20 @@ import {
   toFilters,
 } from '@/lib/search/state';
 import { ColumnDialog } from './ColumnDialog';
+import { ExportDialog } from './ExportDialog';
 import { FilterEditor } from './FilterEditor';
 import { FilterTokens } from './FilterTokens';
 import { Pager } from './Pager';
 import { ResultTable } from './ResultTable';
+import { RevealDialog } from './RevealDialog';
 import { SentenceBox } from './SentenceBox';
 import { Views } from './Views';
 
 const isExpired = (error: unknown) =>
   error instanceof RequestError && error.code === 'search_expired';
+
+// One reveal has 100 records at most.
+const MOST_SELECTED = 100;
 
 /** The search of one team. */
 export const Search = ({ teamId }: { teamId: string }) => {
@@ -52,6 +59,15 @@ export const Search = ({ teamId }: { teamId: string }) => {
   const [view, setView] = useState<View | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
   const [exact, setExact] = useState<{ query: string; total: number }>();
+  // The selection stays when the page or the columns change, but not for a new search.
+  const [chosen, setChosen] = useState<{ query: string; ids: string[] }>({
+    query: '',
+    ids: [],
+  });
+  const [revealed, setRevealed] = useState<
+    Record<string, Record<string, Contact>>
+  >({});
+  const [asking, setAsking] = useState<'reveal' | 'export' | null>(null);
   const { entity, filters, columns, sort, size } = state;
 
   const {
@@ -65,6 +81,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
   // The first page gives the cursor. The other pages of the same search use it.
   const query = JSON.stringify([entity, filters, sort, size]);
   const cursor = useRef({ query: '', value: '' });
+  const selected = chosen.query === query ? chosen.ids : [];
   const wanted = fields ? requestColumns(columns, fields) : [];
   const { data, error, isValidating, mutate } = useSWR(
     fields ? ['search-rows', teamId, query, wanted.join(), page] : null,
@@ -221,6 +238,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
             </button>
           ))}
         </div>
+        <Balance teamId={teamId} />
         <Views
           teamId={teamId}
           state={state}
@@ -283,6 +301,20 @@ export const Search = ({ teamId }: { teamId: string }) => {
           </Button>
         )}
         <Button
+          disabled={selected.length === 0}
+          onClick={() => setAsking('reveal')}
+        >
+          {t('reveal')}
+          {selected.length > 0 && ` (${selected.length})`}
+        </Button>
+        <Button
+          disabled={!result || result.total === 0}
+          onClick={() => setAsking('export')}
+        >
+          {t('export')}
+          {selected.length > 0 && ` (${selected.length})`}
+        </Button>
+        <Button
           aria-pressed={compact}
           onClick={() => setCompact((old) => !old)}
         >
@@ -309,6 +341,13 @@ export const Search = ({ teamId }: { teamId: string }) => {
             sort={sort}
             onSort={(field) => change({ sort: nextSort(sort, field) })}
             compact={compact}
+            selected={selected}
+            onSelect={(ids) => {
+              if (ids.length > MOST_SELECTED)
+                toast.error(t('select-limit', { number: MOST_SELECTED }));
+              setChosen({ query, ids: ids.slice(0, MOST_SELECTED) });
+            }}
+            revealed={revealed}
             loading={isValidating || !result}
             empty={
               <PageState
@@ -338,6 +377,32 @@ export const Search = ({ teamId }: { teamId: string }) => {
         others={shownFilters.filter((_, index) => index !== editing)}
         onSave={saveRule}
         onClose={() => setEditing(null)}
+      />
+      <RevealDialog
+        open={asking === 'reveal'}
+        onClose={() => setAsking(null)}
+        teamId={teamId}
+        entity={entity}
+        ids={selected}
+        fields={fields ?? []}
+        onRevealed={(found) =>
+          setRevealed((old) => {
+            const next = { ...old };
+            for (const { id, requested_ids, contacts } of found)
+              for (const one of [id, ...requested_ids])
+                next[one] = { ...next[one], ...contacts };
+            return next;
+          })
+        }
+      />
+      <ExportDialog
+        open={asking === 'export'}
+        onClose={() => setAsking(null)}
+        teamId={teamId}
+        state={state}
+        fields={fields ?? []}
+        ids={selected}
+        total={result?.total ?? 0}
       />
       <ColumnDialog
         open={choosing}

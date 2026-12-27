@@ -49,16 +49,6 @@ export const createFirstTeam = async (userId: string, name: string) => {
   );
 };
 
-export const getByCustomerId = async (
-  billingId: string
-): Promise<Team | null> => {
-  return await prisma.team.findFirst({
-    where: {
-      billingId,
-    },
-  });
-};
-
 export const deleteTeam = async (key: { id: string } | { slug: string }) => {
   return await prisma.team.delete({
     where: key,
