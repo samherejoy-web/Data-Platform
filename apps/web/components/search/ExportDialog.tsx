@@ -54,13 +54,16 @@ const Content = ({
   const key = useRef(newKey());
 
   const number = /^\d+$/.test(count.trim()) ? Number(count) : NaN;
-  const good = ids.length > 0 || (number >= 1 && number <= LIMIT);
-  const usable = new Set(
-    fields.filter(({ visible }) => visible).map(({ key: name }) => name)
-  );
-  const columns = inOrder(state.columns)
-    .map(({ key: name }) => name)
-    .filter((name) => usable.has(name));
+  const goodCount = ids.length > 0 || (number >= 1 && number <= LIMIT);
+  const byKey = new Map(fields.map((field) => [field.key, field]));
+  const shown = inOrder(state.columns).flatMap(({ key: name }) => {
+    const field = byKey.get(name);
+    return field?.visible ? [field] : [];
+  });
+  const columns = shown
+    .filter(({ can_export }) => can_export)
+    .map(({ key: name }) => name);
+  const missing = shown.filter(({ can_export }) => !can_export);
   const body: ExportBody = {
     entity: state.entity,
     ...(ids.length
@@ -69,6 +72,7 @@ const Content = ({
     columns,
     allow_unknown: uncertain,
   };
+  const good = goodCount && columns.length > 0;
   const query = JSON.stringify(body);
   const known = price?.query === query ? price : undefined;
   const show = (value: number) => value.toLocaleString(i18n.language);
@@ -127,7 +131,7 @@ const Content = ({
         <Field
           label={t('export-count')}
           hint={t('export-count-hint', { number: show(LIMIT) })}
-          error={!good && t('export-count-error', { number: show(LIMIT) })}
+          error={!goodCount && t('export-count-error', { number: show(LIMIT) })}
         >
           {(props) => (
             <Input
@@ -161,12 +165,22 @@ const Content = ({
       />
       <p className="text-mut">
         {t('export-columns', { count: columns.length })}
+        {missing.length > 0 && (
+          <span className="block">
+            {t('export-missing', {
+              names: missing.map(({ label }) => label).join(', '),
+            })}
+          </span>
+        )}
       </p>
       <div role="status">
         {good && !problem && (
           <p className="text-lg font-semibold tabular-nums">
             {known
-              ? t('price-most', { number: show(known.credits) })
+              ? t('price-most', {
+                  count: known.credits,
+                  number: show(known.credits),
+                })
               : t('price-loading')}
           </p>
         )}

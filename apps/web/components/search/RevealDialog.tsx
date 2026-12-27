@@ -9,8 +9,8 @@ import { RequestError, textOf } from '@/lib/admin/request';
 import { type RevealRow, newKey, priceReveal, reveal } from '@/lib/money/api';
 import type { Entity, SearchField } from '@/lib/search/state';
 
-const isContact = ({ type, visible }: SearchField) =>
-  visible && (type === 'email' || type === 'phone');
+const isContact = ({ type, visible, can_reveal }: SearchField) =>
+  visible && can_reveal && (type === 'email' || type === 'phone');
 
 const Content = ({
   teamId,
@@ -131,6 +131,7 @@ const Content = ({
             : known === 0
               ? t('price-free')
               : t('price-credits', {
+                  count: known,
                   number: known.toLocaleString(i18n.language),
                 }))}
       </p>

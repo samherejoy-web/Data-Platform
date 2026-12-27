@@ -43,6 +43,9 @@ export type SearchField = {
   group: string;
   sortable: boolean;
   visible: boolean;
+  /** The plan of the team gives the value of this field. */
+  can_reveal: boolean;
+  can_export: boolean;
   /** Empty if the field is not a filter. */
   operators: Op[];
 };

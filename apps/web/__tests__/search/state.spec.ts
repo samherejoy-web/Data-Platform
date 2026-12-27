@@ -24,6 +24,8 @@ const field = (key: string, more: Partial<SearchField> = {}): SearchField => ({
   group: 'Person',
   sortable: true,
   visible: true,
+  can_reveal: true,
+  can_export: true,
   operators: ['is', 'known'],
   ...more,
 });

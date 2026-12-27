@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.auth import require_account, session_for
 from prooflead.db import AccessContext
+from prooflead.delivery.service import allowed_fields, find_field
 from prooflead.errors import ApiError
 from prooflead.fields.models import Entity
 from prooflead.search.client import SearchDown, SearchRefused
@@ -81,8 +82,12 @@ async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
 
 
 @router.get("/fields")
-async def list_fields(entity: Entity, session: Session) -> list[SearchField]:
-    return [field_out(field) for field in await usable_fields(session, entity)]
+async def list_fields(entity: Entity, session: Session, ctx: Context) -> list[SearchField]:
+    allowed = await allowed_fields(session, str(ctx.account_id), entity)
+    return [
+        field_out(field, find_field(allowed, field.key))
+        for field in await usable_fields(session, entity)
+    ]
 
 
 @router.post("/sentence")

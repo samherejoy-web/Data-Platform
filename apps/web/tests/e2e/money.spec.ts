@@ -16,6 +16,20 @@ import {
 
 test.use({ actionTimeout: 10_000 });
 startAdmin({ search: true });
+// After a failure, the next test gets new people. They also must be in the team.
+test.beforeAll(async () => {
+  const { id: teamId } = await prisma.team.upsert({
+    where: { slug: SLUG },
+    create: { name: NAME, slug: SLUG },
+    update: {},
+  });
+  await prisma.teamMember.createMany({
+    data: [
+      { teamId, userId: ids.operations, role: 'OWNER' },
+      { teamId, userId: ids.support, role: 'MEMBER' },
+    ],
+  });
+});
 test.afterAll(async () => {
   await clearSearch();
 });
@@ -38,7 +52,7 @@ const people = Array.from({ length: 6 }, (_, i) => {
   const status = i === 5 ? 'Undeliverable' : 'Deliverable';
   return [
     ...[name, 'Tester', 'CTO', 'Acme', 'acme.example'],
-    ...[`${name}@acme.example`, status, today],
+    ...[`${name.toLowerCase()}@acme.example`, status, today],
   ].join(',');
 });
 const rows = (page: Page) => rowsOf(page, 'People');
@@ -53,13 +67,7 @@ test('a member shows the contacts of a record for one credit', async ({
   page,
 }) => {
   test.setTimeout(150_000);
-  const team = await prisma.team.create({ data: { name: NAME, slug: SLUG } });
-  await prisma.teamMember.create({
-    data: { teamId: team.id, userId: ids.operations, role: 'OWNER' },
-  });
-  await prisma.teamMember.create({
-    data: { teamId: team.id, userId: ids.support, role: 'MEMBER' },
-  });
+  const team = await prisma.team.findUniqueOrThrow({ where: { slug: SLUG } });
   await signIn(page, 'operations');
   await importPeople(page, HEADER, people);
   await expect
@@ -80,7 +88,7 @@ test('a member shows the contacts of a record for one credit', async ({
   await credits(page, 25);
   const open = page.getByRole('button', { name: /^Show contacts/ });
   await expect(open).toBeDisabled();
-  await expect(page.getByRole('main')).not.toContainText('buyera@');
+  await expect(page.getByRole('main')).not.toContainText(/buyera@/i);
 
   // The keyboard is sufficient.
   await page.getByLabel('Select Buyera Tester').press('Space');
@@ -88,7 +96,7 @@ test('a member shows the contacts of a record for one credit', async ({
   const dialog = page.getByRole('dialog', {
     name: 'Show contacts of 1 record',
   });
-  await expect(dialog.getByRole('status')).toHaveText('1 credits');
+  await expect(dialog.getByRole('status')).toHaveText('1 credit');
   expect(await seriousIssues(page)).toEqual([]);
   await dialog.getByRole('button', { name: 'Show contacts' }).press('Enter');
   await expect(dialog).toHaveCount(0);
@@ -115,6 +123,8 @@ test('an export shows its price, its progress, the file and the receipt', async 
     name: 'Export 4 selected records',
   });
   await expect(dialog.getByRole('status')).toContainText('credits maximum');
+  // The free plan has no phone numbers.
+  await expect(dialog.getByText(/^Not in the file/)).toContainText('phone');
   expect(await seriousIssues(page)).toEqual([]);
   await dialog.getByRole('button', { name: 'Start the export' }).click();
   await expect(page).toHaveURL(at('exports'));

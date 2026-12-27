@@ -240,7 +240,10 @@ const Shop = ({
               item(
                 pack.key,
                 pack.name,
-                t('price-credits', { number: show(pack.credits) }),
+                t('price-credits', {
+                  count: pack.credits,
+                  number: show(pack.credits),
+                }),
                 money(pack.price[currency], currency),
                 { pack: pack.key }
               )

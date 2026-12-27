@@ -15,6 +15,7 @@ export const Balance = ({ teamId }: { teamId: string }) => {
     <p role="status" className="whitespace-nowrap tabular-nums text-mut">
       {data &&
         t('credits-available', {
+          count: data.available,
           number: data.available.toLocaleString(i18n.language),
         })}
     </p>

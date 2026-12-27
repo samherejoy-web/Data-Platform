@@ -494,6 +494,20 @@ async def test_a_search_has_a_time_limit(
 # The IDs for an export
 
 
+async def test_the_fields_say_what_the_plan_can_export(index: Index, api: Api) -> None:
+    """The free plan shows that a phone number exists, and it cannot get the number."""
+    await load(index, ASHA)
+    fields = (await api.call("GET", f"{URL}/fields")).json()
+    assert {item["type"] for item in fields if not item["can_reveal"]} >= {"phone"}
+    everything = {item["key"] for item in fields if item["visible"]}
+    good = {item["key"] for item in fields if item["can_export"]}
+    assert {"full_name", "primary_email"} <= good < everything
+    body = {"entity": "person", "filters": {"all": []}, "count": 1}
+    for number, key in enumerate(sorted(everything)):
+        price = await api.call("POST", "/v1/exports/price", body | {"columns": [key]})
+        assert (price.status_code == 200) == (key in good), (number, key, price.text)
+
+
 async def test_an_export_takes_the_first_results(
     index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
