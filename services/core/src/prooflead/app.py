@@ -20,6 +20,7 @@ from prooflead.credits import routes as credits
 from prooflead.db import Database
 from prooflead.delivery import routes as delivery
 from prooflead.errors import add_error_handlers
+from prooflead.exports import routes as exports
 from prooflead.fields import routes as fields
 from prooflead.imports import routes as imports
 from prooflead.logging import RequestMiddleware, configure_logging
@@ -119,6 +120,7 @@ def create_app(
     app.include_router(plans.router)
     app.include_router(credits.router)
     app.include_router(delivery.router)
+    app.include_router(exports.router)
     app.include_router(payments.router)
     app.include_router(imports.router)
     app.include_router(search.router)

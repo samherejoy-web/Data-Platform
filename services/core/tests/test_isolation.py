@@ -246,6 +246,8 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "deliveries",
         "delivery_companies",
         "email_checks",
+        "export_rows",
+        "exports",
         "field_defs",
         "import_batches",
         "import_parts",

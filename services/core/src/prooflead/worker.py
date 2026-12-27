@@ -4,15 +4,19 @@ import asyncio
 import logging
 import signal
 import uuid
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 
 import dns.asyncresolver
+import httpx2
 
+from prooflead.checks.email import EmailCheck, NoEmailCheck, email_check
 from prooflead.checks.mx import MailProviders
 from prooflead.config import Settings
 from prooflead.credits.changes import run_due
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
+from prooflead.exports.run import ExportWork, queue_due, remove_old_files
+from prooflead.exports.service import RUN as EXPORT
 from prooflead.fields.models import Entity
 from prooflead.imports import service
 from prooflead.imports.load import run_batch, undo_batch
@@ -32,6 +36,7 @@ IDLE_SECONDS = 1
 FAULT_SECONDS = 5
 CREDIT_SECONDS = 60
 PAYMENT_SECONDS = 60
+EXPORT_SECONDS = 60
 REBUILD = "search_rebuild"
 # The status of a batch while its job runs.
 STEPS = {
@@ -47,7 +52,11 @@ def _batch(job: Job) -> uuid.UUID:
 
 
 def handlers(
-    database: Database, storage: Storage, cipher: ContactCipher, search: SearchClient | None = None
+    database: Database,
+    storage: Storage,
+    cipher: ContactCipher,
+    search: SearchClient | None = None,
+    checks: EmailCheck | None = None,
 ) -> Mapping[str, Handler]:
     async def profile(job: Job) -> None:
         await service.profile_upload(database, storage, cipher, _batch(job))
@@ -64,7 +73,15 @@ def handlers(
     async def undo(job: Job) -> None:
         await undo_batch(database, cipher, _batch(job))
 
+    async def export(job: Job) -> None:
+        def moved() -> None:
+            job.moved = True
+
+        work = ExportWork(database, storage, cipher, checks or NoEmailCheck())
+        await work.run(uuid.UUID(job.payload["export"]), moved)
+
     found: dict[str, Handler] = {
+        EXPORT: export,
         service.PROFILE: profile,
         service.DRY_RUN: dry_run,
         service.RUN: run,
@@ -80,14 +97,27 @@ def handlers(
 
 
 def make_queue(
-    database: Database, storage: Storage, cipher: ContactCipher, search: SearchClient | None = None
+    database: Database,
+    storage: Storage,
+    cipher: ContactCipher,
+    search: SearchClient | None = None,
+    checks: EmailCheck | None = None,
+    kinds: Container[str] | None = None,
 ) -> Queue:
+    """`kinds` limits the jobs, so that a long job of one kind does not stop the others."""
+
     async def gave_up(job: Job) -> None:
         if job.kind in STEPS:
             # Without this, the page shows a step that never ends.
             await service.fail(database, _batch(job), "internal_error", STEPS[job.kind])
+        if job.kind == EXPORT:
+            work = ExportWork(database, storage, cipher, NoEmailCheck())
+            await work.gave_up(uuid.UUID(job.payload["export"]))
 
-    return Queue(database, handlers(database, storage, cipher, search), gave_up=gave_up)
+    found = handlers(database, storage, cipher, search, checks)
+    if kinds is not None:
+        found = {kind: handler for kind, handler in found.items() if kind in kinds}
+    return Queue(database, found, gave_up=gave_up)
 
 
 async def queue_rebuilds(database: Database, search: SearchClient) -> None:
@@ -139,6 +169,17 @@ async def find_providers(providers: MailProviders) -> None:
             await asyncio.sleep(IDLE_SECONDS)
 
 
+async def settle_exports(database: Database, storage: Storage) -> None:
+    """Starts the exports that waited, and removes the old files."""
+    while True:
+        try:
+            await queue_due(database)
+            await remove_old_files(database, storage)
+        except Exception as error:
+            log.error("export work failed", extra={"error": type(error).__name__})
+        await asyncio.sleep(EXPORT_SECONDS)
+
+
 async def settle_payments(database: Database, providers: Providers) -> None:
     """Gives the monthly credits, ends the plans, and stops renewals at the providers."""
     while True:
@@ -176,8 +217,13 @@ async def main() -> None:
     if settings.opensearch_url:
         search = SearchClient(settings.opensearch_url, settings.opensearch_prefix)
     mail = MailProviders(database, dns.asyncresolver.Resolver())
+    storage = S3Storage(settings)
+    http = httpx2.AsyncClient(trust_env=False)
+    checks = email_check(settings, database, cipher, http)
     jobs = [
-        work(make_queue(database, S3Storage(settings), cipher, search)),
+        work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD})),
+        work(make_queue(database, storage, cipher, None, checks, kinds={EXPORT})),
+        settle_exports(database, storage),
         find_providers(mail),
         settle_credits(database),
         settle_payments(database, payments),
@@ -196,6 +242,7 @@ async def main() -> None:
         if search is not None:
             await search.close()
         await payments.close()
+        await http.aclose()
         await database.dispose()
 
 
