@@ -97,7 +97,7 @@ it.each([
   ['events', 'operations', 403],
   ['events', 'finance', 403],
   ['events', 'compliance', 200],
-  ['names', 'support', 403],
+  ['names', 'support', 200],
   ['names', 'operations', 200],
   ['names', 'finance', 200],
   ['names', 'compliance', 200],
@@ -147,8 +147,8 @@ describe('the list of the customers', () => {
     expect(found).toEqual(expect.arrayContaining([team.id, other.id]));
   });
 
-  it('is only for finance and the superadmin', async () => {
-    for (const role of ['operations', 'compliance', 'support'] as const)
+  it('is only for finance, support and the superadmin', async () => {
+    for (const role of ['operations', 'compliance'] as const)
       expect((await staffCall('accounts', await cookieOf(role))).status).toBe(
         403
       );

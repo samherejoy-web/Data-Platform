@@ -29,6 +29,11 @@ test('the overview shows the present state', async ({ page }) => {
     'Overview',
     'Fields',
     'Imports',
+    'Customers',
+    'Suppression',
+    'Markets',
+    'Jobs',
+    'Plans',
     'Rates',
     'Brand',
     'Audit',
@@ -36,17 +41,32 @@ test('the overview shows the present state', async ({ page }) => {
   ]);
   await nav.getByRole('link', { name: 'Security' }).click();
   await expect(page.getByText('The second factor is active')).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(7);
+  await expect(nav.getByRole('link')).toHaveCount(12);
   await checkPage(page, 'security');
 });
 
-test('a support user has no other page and no rights', async ({ page }) => {
+test('a support user has only the pages of support', async ({ page }) => {
   await signIn(page, 'support');
   await page.goto('/admin');
   const nav = page.getByRole('navigation', { name: 'Main' });
-  await expect(nav.getByRole('link')).toHaveText(['Overview', 'Security']);
+  await expect(nav.getByRole('link')).toHaveText([
+    'Overview',
+    'Customers',
+    'Suppression',
+    'Markets',
+    'Security',
+  ]);
   await checkPage(page, 'overview-support');
-  for (const name of ['fields', 'imports', 'rates', 'brand', 'audit']) {
+  const areas = [
+    'jobs',
+    'fields',
+    'imports',
+    'plans',
+    'rates',
+    'brand',
+    'audit',
+  ];
+  for (const name of areas) {
     expect((await page.request.get(`/admin/${name}`)).status()).toBe(404);
     const reply = await page.request.get(`${core}/${name}`);
     expect(reply.status()).toBe(403);

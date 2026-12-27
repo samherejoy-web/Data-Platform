@@ -16,7 +16,7 @@ from prooflead.db import AccessContext
 from prooflead.delivery import service
 from prooflead.delivery.models import Contact, PriceIn, PriceOut, PriceRow, RevealIn, RevealOut
 from prooflead.delivery.models import RevealRow as Row
-from prooflead.delivery.service import Priced, Record
+from prooflead.delivery.service import Priced, Record, do_not_call
 from prooflead.errors import ApiError
 from prooflead.fields.models import CONTACT_TYPES, FieldDef
 from prooflead.plans.service import active_plan, check_not_suspended
@@ -180,9 +180,5 @@ def _contact(record: Record, key: str, allowed: Mapping[str, FieldDef]) -> Conta
     if key not in owner.emails:
         # The person asked for this, so the flag is for the number in each field, and it is
         # always in the answer.
-        details["do_not_call"] = any(
-            owner.row["attributes"].get(f"{name}_do_not_call") is True
-            for name, other in owner.contacts.items()
-            if other == value
-        )
+        details["do_not_call"] = do_not_call(owner, value)
     return Contact(value=value, **details)

@@ -312,8 +312,27 @@ test('staff approve a customer, add credits and change a plan', async ({
   await expect(rowsOf(page, 'History')).toHaveCount(2);
   await checkPage(page, 'admin-plans');
 
+  // The report of the new account waits for this decision.
+  await page.goto('/admin/customers');
+  const report = rowsOf(page, 'Bounce reports');
+  await expect(report).toHaveCount(1);
+  await expect(report).toContainText('less than 7 days old');
+  await report.getByRole('button', { name: /^Approve/ }).click();
+  const decision = page.getByRole('alertdialog', {
+    name: 'Approve the bounce report',
+  });
+  expect(await seriousIssues(page)).toEqual([]);
+  await decision.getByLabel('Reason').fill('The address does not exist');
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await expect(decision).toHaveCount(0);
+  await expect(page.getByText('No report waits')).toBeVisible();
+
   // The customer sees the credits.
   await signIn(page, 'operations');
   await page.goto(at('search'));
-  await credits(page, 522);
+  // 22 credits, 500 from staff, and 1 for the bounce.
+  await expect(async () => {
+    await page.reload();
+    await credits(page, 523);
+  }).toPass({ timeout: 30_000 });
 });

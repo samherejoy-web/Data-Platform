@@ -13,7 +13,7 @@ const ExportsPage = () => {
   if (isLoading) return <Loading />;
   if (isError) return <Error message={isError.message} />;
   if (!team) return <Error message={t('team-not-found')} />;
-  return <Exports key={team.id} teamId={team.id} />;
+  return <Exports key={team.id} teamId={team.id} slug={team.slug} />;
 };
 
 ExportsPage.getLayout = (page: ReactElement) => (

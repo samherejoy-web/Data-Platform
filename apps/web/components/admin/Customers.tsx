@@ -17,6 +17,7 @@ import { core, staffData, textOf } from '@/lib/admin/request';
 import { newKey } from '@/lib/money/api';
 import type { StaffPageProps } from '@/lib/staff/guard';
 import { AdminPage, LoadError } from './AdminPage';
+import { BounceReports } from './BounceReports';
 import { StaffConfirm } from './StaffConfirm';
 import { FormError, ReasonAndButtons, useStaffForm } from './StaffForm';
 
@@ -91,10 +92,21 @@ const SettingsForm = ({
       throw new FormError({
         limit: 'Write a whole number, or leave this empty.',
       });
-    await core(`/accounts/${encodeURIComponent(customer.id)}`, 'PATCH', {
+    const wanted = {
       status: form.get('status'),
       plan: form.get('plan'),
       daily_export_limit: limit ? Number(limit) : null,
+    };
+    // The customer can pay for a plan while this form is open. So send only the changes.
+    const changes = Object.fromEntries(
+      Object.entries(wanted).filter(
+        ([name, value]) => value !== customer[name as keyof typeof wanted]
+      )
+    );
+    if (!Object.keys(changes).length)
+      throw new FormError({ reason: 'Nothing changed.' });
+    await core(`/accounts/${encodeURIComponent(customer.id)}`, 'PATCH', {
+      ...changes,
       reason,
     });
     return 'The customer is saved.';
@@ -117,7 +129,7 @@ const SettingsForm = ({
       </Field>
       <Field
         label="Plan"
-        hint="A paid plan of the customer can be higher. Then the higher plan counts."
+        hint="If the customer pays for a higher plan, that plan comes back at the next payment."
       >
         {(field) => (
           <Select {...field} name="plan" defaultValue={customer.plan}>
@@ -510,7 +522,12 @@ export const Customers = ({ staff }: Pick<StaffPageProps, 'staff'>) => {
             <CreditForm {...form} />
           ))}
       </Dialog>
-      {money && <Changes role={staff.role} me={me?.id} />}
+      {money && (
+        <>
+          <BounceReports />
+          <Changes role={staff.role} me={me?.id} />
+        </>
+      )}
     </AdminPage>
   );
 };

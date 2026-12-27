@@ -36,6 +36,7 @@ const Content = ({
   const [price, setPrice] = useState<{ query: string; credits: number }>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  const [round, setRound] = useState(0);
   const key = useRef(newKey());
   const query = JSON.stringify([ids, chosen, uncertain]);
   const known = price?.query === query ? price.credits : undefined;
@@ -59,7 +60,7 @@ const Content = ({
     };
     // The query has all of the request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [teamId, entity, query]);
+  }, [teamId, entity, query, round]);
 
   const submit = async () => {
     if (known === undefined) return;
@@ -87,10 +88,12 @@ const Content = ({
       );
       onClose();
     } catch (error) {
-      setProblem(textOf(error));
-      // The person must see the new price before the next try.
-      if (error instanceof RequestError && error.code === 'price_changed')
+      if (error instanceof RequestError && error.code === 'price_changed') {
+        // The person must see the new price before the next try.
+        toast.error(textOf(error));
         setPrice(undefined);
+        setRound((old) => old + 1);
+      } else setProblem(textOf(error));
     } finally {
       setBusy(false);
     }

@@ -722,6 +722,17 @@ async def test_a_plan_that_staff_gave_stays(
     assert await account_plan(database_urls) == ["growth"]
 
 
+async def test_a_paid_plan_comes_back_after_a_lower_one(
+    shop: Shop, database_urls: DatabaseUrls
+) -> None:
+    order = shop.buy(plan="starter")["order"]
+    assert ok(shop.invoice(order, "in_1"))
+    # Staff saved an old page.
+    await run_as(database_urls.superuser, "UPDATE core.account_settings SET plan = 'free'")
+    assert ok(renew(shop, order, "in_2", 1))
+    assert await account_plan(database_urls) == ["starter"]
+
+
 # Refunds and disputes
 
 
