@@ -113,12 +113,10 @@ describe('staff without a second factor', () => {
   });
 
   it('sees its own state', async () => {
-    const reply = await staffCall(
-      'me',
-      await sessionCookie((await createStaff('finance')).id)
-    );
+    const { id } = await createStaff('finance');
+    const reply = await staffCall('me', await sessionCookie(id));
     expect(reply.json).toEqual({
-      data: { role: 'finance', secondFactor: 'missing', activeUntil: null },
+      data: { id, role: 'finance', secondFactor: 'missing', activeUntil: null },
     });
     const other = await staffCall(
       'me',
@@ -155,7 +153,9 @@ describe('staff with a second factor', () => {
     expect(await open(staffPage('finance'), cookie)).toEqual({
       notFound: true,
     });
-    expect((await staffCall('me', cookie)).json).toEqual({ data: staff });
+    expect((await staffCall('me', cookie)).json).toEqual({
+      data: { id, ...staff },
+    });
     const members = await staffCall('members', cookie);
     expect(members.status).toBe(403);
     expect(members.json.error.code).toBe('forbidden');

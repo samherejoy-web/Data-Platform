@@ -3,8 +3,8 @@ import { type Page, expect } from '@playwright/test';
 import { prisma } from '@/lib/prisma';
 import { clearSearch } from '../support/real-core';
 import { checkPage, seriousIssues } from './support/page-checks';
+import { importPeople } from './support/people';
 import {
-  core,
   ids,
   origin,
   rowsOf,
@@ -38,60 +38,6 @@ const people = Array.from({ length: 30 }, (_, i) => {
   ].join(',');
 });
 
-/** Loads the persons through the API. The import page has its own tests. */
-const importPeople = async (page: Page) => {
-  const imports = `${core}/imports`;
-  const headers = { origin };
-  const text = [HEADER.join(','), ...people].join('\n');
-  const made = await page.request.post(imports, {
-    headers,
-    data: {
-      filename: 'people.csv',
-      size_bytes: text.length,
-      source_name: 'Search test',
-    },
-  });
-  expect(made.status(), await made.text()).toBe(201);
-  const batch = `${imports}/${(await made.json()).id}`;
-  const read = async () => (await page.request.get(batch)).json();
-  const until = async (status: string) => {
-    await expect
-      .poll(async () => (await read()).status, { timeout: 30_000 })
-      .toBe(status);
-    return read();
-  };
-  const part = await page.request.put(`${batch}/parts/1`, {
-    headers: { ...headers, 'content-type': 'application/octet-stream' },
-    data: Buffer.from(text),
-  });
-  expect(part.status()).toBe(204);
-  await page.request.post(`${batch}/complete`, { headers });
-  let now = await until('mapping');
-  const mapping = HEADER.map((key, position) => ({
-    position,
-    action: 'map',
-    key,
-  }));
-  const saved = await page.request.put(`${batch}/mapping`, {
-    headers,
-    data: { version: now.version, mapping },
-  });
-  expect((await saved.json()).problems, await saved.text()).toEqual({});
-  for (const [step, status] of [
-    ['dry-run', 'ready'],
-    ['start', 'done'],
-  ]) {
-    now = await read();
-    const sent = await page.request.post(`${batch}/${step}`, {
-      headers,
-      data: { version: now.version },
-    });
-    expect(sent.ok(), await sent.text()).toBe(true);
-    now = await until(status);
-  }
-  expect(now.counts.created).toBe(30);
-};
-
 const total = (page: Page, text: string) =>
   expect(
     page.getByRole('status').filter({ hasText: new RegExp(`^${text}$`) })
@@ -117,7 +63,7 @@ test('the search finds the imported persons', async ({ page }) => {
       data: { teamId: team.id, userId: ids[role], role: 'MEMBER' },
     });
   await signIn(page, 'operations');
-  await importPeople(page);
+  await importPeople(page, HEADER, people);
   // The worker copies the records to the index.
   await expect
     .poll(
@@ -215,7 +161,7 @@ test('filters, sort and columns make a view that a colleague can open', async ({
   expect(await seriousIssues(page)).toEqual([]);
   await columns.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('columnheader', { name: 'City' })).toHaveCount(0);
-  await expect(page.getByRole('columnheader').nth(1)).toHaveText('Title');
+  await expect(page.getByRole('columnheader').nth(2)).toHaveText('Title');
   await expect(page.getByRole('columnheader').last()).toHaveText('First name');
 
   // Save it.
@@ -233,7 +179,7 @@ test('filters, sort and columns make a view that a colleague can open', async ({
   await page.goto(address);
   await expect(filters(page)).toContainText('City not: is Pune or Austin');
   await total(page, '10 people');
-  await expect(page.getByRole('columnheader').nth(1)).toHaveText('Title');
+  await expect(page.getByRole('columnheader').nth(2)).toHaveText('Title');
   await expect(rows(page).first()).toContainText('Namez');
   await checkPage(page, 'search-view');
 
