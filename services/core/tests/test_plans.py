@@ -189,7 +189,7 @@ async def test_a_bad_catalog_is_refused(database: Database, change: Callable[[An
 async def test_no_one_can_change_a_plan_version(database_urls: DatabaseUrls, who: str) -> None:
     for statement in (
         "UPDATE core.plan_versions SET reason = 'changed'",
-        "TRUNCATE core.plan_versions",
+        "TRUNCATE core.plan_versions CASCADE",
     ):
         with pytest.raises(DBAPIError, match=r"append-only|permission denied"):
             await run_as(getattr(database_urls, who), statement)

@@ -123,7 +123,8 @@ def upgrade() -> None:
             hold_id uuid REFERENCES core.credit_holds (id),
             -- The charge that a give_back row returns.
             charge_id bigint REFERENCES core.credit_ledger (id),
-            -- The lot that an expire row ends.
+            -- The lot that an expire row ends, or that an adjust row takes from. A refund of a
+            -- payment takes only from the lots of that payment.
             lot_id bigint REFERENCES core.credit_ledger (id),
             -- The end of the new lot. For a charge, the first end of the lots that it used.
             ends_at timestamptz,
@@ -137,7 +138,8 @@ def upgrade() -> None:
             CHECK ((kind = 'charge') = (user_id IS NOT NULL)),
             CHECK (kind = 'charge' OR hold_id IS NULL),
             CHECK ((kind = 'give_back') = (charge_id IS NOT NULL)),
-            CHECK ((kind = 'expire') = (lot_id IS NOT NULL)),
+            CHECK (CASE kind WHEN 'expire' THEN lot_id IS NOT NULL
+                WHEN 'adjust' THEN true ELSE lot_id IS NULL END),
             CHECK ((kind = 'expire') = (key IS NULL)),
             CHECK ((key IS NULL) = (request_hash IS NULL))
         )
@@ -221,6 +223,14 @@ def upgrade() -> None:
                     AND l.ends_at <= NEW.created_at AND l.remaining >= -NEW.credits;
                 IF NOT FOUND THEN
                     RAISE EXCEPTION 'this lot has not ended, or it has less credits';
+                END IF;
+            ELSIF NEW.kind = 'adjust' AND NEW.lot_id IS NOT NULL THEN
+                UPDATE core.credit_lots l SET remaining = l.remaining + NEW.credits
+                WHERE l.id = NEW.lot_id AND l.account_id = NEW.account_id
+                    AND l.remaining >= -NEW.credits
+                RETURNING l.ends_at INTO NEW.ends_at;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'this lot has less credits';
                 END IF;
             ELSIF NEW.kind IN ('charge', 'adjust') THEN
                 IF NEW.hold_id IS NOT NULL THEN
