@@ -76,6 +76,10 @@ _SETTINGS = text(
     "SELECT status, daily_export_limit FROM core.account_settings WHERE account_id = :account"
 )
 # The records of these IDs do not count a second time.
+_NEVER_DELIVERED = text(
+    "SELECT unnest(CAST(:ids AS uuid[])) EXCEPT SELECT record_id FROM core.deliveries"
+    " WHERE account_id = :account AND record_id = ANY(CAST(:ids AS uuid[]))"
+)
 _COUNTED = text(
     "SELECT count(*) FROM core.deliveries WHERE account_id = :account"
     " AND counted_at >= coalesce(CAST(:since AS timestamptz), '-infinity')"
@@ -487,10 +491,22 @@ async def check_limits(
     await check_new_records(session, account, ids, card, now)
 
 
+async def check_order(
+    session: AsyncSession, account: str, ids: Sequence[uuid.UUID], card: RateCard, now: datetime
+) -> None:
+    """The limits for an export before its price for each record is known.
+
+    A record that the account got before can be free, so it does not count here. The delivery of
+    each group then does the exact check.
+    """
+    new = await session.scalars(_NEVER_DELIVERED, {"account": account, "ids": list(ids)})
+    await check_new_records(session, account, list(new), card, now)
+
+
 async def check_new_records(
     session: AsyncSession, account: str, ids: Sequence[uuid.UUID], card: RateCard, now: datetime
 ) -> None:
-    """The same limits for these IDs. An export uses it before it holds credits.
+    """The same limits for these IDs.
 
     `card` has the values of the plan. An account without approval has a limit for all time. The
     daily limit is the value of the account, or that of the card. A day starts at midnight in UTC.
@@ -517,6 +533,15 @@ async def check_new_records(
         raise ApiError(
             403, "daily_limit", f"This is more than the daily limit of {limit:,} records."
         )
+
+
+def do_not_call(owner: Record, value: str) -> bool:
+    """True if a field with this phone number has the flag. The flag is for the number."""
+    return any(
+        owner.row["attributes"].get(f"{name}_do_not_call") is True
+        for name, other in owner.contacts.items()
+        if other == value
+    )
 
 
 def given(priced: Priced) -> list[str]:

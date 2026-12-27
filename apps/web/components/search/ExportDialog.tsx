@@ -51,6 +51,7 @@ const Content = ({
   const [price, setPrice] = useState<Price>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  const [round, setRound] = useState(0);
   const key = useRef(newKey());
 
   const number = /^\d+$/.test(count.trim()) ? Number(count) : NaN;
@@ -101,7 +102,12 @@ const Content = ({
       current = false;
       clearTimeout(timer);
     };
-  }, [teamId, query, good]);
+  }, [teamId, query, good, round]);
+
+  // The format is a part of the order, but not of the price.
+  useEffect(() => {
+    key.current = newKey();
+  }, [format]);
 
   const submit = async () => {
     if (!known) return;
@@ -119,9 +125,12 @@ const Content = ({
       await router.push(`/teams/${router.query.slug}/exports`);
     } catch (error) {
       setBusy(false);
-      setProblem(textOf(error));
-      if (error instanceof RequestError && error.code === 'price_changed')
+      if (error instanceof RequestError && error.code === 'price_changed') {
+        // The person must see the new price before the next try.
+        toast.error(textOf(error));
         setPrice(undefined);
+        setRound((old) => old + 1);
+      } else setProblem(textOf(error));
     }
   };
 

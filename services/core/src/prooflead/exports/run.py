@@ -4,13 +4,16 @@ A group charges and delivers in one transaction. So a stop at any place loses no
 nothing two times, and delivers nothing without a charge. The job can run again at any time.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from multiprocessing import get_context
 from typing import Any
 
 from sqlalchemy import text
@@ -28,7 +31,7 @@ from prooflead.errors import ApiError
 from prooflead.exports.files import make_file
 from prooflead.exports.models import Format
 from prooflead.exports.service import DELIVERED, FILE_DAYS, RUN, close, read_export
-from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef
+from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType
 from prooflead.jobs import WORKER, enqueue
 from prooflead.plans.service import check_not_suspended
 from prooflead.rates.models import RateCard, RateVersion
@@ -43,6 +46,9 @@ CHECK_DAYS = 30
 WAIT_HOURS = 24
 FAULT_WAIT = timedelta(minutes=30)
 _EXTENSION = "_extension"
+_DO_NOT_CALL = "_do_not_call"
+# A larger file needs more than some milliseconds, so a different process makes it.
+_CELLS_HERE = 5_000
 # These faults end the export. The account keeps what it got.
 _ENDS = frozenset({"account_suspended", "approval_needed", "daily_limit", "invalid_request"})
 
@@ -68,7 +74,8 @@ _WAIT = text(
     " AS n (position integer, at timestamptz) WHERE r.export_id = :id AND r.position = n.position"
     " AND r.state = 'waiting'"
 )
-_WAKE = text("UPDATE core.exports SET wake_at = :at WHERE id = :id AND status <> 'done'")
+# The status can change after the caller read it, for example after a cancel.
+_WAKE = text("UPDATE core.exports SET wake_at = :at WHERE id = :id AND status = :status")
 _REFUSED = text(
     "UPDATE core.export_rows r SET state = n.state FROM jsonb_to_recordset(CAST(:rows AS jsonb))"
     " AS n (position integer, state text) WHERE r.export_id = :id AND r.position = n.position"
@@ -142,6 +149,10 @@ def _values(record: Record, fields: Sequence[FieldDef], priced: Priced) -> dict[
         if value is not None and owner is not None and item.key in owner.contacts:
             if extra := owner.row["attributes"].get(f"{item.key}{_EXTENSION}"):
                 value = f"{value} ext. {extra}"
+            if item.type == FieldType.phone:
+                # Also without this column in the order, because the customer must know it.
+                flag = delivery.do_not_call(owner, owner.contacts[item.key])
+                values[f"{item.key}{_DO_NOT_CALL}"] = flag
         if value is not None:
             values[item.key] = value
     return values
@@ -154,6 +165,36 @@ def _refusal(priced: Priced) -> str:
         if why in reasons:
             return str(why)
     return str(Why.empty)
+
+
+def _with_flags(
+    columns: Sequence[Mapping[str, str]], rows: Sequence[Mapping[str, Any]]
+) -> list[dict[str, str]]:
+    """Each phone column gets its do-not-call column, if the order does not have it."""
+    there = {item["key"] for item in columns}
+    flags = {key for row in rows for key in row if key.endswith(_DO_NOT_CALL)} - there
+    result = []
+    for item in columns:
+        result.append(dict(item))
+        flag = f"{item['key']}{_DO_NOT_CALL}"
+        if flag in flags:
+            result.append({"key": flag, "label": f"{item['label']} do not call"})
+    return result
+
+
+async def file_of(
+    form: Format, columns: Sequence[tuple[str, str]], rows: Sequence[Mapping[str, Any]]
+) -> bytes:
+    """The file. A large one can need a minute of CPU time, and the other jobs must go on."""
+    if len(columns) * len(rows) <= _CELLS_HERE:
+        return make_file(form, columns, rows)
+    # A new process has no open connection and no lock of this one.
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
+    try:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(pool, make_file, form, columns, rows)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 @dataclass
@@ -225,7 +266,7 @@ class ExportWork:
         waiting = (await session.execute(_NEXT, {"id": row.id})).one()
         if waiting.rows:
             # Without a time, a row became ready after the first query.
-            await session.execute(_WAKE, {"id": row.id, "at": waiting.at})
+            await session.execute(_WAKE, {"id": row.id, "at": waiting.at, "status": "open"})
             return False
         await credits.lock_account(session, row.account_id)
         await close(session, await read_export(session, row.id), "complete")
@@ -370,15 +411,16 @@ class ExportWork:
 
     async def _finish(self, row: Any) -> None:
         """Makes the file and the receipt. It gives the same file each time."""
-        columns = [(item["key"], item["label"]) for item in row.columns]
         async with self.database.session(WORKER) as session:
             sealed = list(await session.scalars(_CONTENT, {"id": row.id}))
             counts = {item.state: item for item in await session.execute(_COUNTS, {"id": row.id})}
-        rows = (json.loads(self.cipher.open(item)) for item in sealed)
+        rows = [json.loads(self.cipher.open(item)) for item in sealed]
+        columns = _with_flags(row.columns, rows)
         file_key = digest = None
         size = 0
         if sealed:
-            data = make_file(Format(row.format), columns, rows)
+            names = [(item["key"], item["label"]) for item in columns]
+            data = await file_of(Format(row.format), names, rows)
             file_key = f"exports/{row.id}.{row.format}"
             digest, size = hashlib.sha256(data).hexdigest(), len(data)
             await self.storage.put(file_key, data)
@@ -394,7 +436,7 @@ class ExportWork:
                 "outcome": row.outcome,
                 "fault": row.fault,
                 "entity": row.entity,
-                "columns": row.columns,
+                "columns": columns,
                 "allow_unknown": row.allow_unknown,
                 "records": row.total,
                 "delivered": delivered.rows if delivered else 0,
@@ -407,8 +449,6 @@ class ExportWork:
                     "format": row.format, "bytes": size, "sha256": digest, "days": FILE_DAYS
                 } if digest else None,
             }  # fmt: skip
-            if row.filters is not None:
-                receipt["filters"] = json.loads(self.cipher.open(row.filters))
             values = {"id": row.id, "now": now, "file": file_key, "receipt": json.dumps(receipt)}
             await session.execute(_DONE, values)
 
@@ -424,7 +464,8 @@ class ExportWork:
                 state="internal_error",
             )  # fmt: skip
             # The next sweep starts the work for the file. The account paid for these records.
-            await session.execute(_WAKE, {"id": one, "at": self.now() + FAULT_WAIT})
+            wake = {"id": one, "at": self.now() + FAULT_WAIT, "status": "closing"}
+            await session.execute(_WAKE, wake)
 
 
 async def queue_due(database: Database) -> int:
@@ -440,9 +481,15 @@ async def remove_old_files(database: Database, storage: Storage) -> int:
     """Removes the files and the values after 7 days. The receipt stays."""
     async with database.session(WORKER) as session:
         found = (await session.execute(_OLD_FILES, {"days": FILE_DAYS})).all()
+    removed = 0
     for row in found:
-        await storage.delete(row.file_key)
-        async with database.session(WORKER) as session:
-            await session.execute(_FORGET_ROWS, {"id": row.id})
-            await session.execute(_FORGET_FILE, {"id": row.id})
-    return len(found)
+        try:
+            await storage.delete(row.file_key)
+            async with database.session(WORKER) as session:
+                await session.execute(_FORGET_ROWS, {"id": row.id})
+                await session.execute(_FORGET_FILE, {"id": row.id})
+            removed += 1
+        except Exception as error:
+            # One bad file must not keep the others. The next run tries again.
+            log.error("export file not removed", extra={"error": type(error).__name__})
+    return removed

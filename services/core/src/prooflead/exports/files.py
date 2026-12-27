@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -22,6 +23,7 @@ _FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", 
 # XML permits no other control characters.
 _NOT_IN_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _LONGEST_CELL = 32_767
+_TIME = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")
 
 Row = Mapping[str, Any]
 
@@ -46,7 +48,8 @@ def _csv_cell(value: Any) -> str:
 
 def _csv(keys: Sequence[str], labels: Sequence[str], rows: Iterable[Row]) -> bytes:
     out = io.StringIO(newline="")
-    writer = csv.writer(out, lineterminator="\r\n")
+    # Some versions of Excel start a new cell at a semicolon, and quotes stop this.
+    writer = csv.writer(out, lineterminator="\r\n", quoting=csv.QUOTE_ALL)
     writer.writerow([_csv_cell(label) for label in labels])
     for row in rows:
         writer.writerow([_csv_cell(row.get(key)) for key in keys])
@@ -72,6 +75,20 @@ def _xlsx(keys: Sequence[str], labels: Sequence[str], rows: Iterable[Row]) -> by
         sheet.append([cell(row.get(key)) for key in keys])
     out = io.BytesIO()
     book.save(out)
+    return _without_time(out)
+
+
+def _without_time(book: io.BytesIO) -> bytes:
+    """The same rows give the same bytes, so the hash in the receipt is always correct."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(book) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "docProps/core.xml":
+                data = _TIME.sub(b"2000-01-01T00:00:00Z", data)
+            entry = zipfile.ZipInfo(name)  # Its time is 1980-01-01.
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            new.writestr(entry, data)
     return out.getvalue()
 
 

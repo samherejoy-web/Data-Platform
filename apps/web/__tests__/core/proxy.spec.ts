@@ -566,6 +566,14 @@ describe('an ID that only the web app knows', () => {
     expect((await change('POST', path, staff)).status).toBe(200);
   });
 
+  it('cannot hide in an encoded path', async () => {
+    const { id } = await createStaffWithFactor('finance');
+    const staff = { cookie: await activeCookie(id) };
+    const path = 'admin/%61ccounts/none/credits';
+    expect((await change('POST', path, staff)).status).toBe(404);
+    expect(seen).toHaveLength(0);
+  });
+
   it('must be a member of the team', async () => {
     const team = { cookie, 'x-account-id': teamA };
     const stranger = (await createUser()).id;

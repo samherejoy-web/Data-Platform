@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
@@ -721,3 +722,142 @@ async def test_a_new_check_does_not_remove_the_bounces(shop: Shop) -> None:
         ("Person 001", "Risky"),
         ("Person 002", "Deliverable"),
     }
+
+
+# The findings of the review
+
+
+async def test_a_phone_always_has_its_do_not_call_flag(shop: Shop) -> None:
+    """The same rule as a reveal: the flag is for the number, in each field that has it."""
+    await shop.kit.load(GOOD | {MOBILE: "+919812345678"}, RAVI | {MOBILE: "+919812345679"})
+    asha = await shop.api.one()
+    await change(shop.kit, asha, mobile_phone_do_not_call=True)
+    done = await shop.run(columns=["full_name", MOBILE, EMAIL])
+    rows = await shop.table(done["id"])
+    flags = {row[list(row)[1]]: row[list(row)[2]] for row in rows}
+    assert flags == {"'+919812345678": "Yes", "'+919812345679": "No"}
+    receipt = (await shop.get(f"/{done['id']}/receipt")).json()
+    assert [item["key"] for item in receipt["columns"]][2] == f"{MOBILE}_do_not_call"
+
+
+async def test_an_export_without_a_phone_has_no_flag(shop: Shop) -> None:
+    await shop.kit.load(GOOD | {MOBILE: "+919812345678"})
+    done = await shop.run()
+    assert len((await shop.table(done["id"]))[0]) == len(COLUMNS)
+
+
+async def test_free_repeats_do_not_count_at_the_order(shop: Shop) -> None:
+    await shop.kit.load(*people(4))
+    ids = await shop.api.ids()
+    assert (await shop.run(ids[:3]))["status"] == "complete"
+    # These records count for yesterday.
+    await run_as(
+        shop.kit.urls.superuser,
+        "UPDATE core.deliveries SET counted_at = counted_at - interval '1 day'",
+    )
+    await set_card(shop.kit, daily_export_limit=2)
+    again = await shop.run(ids[:3])
+    assert (again["status"], again["charged"]) == ("complete", 0)
+    assert (await shop.run(ids))["status"] == "complete"
+
+
+async def test_a_cancel_between_the_count_and_the_wait(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await shop.kit.load(*people(1))
+    later = datetime.now(UTC) + timedelta(hours=5)
+    shop.checks.known = {"p000": Check(Status.unknown, None, retry_at=later)}
+    one = (await shop.order())["id"]
+
+    class Between:
+        """Cancels the export after the count, and before the wait is saved."""
+
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.session, name)
+
+        async def execute(self, statement: Any, values: Any = None) -> Any:
+            if statement is work._WAKE:
+                async with shop.kit.database.session(WORKER) as other:
+                    await credits.lock_account(other, "a")
+                    await work.close(
+                        other, await work.read_export(other, uuid.UUID(one)), "cancelled"
+                    )
+            return await self.session.execute(statement, values)
+
+    waits = ExportWork._wait_or_close
+
+    async def cancelled(self: ExportWork, session: Any, row: Any) -> bool:
+        return await waits(self, Between(session), row)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ExportWork, "_wait_or_close", cancelled)
+    await shop.work().run(uuid.UUID(one))
+    [row] = await shop.kit.all("SELECT status, wake_at FROM core.exports")
+    assert (row["status"], row["wake_at"]) == ("closing", None)
+
+
+async def test_the_receipt_keeps_the_filters_encrypted(shop: Shop) -> None:
+    await shop.kit.load(GOOD)
+    filters = {"text": "Asha Rao"}
+    sealed = shop.kit.cipher.seal(json.dumps(filters))
+    one = (await shop.order())["id"]
+    await run_as(
+        shop.kit.urls.superuser,
+        f"UPDATE core.exports SET filters = decode('{sealed.hex()}', 'hex')",  # noqa: S608 - hex
+    )
+    await shop.work().run(uuid.UUID(one))
+    [row] = await shop.kit.all("SELECT CAST(receipt AS text) AS receipt FROM core.exports")
+    assert "Asha" not in row["receipt"]
+    # The person who can read the receipt sees them.
+    assert (await shop.get(f"/{one}/receipt")).json()["filters"] == filters
+
+
+def test_an_excel_file_is_the_same_each_time() -> None:
+    columns, rows = [("a", "A")], [{"a": "x"}, {"a": 2}]
+    first = make_file(Format.xlsx, columns, rows)
+    time.sleep(2.1)  # A ZIP file holds the time in steps of 2 seconds.
+    assert make_file(Format.xlsx, columns, rows) == first
+
+
+def test_a_list_separator_starts_no_formula() -> None:
+    data = make_file(Format.csv, [("a", "A")], [{"a": "x;=1+1"}]).decode("utf-8-sig")
+    assert data == '"A"\r\n"x;=1+1"\r\n'
+
+
+async def test_a_large_file_does_not_stop_the_worker(shop: Shop) -> None:
+    columns = [(f"c{number}", f"C{number}") for number in range(40)]
+    rows = [{key: f"value {number}" for key, _ in columns} for number in range(1500)]
+    longest, last = 0.0, time.monotonic()
+    task = asyncio.create_task(work.file_of(Format.xlsx, columns, rows))
+    while not task.done():
+        await asyncio.sleep(0.01)
+        longest, last = max(longest, time.monotonic() - last), time.monotonic()
+    data = await task
+    assert load_workbook(io.BytesIO(data)).active.max_row == 1501
+    assert data == make_file(Format.xlsx, columns, rows)
+    assert longest < 0.5
+
+
+async def test_a_file_that_storage_keeps_does_not_stop_the_others(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await shop.kit.load(*people(2))
+    ids = await shop.api.ids()
+    first, second = (await shop.run(ids[:1]))["id"], (await shop.run(ids[1:]))["id"]
+    await run_as(
+        shop.kit.urls.superuser,
+        "SET session_replication_role = replica",
+        "UPDATE core.exports SET finished_at = finished_at - interval '8 days'",
+    )
+    delete = shop.files.delete
+
+    async def fails(key: str) -> None:
+        if first in key:
+            raise OSError("no storage")
+        await delete(key)
+
+    monkeypatch.setattr(shop.files, "delete", fails)
+    assert await remove_old_files(shop.kit.database, shop.files) == 1
+    assert [key for key in shop.files.data if second in key] == []

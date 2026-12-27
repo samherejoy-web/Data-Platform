@@ -693,15 +693,19 @@ def _highest(catalog: Catalog, plans: Sequence[str]) -> str:
 
 
 async def _set_plan(session: AsyncSession, account: str, plans: Sequence[str]) -> str:
-    """Changes the plan of the account, but not to a lower plan than staff gave."""
+    """Changes the plan of the account, but not to a lower plan than staff gave.
+
+    If the account has a lower plan than the paid one, the paid plan comes back.
+    """
     values = {"account": account}
     given = (await session.execute(_BILLING, values)).one().plan
     catalog = await active_catalog(session)
     wanted = _highest(catalog, plans)
-    if wanted == given:
+    if wanted == given == FREE:
         return wanted
     await session.execute(_ADD_SETTINGS, values)
     have = str((await session.execute(_READ_PLAN, values)).scalar_one())
+    # A higher plan than before the payment is from staff. An equal one is from the last payment.
     if have == wanted or (have != given and plan_at_least(catalog.plans, have, wanted)):
         return wanted
     await session.execute(_SAVE_PLAN, values | {"plan": wanted})

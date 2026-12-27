@@ -155,24 +155,33 @@ export const callFile = async (caller: Caller, path: string) =>
 const ACCOUNT_PATH = /^\/v1\/admin\/accounts\/([^/]+)/;
 const LIMIT_PATH = /^\/v1\/credits\/limits\/([^/]+)/;
 
+const decoded = (pathname: string) => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    throw new CoreError(400, 'bad_path', 'This address is not valid.');
+  }
+};
+
 export const checkTarget = async (
   { accountId, staff }: Caller,
   path: string
 ) => {
-  const { pathname } = new URL(path, 'http://core');
+  // The core service decodes the path, so "%61ccounts" is also "accounts" there.
+  const pathname = decoded(new URL(path, 'http://core').pathname);
   const account = ACCOUNT_PATH.exec(pathname)?.[1];
   const user = LIMIT_PATH.exec(pathname)?.[1];
   let known = true;
   // For all other persons, the core service refuses the request.
   if (account && staff)
     known = !!(await prisma.team.findUnique({
-      where: { id: decodeURIComponent(account) },
+      where: { id: account },
       select: { id: true },
     }));
   if (user && accountId)
     known = !!(await prisma.teamMember.findUnique({
       where: {
-        teamId_userId: { teamId: accountId, userId: decodeURIComponent(user) },
+        teamId_userId: { teamId: accountId, userId: user },
       },
       select: { id: true },
     }));

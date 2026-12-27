@@ -10,6 +10,7 @@ import { DataTable } from '@/components/ui/data-table';
 import { Dialog } from '@/components/ui/dialog';
 import { PageState } from '@/components/ui/page-state';
 import { toast } from '@/components/ui/toast';
+import useOwnRole from 'hooks/useOwnRole';
 import { textOf } from '@/lib/admin/request';
 import {
   type Export,
@@ -138,7 +139,10 @@ const ReceiptDialog = ({
 };
 
 /** The exports of a team, with their progress. */
-export const Exports = ({ teamId }: { teamId: string }) => {
+export const Exports = ({ teamId, slug }: { teamId: string; slug: string }) => {
+  const role = useOwnRole(slug);
+  // The billing role reads the list and the receipts, but it gets no contacts.
+  const canUse = role !== undefined && role !== 'BILLING';
   const { t, i18n } = useTranslation('common');
   const { status: statusText, reasonOf } = useTexts();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -269,7 +273,7 @@ export const Exports = ({ teamId }: { teamId: string }) => {
             header: t('export-actions'),
             cell: (row) => (
               <span className="flex gap-2 py-1">
-                {row.file_until && (
+                {canUse && row.file_until && (
                   <Button
                     busy={saving === row.id}
                     onClick={async () => {
@@ -283,6 +287,7 @@ export const Exports = ({ teamId }: { teamId: string }) => {
                   </Button>
                 )}
                 {isOpen(row) ? (
+                  canUse &&
                   row.status !== 'finishing' && (
                     <Button onClick={() => setCancelling(row)}>
                       {t('export-stop')}

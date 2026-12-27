@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from prooflead.credits import service as credits
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database, Role
-from prooflead.delivery.service import check_new_records, chosen_fields, staff_rights
+from prooflead.delivery.service import check_order, chosen_fields, staff_rights
 from prooflead.errors import ApiError
 from prooflead.exports.models import (
     ExportIn,
@@ -182,7 +182,7 @@ class Exports:
             most = most_credits(body.entity, terms.fields, terms.card, len(found))
             if most > body.max_credits:
                 raise ApiError(409, "price_changed", f"The price is now up to {most:,} credits.")
-            await check_new_records(session, self.account, found, terms.card, now)
+            await check_order(session, self.account, found, terms.card, now)
             one = uuid.uuid4()
             hold = None
             if most:
@@ -280,6 +280,9 @@ class Exports:
         if row.receipt is None:
             raise ApiError(409, "not_ready", "The receipt is not ready.")
         found: dict[str, Any] = row.receipt
+        if row.filters is not None:
+            # The filters can hold a name, so the stored receipt does not have them.
+            found = found | {"filters": json.loads(self.cipher.open(row.filters))}
         return found
 
     async def receipt_rows(self, one: uuid.UUID, after: int, rows: int) -> list[ReceiptRow]:
