@@ -9,6 +9,7 @@ from collections.abc import Container, Mapping
 import dns.asyncresolver
 import httpx2
 
+from prooflead.bounces import service as bounces
 from prooflead.checks.email import EmailCheck, NoEmailCheck, email_check
 from prooflead.checks.mx import MailProviders
 from prooflead.config import Settings
@@ -120,6 +121,21 @@ def make_queue(
     return Queue(database, found, gave_up=gave_up)
 
 
+def make_bounce_queue(database: Database, cipher: ContactCipher) -> Queue:
+    """A queue of its own, because an import can need hours."""
+
+    async def process(job: Job) -> None:
+        def moved() -> None:
+            job.moved = True
+
+        await bounces.process(database, cipher, uuid.UUID(job.payload["report"]), moved)
+
+    async def gave_up(job: Job) -> None:
+        await bounces.fail(database, uuid.UUID(job.payload["report"]), "internal_error")
+
+    return Queue(database, {bounces.PROCESS: process}, gave_up=gave_up)
+
+
 async def queue_rebuilds(database: Database, search: SearchClient) -> None:
     """Queues a new index if there is none, or if it has an old form."""
     for entity in Entity:
@@ -224,6 +240,7 @@ async def main() -> None:
         work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD})),
         work(make_queue(database, storage, cipher, None, checks, kinds={EXPORT})),
         settle_exports(database, storage),
+        work(make_bounce_queue(database, cipher)),
         find_providers(mail),
         settle_credits(database),
         settle_payments(database, payments),

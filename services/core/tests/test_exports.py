@@ -686,3 +686,38 @@ async def test_a_second_email_is_free_in_a_later_export(shop: Shop) -> None:
     assert (await shop.run())["charged"] == 1
     done = await shop.run(columns=[SECOND])
     assert (done["delivered"], done["charged"]) == (1, 0)
+
+
+# The bounce reports
+
+
+async def bounced(shop: Shop, address: str, *accounts: str) -> None:
+    """A trusted report of each account says that the address does not work."""
+    digest = shop.kit.cipher.digest("email", address).hex()
+    for account in accounts:
+        await run_as(
+            shop.kit.urls.superuser,
+            "WITH r AS (INSERT INTO core.bounce_reports"  # noqa: S608 - fixed test values
+            " (account_id, user_id, file_hash, kind, status, created_at, parsed_at, finished_at)"
+            f" VALUES ('{account}', 'user-{account}', '\\x{digest}', 'csv', 'done', now(), now(),"
+            " now()) RETURNING id)"
+            " INSERT INTO core.bounce_items (report_id, account_id, line, digest, bounced, state,"
+            f" reason) SELECT id, '{account}', 1, '\\x{digest}', true, 'refused', 'free' FROM r",
+        )
+
+
+async def test_a_new_check_does_not_remove_the_bounces(shop: Shop) -> None:
+    """Two accounts are sure. One account makes the address Risky."""
+    await shop.kit.load(*people(3))
+    await bounced(shop, "p000@acme.example", "x", "y")
+    await bounced(shop, "p001@acme.example", "x")
+    done = await shop.run(columns=["full_name", EMAIL, "primary_email_status"])
+    assert (done["delivered"], done["charged"]) == (2, 2)
+    assert done["left_out"] == {"undeliverable": 1}
+    # The result of the check cannot change the answer, so there is no check.
+    assert sorted(shop.checks.asked) == ["p001@acme.example", "p002@acme.example"]
+    rows = await shop.table(done["id"])
+    assert {tuple(row.values())[0::2] for row in rows} == {
+        ("Person 001", "Risky"),
+        ("Person 002", "Deliverable"),
+    }

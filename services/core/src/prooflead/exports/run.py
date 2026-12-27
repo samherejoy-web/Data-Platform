@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.bounces.evidence import UNDELIVERABLE, statuses
 from prooflead.checks.email import EmailCheck
 from prooflead.credits import service as credits
 from prooflead.crypto import ContactCipher
@@ -263,6 +264,14 @@ class ExportWork:
             for digest, address in delivery.addresses(records, fields).items()
             if digest not in states
         }
+        # A mail server that accepts an address does not remove a bounce.
+        async with self.database.session(WORKER) as session:
+            found = await statuses(session, map(bytes.fromhex, wanted))
+        worse = {digest.hex(): status for digest, status in found.items()}
+        for digest, status in worse.items():
+            if status == UNDELIVERABLE:
+                states[digest] = EmailState(status, False, None)
+                del wanted[digest]
         if not wanted:
             return states, {}
         results = await self.checks.check_all(list(wanted.values()))
@@ -274,7 +283,10 @@ class ExportWork:
                 later[digest] = min(result.retry_at, last_try)
                 continue
             checked = result.checked_at.date().isoformat() if result.checked_at else None
-            states[digest] = EmailState(str(result.status), result.catch_all, checked)
+            status = str(result.status)
+            if status != UNDELIVERABLE:
+                status = worse.get(digest, status)
+            states[digest] = EmailState(status, result.catch_all, checked)
         return states, later
 
     async def _deliver(
