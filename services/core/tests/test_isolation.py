@@ -260,6 +260,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "jobs",
         "mail_domains",
         "mail_slots",
+        "opt_outs",
         "payment_events",
         "payment_links",
         "payment_lots",

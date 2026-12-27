@@ -19,7 +19,13 @@ const load = async (settings: Record<string, string> = {}) => {
   };
 };
 
-it.each(['/auth/login', '/auth/reset-password/x', '/invitations/x', '/api/x'])(
+it.each([
+  '/auth/login',
+  '/auth/reset-password/x',
+  '/invitations/x',
+  '/api/x',
+  '/opt-out',
+])(
   'sends the security headers on %s',
   async (path) => {
     const site = await load();

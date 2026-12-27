@@ -17,6 +17,7 @@ from prooflead.auth import TokenMiddleware
 from prooflead.bounces import routes as bounces
 from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
+from prooflead.control import public as opt_out
 from prooflead.control import routes as control
 from prooflead.credits import routes as credits
 from prooflead.db import Database
@@ -123,6 +124,7 @@ def create_app(
     app.include_router(credits.router)
     app.include_router(delivery.router)
     app.include_router(control.router)
+    app.include_router(opt_out.router)
     app.include_router(exports.router)
     app.include_router(payments.router)
     app.include_router(bounces.router)

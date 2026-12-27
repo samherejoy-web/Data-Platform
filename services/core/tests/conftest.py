@@ -235,7 +235,7 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
         " core.payment_lots, core.payment_links, core.payment_reversals, core.payment_events,"
         " core.provider_plans, core.bounce_items, core.bounce_reports,"
         " core.email_checks, core.suppressions, core.suppression_reversals,"
-        " core.account_suppressions",
+        " core.account_suppressions, core.opt_outs",
         "DELETE FROM core.plan_versions WHERE created_by <> 'system'",
         "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
         "DELETE FROM core.brand_versions WHERE version <> 1",

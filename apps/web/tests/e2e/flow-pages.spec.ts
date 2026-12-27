@@ -67,6 +67,8 @@ const visitorPages: [string, string, string][] = [
   ],
   ['sso', '/auth/sso', 'Sign in with SAML SSO'],
   ['magic-link', '/auth/magic-link', 'Welcome back'],
+  ['opt-out', '/opt-out', 'Remove my data'],
+  ['opt-out-button', '/opt-out?token=x', 'Remove my data'],
   ['not-found', '/auth/no-such-page', 'Page not found'],
 ];
 

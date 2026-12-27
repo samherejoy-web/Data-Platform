@@ -79,6 +79,7 @@ const PUBLIC_PATHS = [
   '/invitations',
   '/.well-known',
   '/design-preview',
+  '/opt-out',
 ];
 
 const isBelow = (pathname: string, path: string) =>
