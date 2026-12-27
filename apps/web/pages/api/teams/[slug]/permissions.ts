@@ -6,6 +6,6 @@ import { throwIfNoTeamAccess } from 'models/team';
 export default api({
   GET: async (req, res) => {
     const { role } = await throwIfNoTeamAccess(req, res);
-    res.json({ data: permissions[role] });
+    res.json({ data: permissions[role], role });
   },
 });

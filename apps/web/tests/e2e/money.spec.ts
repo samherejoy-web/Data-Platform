@@ -230,6 +230,17 @@ test('an owner limits a member, and a member cannot pay', async ({ page }) => {
   await expect(page.getByText('The owner of the team buys')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Buy/ })).toHaveCount(0);
   await checkPage(page, 'billing-member');
+
+  // The billing role pays, and it cannot read the list of the members.
+  await prisma.teamMember.updateMany({
+    where: { userId: ids.support },
+    data: { role: 'BILLING' },
+  });
+  await page.goto(at('billing'));
+  await expect(
+    page.getByRole('button', { name: /^Buy/ }).first()
+  ).toBeVisible();
+  await expect(page.getByText('Limits of the members')).toHaveCount(0);
 });
 
 test('a report of a bounce gives the result of each line', async ({ page }) => {
