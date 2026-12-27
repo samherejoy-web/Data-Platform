@@ -22,10 +22,12 @@ from prooflead.config import Settings
 from prooflead.credits import service as credits
 from prooflead.db import AccessContext, Role
 from prooflead.delivery import service as delivery
+from prooflead.errors import ApiError
 from prooflead.fields.models import Entity
 from prooflead.jobs import WORKER
 from prooflead.logging import configure_logging
-from prooflead.rates.models import DEFAULT_CARD
+from prooflead.rates.models import DEFAULT_CARD, RateCard
+from prooflead.rates.service import active
 from prooflead.search import service as search
 
 kit = test_load.kit
@@ -188,6 +190,7 @@ async def test_a_reveal_gives_the_value_and_takes_one_credit(api: Api) -> None:
     [part] = stored["paid"]
     assert (part["kind"], part["credits"], part["user"]) == ("email", 1, "user-1")
     assert part["fields"] == [EMAIL]
+    assert (part["covers"], part["worth"]) == (part["delivered"], 1)
 
 
 async def test_no_stored_row_has_a_contact_value(paid: Api) -> None:
@@ -285,6 +288,49 @@ async def test_the_email_price_is_for_all_emails_of_the_record(api: Api) -> None
     assert third["rows"][0]["reasons"] == {EMAIL: "paid_before", "third_email": "charged"}
 
 
+async def items(api: Api) -> list[Any]:
+    return [item for row in await api.kit.all("SELECT paid FROM core.deliveries ORDER BY first_at")
+            for item in row["paid"]]  # fmt: skip
+
+
+async def test_a_covered_address_is_not_a_delivered_address(api: Api, clock: Clock) -> None:
+    await api.kit.load(GOOD | {SECOND: "asha@home.example"})
+    asha = await api.one()
+
+    def digest(value: str) -> str:
+        return api.kit.cipher.digest("email", value).hex()
+
+    first, second = digest(GOOD[EMAIL]), digest("asha@home.example")
+    # The second address is Unknown, so the account does not get it.
+    await api.reveal(asha, [EMAIL, SECOND])
+    [bought] = await items(api)
+    assert (sorted(bought["covers"]), bought["delivered"]) == (sorted([first, second]), [first])
+    clock.move(days=20)
+    await api.reveal(asha, [EMAIL, SECOND], allow_unknown=True)
+    await api.reveal(asha, [EMAIL, SECOND], allow_unknown=True)
+    [_, later] = await items(api)
+    assert (later["covers"], later["delivered"], later["fields"]) == ([], [second], [SECOND])
+    assert (later["credits"], later["worth"], later["charge"]) == (0, 1, bought["charge"])
+    assert later["at"] == clock.now.isoformat()
+    # The later delivery does not extend the free time.
+    clock.move(days=346)
+    assert (await api.reveal(asha))["charged"] == 1
+
+
+async def test_a_mobile_in_a_different_field_has_the_mobile_price(paid: Api) -> None:
+    await paid.kit.load(RAVI | {WORK: RAVI[MOBILE], MOBILE: ""})
+    assert (await paid.reveal(await paid.one("Ravi Nair"), [WORK]))["charged"] == 5
+
+
+async def test_the_highest_price_of_a_number_applies(paid: Api) -> None:
+    await paid.kit.load(RAVI)
+    ravi = await paid.one("Ravi Nair")
+    # This field has no line type, and the user does not select the mobile field.
+    await change(paid.kit, ravi, home_phone=RAVI[MOBILE])
+    assert (await paid.reveal(ravi, ["home_phone"]))["charged"] == 5
+    assert (await paid.reveal(ravi, [MOBILE]))["charged"] == 0
+
+
 async def test_one_number_in_two_fields_costs_one_time(paid: Api) -> None:
     await paid.kit.load(RAVI | {WORK: RAVI[MOBILE]})
     found = await paid.reveal(await paid.one("Ravi Nair"), [WORK, MOBILE])
@@ -378,7 +424,61 @@ async def test_the_phone_of_the_company_of_a_person(paid: Api) -> None:
     assert (await paid.reveal(str(firm["id"]), **options))["charged"] == 0
 
 
+async def test_two_company_requests_round_up_separately(paid: Api) -> None:
+    firms = [str(one) for one in await firms_of(paid, 2)]
+    options = {"entity": "company", "fields": ["company_phone"]}
+    for number, firm in enumerate(firms):
+        await change(paid.kit, firm, "companies", company_phone=f"+91222654321{number}")
+        assert (await paid.reveal(firm, **options))["charged"] == 1
+
+
 # Rights and limits
+
+
+async def test_the_details_of_a_contact_need_their_own_field(paid: Api) -> None:
+    await paid.kit.load(RAVI | {"mobile_phone_do_not_call": "yes"})
+    ravi = await paid.one("Ravi Nair")
+    await change(paid.kit, ravi, mobile_phone_extension="77", primary_email_catch_all=False)
+    body = paid.body(ravi, [EMAIL, MOBILE])
+    before = (await paid.post("/v1/reveal", body)).json()["rows"][0]["contacts"]
+    assert (before[MOBILE]["extension"], before[EMAIL]["catch_all"]) == ("77", False)
+    await run_as(
+        paid.kit.urls.superuser,
+        "UPDATE core.field_defs SET min_plan = 'growth' WHERE key IN"
+        " ('mobile_phone_extension', 'mobile_phone_line_type', 'primary_email_status',"
+        " 'primary_email_catch_all', 'mobile_phone_do_not_call')",
+    )
+    after = (await paid.post("/v1/reveal", body)).json()["rows"][0]["contacts"]
+    assert (after[MOBILE]["extension"], after[MOBILE]["line_type"]) == (None, None)
+    assert (after[EMAIL]["status"], after[EMAIL]["catch_all"]) == (None, None)
+    # This flag protects a person, so it always comes with the number.
+    assert after[MOBILE]["do_not_call"] is True
+
+
+async def test_an_old_key_follows_the_present_rights(paid: Api) -> None:
+    await paid.kit.load(RAVI)
+    body = paid.body(await paid.one("Ravi Nair"), [EMAIL, MOBILE])
+    first = (await paid.post("/v1/reveal", body)).json()
+    assert len(first["rows"][0]["contacts"]) == 2
+    await set_plan(paid.kit, "free")
+    again = (await paid.post("/v1/reveal", body)).json()
+    assert (again["charged"], list(again["rows"][0]["contacts"])) == (6, [EMAIL])
+    await run_as(
+        paid.kit.urls.superuser,
+        "UPDATE core.field_defs SET visible = false WHERE key = 'primary_email'",
+    )
+    assert (await paid.post("/v1/reveal", body)).json()["rows"][0]["contacts"] == {}
+
+
+async def test_a_price_and_a_reveal_have_the_same_rules(paid: Api) -> None:
+    firms = [str(one) for one in await firms_of(paid, 1)]
+    ids = await paid.ids()
+    for entity, one, field in (("company", firms, "company_name"), ("person", ids, "title")):
+        body = paid.body(one, [field], entity=entity)
+        for path in ("/v1/price", "/v1/reveal"):
+            assert await paid.fault(body, path) == (422, "invalid_request")
+        found = await paid.price(one, [field], entity=entity, purpose="export")
+        assert found["credits"] == 1
 
 
 async def test_the_free_plan_gets_no_phone(api: Api) -> None:
@@ -525,7 +625,7 @@ async def test_a_fault_after_the_charge_takes_no_credit(
 
     async def broken(*args: Any, **values: Any) -> Any:
         assert await api.charges() == []  # This session does not see the open transaction.
-        raise ConnectionError("asha.rao@acme.example")
+        raise ConnectionError(f"{GOOD[EMAIL]} +919812345678 9812345678")
 
     with monkeypatch.context() as patch:
         patch.setattr(delivery, "save_deliveries", broken)
@@ -535,7 +635,21 @@ async def test_a_fault_after_the_charge_takes_no_credit(
     await api.reveal(asha)
     output = capsys.readouterr().out
     assert '"reveal"' in output
+    assert "9812345678" not in output + answer.text
     assert "asha.rao" not in output + answer.text
+
+
+async def test_the_log_records_have_no_contact_value(
+    paid: Api, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The formatter removes emails, so this test reads the records before the formatter."""
+    await paid.kit.load(RAVI)
+    with caplog.at_level("DEBUG", "prooflead"):
+        await paid.reveal(await paid.one("Ravi Nair"), [EMAIL, MOBILE, WORK])
+    everything = str([vars(record) for record in caplog.records])
+    assert "prooflead.delivery" in everything
+    for value in ("9812345678", "2226543210", "ravi@"):
+        assert value not in everything
 
 
 # Records that change
@@ -608,7 +722,7 @@ async def test_a_price_takes_nothing(paid: Api) -> None:
                                             WORK: ""})  # fmt: skip
     ids = await paid.ids()
     fields = [EMAIL, MOBILE, "title"]
-    found = await paid.price(ids, fields)
+    found = await paid.price(ids, fields, purpose="export")
     assert found["credits"] == 7
     assert [row["reasons"] for row in found["rows"]] == [
         {EMAIL: "charged", MOBILE: "empty"},
@@ -619,26 +733,219 @@ async def test_a_price_takes_nothing(paid: Api) -> None:
     for table in ("credit_ledger", "deliveries", "reveals"):
         assert await paid.kit.all(f"SELECT * FROM core.{table}") == []  # noqa: S608
     assert (await paid.reveal(ids, [EMAIL, MOBILE]))["charged"] == 7
-    assert (await paid.price(ids, fields))["credits"] == 0
+    assert (await paid.price(ids, fields, purpose="export"))["credits"] == 0
+
+
+async def export(
+    api: Api, group: list[uuid.UUID], keys: list[str], request: str | None = "export:1",
+    entity: Entity = Entity.person, checks: Any = None, card: Any = DEFAULT_CARD,
+) -> list[Any]:  # fmt: skip
+    """The steps of one group of an export, in their order."""
+    ctx = AccessContext("user-1", "a", Role.member, None, False)
+    async with api.kit.database.session(ctx) as session:
+        now = await credits.lock_account(session, "a")
+        fields = await delivery.chosen_fields(session, "a", entity, keys)
+        records = await delivery.read_records(session, api.kit.cipher, entity, group)
+        if checks is not None:
+            delivery.use_checks(records, checks)
+        priced = await delivery.price_records(
+            session, "a", records, fields, card, now=now, request=request, whole_records=True
+        )
+        await delivery.check_limits(session, "a", priced, card, now)
+        total = sum(item.credits for item in priced)
+        charge = None
+        if total:
+            key = f"{request}:{uuid.uuid4().hex}"
+            charge = await credits.charge(session, "a", total, key, "user-1")
+        await delivery.save_deliveries(
+            session, "a", priced, charge, "user-1", now, request=request
+        )
+        return priced
+
+
+async def firms_of(api: Api, count: int) -> list[uuid.UUID]:
+    await api.kit.load(
+        *(RAVI | {"company_name": f"Firm {n}", "domain": f"firm{n}.example"} for n in range(count))
+    )
+    return [row["id"] for row in await api.kit.companies()]
 
 
 async def test_groups_of_companies_have_one_price(paid: Api) -> None:
-    """An export can price its records in groups."""
-    await paid.kit.load(
-        *(RAVI | {"company_name": f"Firm {n}", "domain": f"firm{n}.example"} for n in range(7))
+    """The count of the companies is in the database, so a new worker can continue."""
+    firms = await firms_of(paid, 7)
+    prices = []
+    for group in (firms[:3], firms[3:]):
+        priced = await export(paid, group, ["company_name"], entity=Entity.company)
+        prices.append(sum(item.credits for item in priced))
+    assert prices == [1, 1]
+    # Two requests round up separately.
+    await set_card(paid.kit, repeat_free_months=0)
+    rows = {"entity": "company", "purpose": "export"}
+    assert (await paid.price([str(one) for one in firms[:3]], ["domain"], **rows))["credits"] == 1
+    assert (await paid.price([str(one) for one in firms[3:]], ["domain"], **rows))["credits"] == 1
+
+
+async def test_two_groups_pay_for_one_company_one_time(paid: Api) -> None:
+    await paid.kit.load(RAVI, RAVI | {"full_name": "Meera Das", EMAIL: "meera@beta.example",
+                                      MOBILE: "", WORK: ""})  # fmt: skip
+    [firm] = await paid.kit.companies()
+    await change(paid.kit, str(firm["id"]), "companies", company_phone="+912226543211")
+    card = DEFAULT_CARD.model_copy(update={"repeat_free_months": 0})
+    prices = []
+    for one in await paid.ids():
+        priced = await export(paid, [uuid.UUID(one)], [EMAIL, "company_phone"], card=card)
+        prices.append(sum(item.credits for item in priced))
+    assert prices == [2, 1]
+
+
+async def test_a_person_without_contact_fields_costs_an_email_record(paid: Api) -> None:
+    await paid.kit.load(GOOD, RAVI)
+    [asha, ravi] = [uuid.UUID(one) for one in await paid.ids()]
+    [first] = await export(paid, [asha], ["full_name", "title", "skills"])
+    assert first.credits == 1
+    assert first.reasons == {"full_name": "charged", "title": "charged", "skills": "empty"}
+    [again] = await export(paid, [asha], ["full_name"])
+    assert (again.credits, again.reasons) == (0, {"full_name": "paid_before"})
+    # The email is a new part of this record.
+    [email] = await export(paid, [asha], ["full_name", EMAIL])
+    assert (email.credits, email.reasons) == (1, {EMAIL: "charged"})
+    # A record with a paid email is the same record again.
+    await paid.reveal(str(ravi))
+    [names] = await export(paid, [ravi], ["full_name"])
+    assert names.credits == 0
+    # The phone of the company does not make the person free.
+    await change(paid.kit, str(asha), city="Pune")
+    found = await paid.price(str(asha), ["title", EMAIL], purpose="export")
+    assert found["credits"] == 0
+
+
+async def test_an_export_uses_a_check_only_for_the_same_address(paid: Api) -> None:
+    await paid.kit.load(ASHA, GOOD | {"full_name": "Meera Das", EMAIL: "meera@acme.example"})
+    ids = [uuid.UUID(one) for one in await paid.ids()]
+    ctx = AccessContext("user-1", "a", Role.member, None, False)
+    async with paid.kit.database.session(ctx) as session:
+        fields = await delivery.chosen_fields(session, "a", Entity.person, [EMAIL])
+        records = await delivery.read_records(session, paid.kit.cipher, Entity.person, ids)
+    wanted = delivery.addresses(records, fields)
+    assert sorted(wanted.values()) == ["asha.rao@acme.example", "meera@acme.example"]
+    good = delivery.EmailState("deliverable", False, "2026-12-26")
+    checks = dict.fromkeys(wanted, good)
+    # The address changes between the check and the lock.
+    await change(paid.kit, str(ids[1]), primary_email="new@acme.example")
+    asha, meera = await export(paid, ids, [EMAIL], checks=checks)
+    assert (asha.credits, asha.reasons) == (1, {EMAIL: "charged"})
+    assert (meera.credits, meera.reasons) == (0, {EMAIL: "unknown"})
+
+
+# The limits of records
+
+
+async def set_limits(kit: Kit, status: str, limit: int | None, plan: str = "starter") -> None:
+    await set_plan(kit, plan, status)
+    value = "NULL" if limit is None else limit
+    await run_as(
+        kit.urls.superuser,
+        f"UPDATE core.account_settings SET daily_export_limit = {value}",  # noqa: S608
     )
-    firms = [row["id"] for row in await paid.kit.companies()]
-    async with paid.kit.database.session(AccessContext("u", "a", None, None, False)) as session:
-        fields = await delivery.chosen_fields(session, "a", Entity.company, ["company_name"])
-        total = done = 0
-        for group in (firms[:3], firms[3:]):
-            records = await delivery.read_records(session, paid.kit.cipher, Entity.company, group)
-            priced = await delivery.price_records(
-                session, "a", records, fields, DEFAULT_CARD, companies_before=done
-            )
-            total += sum(item.credits for item in priced)
-            done += sum(item.companies for item in priced)
-    assert (total, done) == (2, 7)
+
+
+async def people(api: Api, count: int) -> list[str]:
+    await api.kit.load(
+        *(GOOD | {"full_name": f"P {n:02}", EMAIL: f"p{n}@acme.example"} for n in range(count))
+    )
+    return await api.ids()
+
+
+async def test_an_account_without_approval_has_a_total_limit(api: Api, clock: Clock) -> None:
+    await set_card(api.kit, approval_over_records=3)
+    ids = await people(api, 5)
+    await api.reveal(ids[:2])
+    # An export and a reveal have one limit.
+    await export(api, [uuid.UUID(ids[2])], [EMAIL], card=await card_of(api))
+    assert await api.fault(api.body(ids[3])) == (403, "approval_needed")
+    clock.move(days=40)
+    assert await api.fault(api.body(ids[3])) == (403, "approval_needed")
+    with pytest.raises(ApiError) as error:
+        await export(api, [uuid.UUID(ids[4])], [EMAIL], card=await card_of(api))
+    assert error.value.code == "approval_needed"
+    # These records are free, so they do not count.
+    assert (await api.reveal(ids[:3]))["charged"] == 0
+    await set_plan(api.kit, "free")
+    assert (await api.reveal(ids[3:]))["charged"] == 2
+
+
+async def card_of(api: Api) -> Any:
+    async with api.kit.database.session(WORKER) as session:
+        return RateCard.model_validate((await active(session)).card)
+
+
+async def test_the_daily_limit_comes_from_the_nearest_setting(paid: Api, clock: Clock) -> None:
+    ids = await people(paid, 9)
+    await set_card(paid.kit, daily_export_limit=1, plans={"starter": {"daily_export_limit": 2}})
+    await paid.reveal(ids[0])
+    await paid.reveal(ids[1])
+    assert await paid.fault(paid.body(ids[2])) == (403, "daily_limit")
+    # The same records again do not count.
+    assert (await paid.reveal(ids[:2]))["charged"] == 0
+    await set_limits(paid.kit, "approved", 3)
+    await paid.reveal(ids[2])
+    assert await paid.fault(paid.body(ids[3])) == (403, "daily_limit")
+    clock.move(days=1)
+    assert await paid.fault(paid.body(ids[3:7])) == (403, "daily_limit")
+    await paid.reveal(ids[3:6])
+    # The card of the plan is not above this one.
+    await set_limits(paid.kit, "approved", None, "growth")
+    clock.move(days=1)
+    await paid.reveal(ids[6])
+    assert await paid.fault(paid.body(ids[7])) == (403, "daily_limit")
+    assert len(await paid.charges()) == 5
+
+
+async def test_a_new_part_of_a_record_of_today_counts_one_time(paid: Api) -> None:
+    await paid.kit.load(GOOD, RAVI)
+    await set_limits(paid.kit, "approved", 1)
+    ravi = await paid.one("Ravi Nair")
+    await paid.reveal(ravi)
+    assert (await paid.reveal(ravi, [MOBILE]))["charged"] == 5
+    assert await paid.fault(paid.body(await paid.one())) == (403, "daily_limit")
+
+
+async def test_parallel_reveals_do_not_go_above_the_limit(paid: Api) -> None:
+    ids = await people(paid, 6)
+    await set_limits(paid.kit, "approved", 2)
+    found = await asyncio.gather(*(paid.post("/v1/reveal", paid.body(one)) for one in ids))
+    assert sorted(one.status_code for one in found) == [200] * 2 + [403] * 4
+
+
+# The maximum price
+
+
+async def test_a_reveal_above_the_maximum_price_is_refused(paid: Api) -> None:
+    await paid.kit.load(RAVI)
+    ravi = await paid.one("Ravi Nair")
+    fields = [EMAIL, MOBILE]
+    body = paid.body(ravi, fields, max_credits=5)
+    assert await paid.fault(body) == (409, "price_changed")
+    assert await paid.kit.all("SELECT * FROM core.deliveries") == []
+    assert await paid.charges() == []
+    assert (await paid.reveal(ravi, fields, max_credits=6, key=body["key"]))["charged"] == 6
+    assert (await paid.reveal(ravi, fields, max_credits=0))["charged"] == 0
+    assert await paid.fault(paid.body(ravi, max_credits=-1)) == (422, "invalid_request")
+
+
+async def test_a_new_card_during_the_wait_applies(paid: Api) -> None:
+    """The transaction starts before the new card, and it gets the lock after it."""
+    await paid.kit.load(GOOD)
+    asha = await paid.one()
+    lock = text("SELECT pg_advisory_xact_lock(hashtext('credits'), hashtext('a'))")
+    waits = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+    async with paid.kit.database.session(WORKER) as session:
+        await session.execute(lock)
+        task = asyncio.create_task(paid.reveal(asha))
+        while not await session.scalar(waits):
+            await asyncio.sleep(0.02)
+        await set_card(paid.kit, email_record=3)
+    assert (await task)["charged"] == 3
 
 
 # Row security
@@ -656,6 +963,22 @@ async def test_the_rights_for_records_end_after_the_read(api: Api) -> None:
     async with api.kit.database.session(WORKER) as session:
         await delivery.read_records(session, api.kit.cipher, Entity.person, [asha])
         assert await session.scalar(count) == 1
+
+
+@pytest.mark.parametrize("fault", ["database", "python"])
+async def test_the_rights_end_after_an_error(api: Api, fault: str) -> None:
+    await api.kit.load(GOOD)
+    ctx = AccessContext("user-1", "a", Role.member, None, False)
+    count = text("SELECT count(*) FROM core.people")
+    async with api.kit.database.session(ctx) as session:
+        with pytest.raises((DBAPIError, ValueError)):
+            async with delivery.staff_rights(session):
+                assert await session.scalar(count) == 1
+                if fault == "python":
+                    raise ValueError
+                await session.execute(text("SELECT 1 / 0"))
+        # Also in the same transaction, if a caller catches the error.
+        assert await session.scalar(count) == 0
 
 
 async def test_an_account_does_not_see_the_deliveries_of_another(api: Api) -> None:
@@ -690,17 +1013,23 @@ async def test_the_money_moves_without_staff_rights(
 ) -> None:
     await api.kit.load(GOOD)
     asha = await api.one()
-    seen = []
-    charge = credits.charge
+    seen: dict[str, set[str]] = {}
 
-    async def watched(session: Any, *args: Any) -> int:
-        seen.append(await session.scalar(text("SELECT current_setting('app.staff', true)")))
-        return await charge(session, *args)
+    def watch(name: str) -> None:
+        real = getattr(credits, name)
 
-    monkeypatch.setattr(credits, "charge", watched)
-    await api.reveal(asha, key="k")
+        async def watched(session: Any, *args: Any) -> Any:
+            staff = await session.scalar(text("SELECT current_setting('app.staff', true)"))
+            seen.setdefault(name, set()).add(staff)
+            return await real(session, *args)
+
+        monkeypatch.setattr(credits, name, watched)
+
+    for name in ("lock_account", "charge", "balance"):
+        watch(name)
+    await api.reveal(asha)
     await api.post("/v1/reveal", api.body(asha), acc="b", staff="finance", mfa=True)
-    assert seen == ["", ""]
+    assert seen == {"lock_account": {""}, "charge": {""}, "balance": {""}}
 
 
 async def test_a_server_without_keys_reveals_nothing(api: Api) -> None:

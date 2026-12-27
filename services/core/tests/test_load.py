@@ -734,3 +734,51 @@ async def test_do_not_call_follows_the_number_to_a_different_field(kit: Kit) -> 
 
     [person] = await kit.people()
     assert person["work_phone_do_not_call"] is True
+
+
+ROLE = {
+    "full_name": "Front Desk",
+    "primary_email": "info@acme.example",
+    "primary_email_status": "Catch-All",
+}
+
+
+async def test_a_file_from_before_the_catch_all_value_makes_no_second_person(
+    kit: Kit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first load has the code of that time. No strong key identifies this person."""
+    real = load.clean_record
+
+    def old(*args: Any) -> Any:
+        record = real(*args)
+        record.person.pop("primary_email_catch_all", None)
+        getattr(record, "derived", {}).clear()
+        return record
+
+    with monkeypatch.context() as patch:
+        patch.setattr(load, "clean_record", old)
+        await kit.load(ROLE)
+    [before] = await kit.people()
+    assert "primary_email_catch_all" not in before
+    await kit.load(ROLE)
+    [person] = await kit.people()
+    assert person["primary_email_catch_all"] is True
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "status", "flag"),
+    [
+        ("Catch-All", "valid", "Deliverable", None),
+        ("valid", "Catch-All", "Risky", True),
+        # A source without a status says nothing about the domain.
+        ("Catch-All", "", "Risky", True),
+    ],
+)
+async def test_the_catch_all_value_goes_with_the_newest_status(
+    kit: Kit, old: str, new: str, status: str, flag: bool | None
+) -> None:
+    await kit.load(ASHA | {"primary_email_status": old}, date="2026-01-01")
+    await kit.load(ASHA | {"primary_email_status": new}, date="2026-02-01")
+    [person] = await kit.people()
+    assert person["primary_email_status"] == status
+    assert person.get("primary_email_catch_all") is flag
