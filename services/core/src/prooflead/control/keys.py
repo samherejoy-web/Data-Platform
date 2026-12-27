@@ -13,10 +13,10 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from prooflead.crypto import ContactCipher
 from prooflead.imports.normalise import (
     canonical_linkedin,
-    email_address,
     own_domain,
     parse_phone,
     phone_parts,
+    single_email,
 )
 
 
@@ -72,7 +72,7 @@ def _hash(cipher: ContactCipher, key: Key) -> Hashed | None:
     value: str | None = None
     others: tuple[bytes, ...] = ()
     if key.kind == Kind.email:
-        value = email_address(key.value)
+        value = single_email(key.value)
     elif key.kind == Kind.phone:
         phone = parse_phone(key.value, key.country)
         value = phone.e164 if phone else None

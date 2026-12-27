@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from prooflead import audit_routes
 from prooflead.auth import TokenMiddleware
+from prooflead.bounces import routes as bounces
 from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
 from prooflead.control import routes as control
@@ -21,6 +22,7 @@ from prooflead.credits import routes as credits
 from prooflead.db import Database
 from prooflead.delivery import routes as delivery
 from prooflead.errors import add_error_handlers
+from prooflead.exports import routes as exports
 from prooflead.fields import routes as fields
 from prooflead.imports import routes as imports
 from prooflead.logging import RequestMiddleware, configure_logging
@@ -121,7 +123,9 @@ def create_app(
     app.include_router(credits.router)
     app.include_router(delivery.router)
     app.include_router(control.router)
+    app.include_router(exports.router)
     app.include_router(payments.router)
+    app.include_router(bounces.router)
     app.include_router(imports.router)
     app.include_router(search.router)
     app.include_router(audit_routes.router)

@@ -230,9 +230,11 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
         "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs,"
         " core.credit_ledger, core.credit_lots, core.credit_holds, core.credit_limits,"
         " core.credit_changes, core.deliveries, core.delivery_companies, core.reveals,"
+        " core.exports, core.export_rows,"
         " core.billing_accounts, core.payment_orders, core.payments,"
         " core.payment_lots, core.payment_links, core.payment_reversals, core.payment_events,"
-        " core.provider_plans, core.suppressions, core.suppression_reversals,"
+        " core.provider_plans, core.bounce_items, core.bounce_reports,"
+        " core.email_checks, core.suppressions, core.suppression_reversals,"
         " core.account_suppressions",
         "DELETE FROM core.plan_versions WHERE created_by <> 'system'",
         "DELETE FROM core.rate_versions WHERE created_by <> 'system'",

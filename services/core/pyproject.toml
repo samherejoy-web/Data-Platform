@@ -13,6 +13,7 @@ dependencies = [
     "fastapi>=0.168,<0.169",
     "httpx2>=2.18,<3",
     "obstore>=0.12,<0.13",
+    "openpyxl>=3.1,<4",
     "phonenumbers>=9,<10",
     "pillow>=13,<14",
     "polars>=2.2,<3",
@@ -33,6 +34,7 @@ dev = [
     "pytest-asyncio>=1.5,<2",
     "ruff>=0.17,<0.18",
     "types-defusedxml>=0.7,<0.8",
+    "types-openpyxl>=3.1.5.20261223",
 ]
 
 [build-system]

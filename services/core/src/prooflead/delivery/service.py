@@ -480,15 +480,24 @@ async def check_limits(
 ) -> None:
     """Refuses new records above a limit. Reveals and exports count together.
 
-    Call it under the account lock, after the price and before the charge. `card` has the values
-    of the plan. An account without approval has a limit for all time. The daily limit is the
-    value of the account, or that of the card. A day starts at midnight in UTC.
+    Call it under the account lock, after the price and before the charge.
     """
     ids = [item.record_id for item in priced if item.is_new]
+    await check_new_records(session, account, ids, card, now)
+
+
+async def check_new_records(
+    session: AsyncSession, account: str, ids: Sequence[uuid.UUID], card: RateCard, now: datetime
+) -> None:
+    """The same limits for these IDs. An export uses it before it holds credits.
+
+    `card` has the values of the plan. An account without approval has a limit for all time. The
+    daily limit is the value of the account, or that of the card. A day starts at midnight in UTC.
+    """
     if not ids:
         return
     settings = (await session.execute(_SETTINGS, {"account": account})).one_or_none()
-    values: dict[str, Any] = {"account": account, "ids": ids, "since": None}
+    values: dict[str, Any] = {"account": account, "ids": list(ids), "since": None}
     if settings is None or settings.status != AccountStatus.approved:
         before = (await session.execute(_COUNTED, values)).scalar_one()
         if before + len(ids) > card.approval_over_records:

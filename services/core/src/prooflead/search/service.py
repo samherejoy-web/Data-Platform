@@ -46,6 +46,10 @@ _DEFAULT_SORT = {
 FieldKey = Annotated[str, StringConstraints(max_length=100)]
 
 
+# The most results that one request of `ids` reads.
+_IDS_AT_ONCE = 5000
+
+
 class Sort(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -286,6 +290,37 @@ class Search:
         """
         mine = {"term": {HIDDEN_FOR: str(self._ctx.account_id)}}
         return {"bool": {"filter": [to_query(filters, self._fields)], "must_not": [mine]}}
+
+    async def ids(self, filters: Group, sort: Sequence[Sort], count: int) -> list[uuid.UUID]:
+        """The IDs of the first results, in the order of the page. It can read above the pages."""
+        faults = problems(filters, self._fields)
+        for number, item in enumerate(sort):
+            if item.field not in self._keys or not self._can_sort(item.field):
+                faults[f"sort.{number}.field"] = "This field cannot sort."
+        if faults:
+            raise _invalid(faults)
+        snapshot = await self._snapshots.get(self._entity)
+        query: dict[str, Any] = {
+            "query": self._query(filters),
+            "sort": self._sort(sort),
+            "track_total_hits": False,
+            "_source": False,
+        }
+        found: list[uuid.UUID] = []
+        while len(found) < count:
+            size = min(count - len(found), _IDS_AT_ONCE)
+            try:
+                hits = (await self._hits(query | {"size": size}, snapshot))["hits"]
+            except SearchRefused as error:
+                if error.status == 404:
+                    self._snapshots.forget(self._entity, snapshot.name)
+                    raise _expired() from None
+                raise
+            found += [uuid.UUID(hit["_id"]) for hit in hits]
+            if len(hits) < size:
+                break
+            query["search_after"] = hits[-1]["sort"]
+        return found
 
     async def _hits(self, query: dict[str, Any], snapshot: Snapshot) -> dict[str, Any]:
         body = query | {"pit": {"id": snapshot.name, "keep_alive": SNAPSHOT_LIFE}}

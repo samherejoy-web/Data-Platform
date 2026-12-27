@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import test_credits
 import test_delivery
+import test_exports
 import test_index
 import test_load
 import test_search
@@ -304,6 +305,37 @@ async def test_an_entry_between_the_price_and_the_export(paid_api: test_delivery
     assert [item.credits for item in priced] == [1]
     assert await paid_api.charges() == [1]
     assert len(await paid_api.kit.all("SELECT * FROM core.deliveries")) == 1
+
+
+async def test_an_entry_during_the_checks_of_an_export(paid_api: test_delivery.Api) -> None:
+    await test_delivery.set_plan(paid_api.kit)
+    shop = test_exports.Shop(paid_api)
+    await shop.kit.load(*test_exports.people(2))
+
+    async def enter() -> None:
+        await suppress(shop.kit, "p000@acme.example")
+
+    shop.checks.during = enter
+    done = await shop.run()
+    assert (done["delivered"], done["charged"], done["left_out"]) == (1, 1, {"removed": 1})
+    [row] = await shop.table(done["id"])
+    assert "p001@acme.example" in row.values()
+
+
+async def test_an_export_of_a_search_uses_the_list_of_the_account(index: Index, api: Api) -> None:
+    await load(index, ASHA, RAVI)
+    keys = {"keys": [{"kind": "email", "value": ASHA_EMAIL}]}
+    assert (await api.call("POST", OWN, keys, role="owner")).status_code == 200
+    await settle(index)
+    body = {
+        "entity": "person",
+        "filters": {"all": []},
+        "count": 10,
+        "columns": ["full_name", EMAIL],
+    }
+    for account, records in (("a", 1), ("b", 2)):
+        price = await api.call("POST", "/v1/exports/price", body, acc=account)
+        assert price.json()["records"] == records, price.text
 
 
 async def test_a_name_at_a_different_company_is_not_suppressed(

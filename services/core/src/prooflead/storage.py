@@ -1,5 +1,6 @@
-"""File storage. The rest of the service uses only put, get and exists."""
+"""File storage. The rest of the service uses only put, get, exists and delete."""
 
+from contextlib import suppress
 from datetime import timedelta
 from typing import Protocol
 
@@ -18,6 +19,9 @@ class Storage(Protocol):
 
     async def exists(self, key: str) -> bool:
         """The same question without a read of the data."""
+
+    async def delete(self, key: str) -> None:
+        """Removes the data. A key that does not exist is not a fault."""
 
 
 class S3Storage:
@@ -52,6 +56,11 @@ class S3Storage:
         except FileNotFoundError:
             return False
         return True
+
+    async def delete(self, key: str) -> None:
+        # A server can answer 404 for a missing key.
+        with suppress(FileNotFoundError):
+            await obstore.delete_async(self._store, key)
 
     async def check(self) -> None:
         """Fails if the server is down or refuses our key. A missing bucket is not a fault."""
