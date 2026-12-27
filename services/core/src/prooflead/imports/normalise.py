@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from urllib.parse import quote, unquote
 
 import phonenumbers
-from phonenumbers import PhoneNumberType
+from phonenumbers import COUNTRY_CODE_TO_REGION_CODE, PhoneNumberType
 
 from prooflead.fields.coerce import coerce_value
 from prooflead.fields.models import FieldType, clean_text
@@ -357,8 +357,9 @@ def parse_phone(raw: str, country: str | None) -> Phone | None:
 
 def phone_parts(e164: str) -> tuple[str, str]:
     """The country code and the national number."""
-    code = str(phonenumbers.parse(e164).country_code)
-    return code, e164[1 + len(code) :]
+    # No country code is the start of a different one, so this is faster than a second parse.
+    size = next(n for n in (1, 2, 3) if int(e164[1 : 1 + n]) in COUNTRY_CODE_TO_REGION_CODE)
+    return e164[1 : 1 + size], e164[1 + size :]
 
 
 # Web addresses

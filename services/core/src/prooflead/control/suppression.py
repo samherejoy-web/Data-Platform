@@ -113,7 +113,8 @@ _DELAYED = text(
     " AND (NOT :sole OR requested_by <> :by) ORDER BY id FOR UPDATE"
 )
 _STOP_DELAY = text(
-    f"UPDATE core.suppression_reversals SET apply_after = NULL WHERE id = :id RETURNING {_COLUMNS}"
+    f"UPDATE core.suppression_reversals SET apply_after = NULL WHERE id = :id"  # noqa: S608 - constant
+    f" RETURNING {_COLUMNS}"
 )
 _DUE = text(
     "SELECT id FROM core.suppression_reversals WHERE status = 'waiting' AND apply_after <= now()"

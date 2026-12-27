@@ -52,8 +52,9 @@ def upgrade() -> None:
             created_by text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
             -- A phone number has more entries, for the forms without a country. They follow the
-            -- entry with this ID.
-            main_id bigint REFERENCES core.suppressions (id),
+            -- entry with this ID. It has no foreign key, because nobody can delete an entry and the
+            -- check of the key takes most of the time of a large file.
+            main_id bigint,
             -- Null: the worker must still find the records of this entry for the index.
             matched_at timestamptz,
             -- Null: the entry works.
@@ -146,7 +147,7 @@ def upgrade() -> None:
             digest bytea NOT NULL CHECK (octet_length(digest) = 32),
             created_by text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
-            main_id bigint REFERENCES core.account_suppressions (id),
+            main_id bigint,
             matched_at timestamptz,
             -- Null: the entry works.
             removed_at timestamptz,
