@@ -23,8 +23,7 @@ prod up -d --wait postgres
 prod exec -T postgres pg_restore --list < "$folder/database.dump" > /dev/null
 prod stop proxy web core worker storage
 if [ -z "$lists" ]; then
-  lists=$folder/suppression-before-restore.jsonl
-  sh scripts/suppression-export.sh "$lists" || {
+  sh scripts/suppression-export.sh "$folder/suppression-$(date -u +%Y%m%dT%H%M%SZ).jsonl" || {
     echo "The database of now gives no suppression lists. Give the newest file of" >&2
     echo "suppression-export.sh, or no-newer-list if there is none. The app is down, and no data" >&2
     echo "changed. To start the app again, run: make prod-up" >&2
@@ -40,10 +39,13 @@ prod run --rm --no-deps -T --entrypoint sh storage -c \
   'find /data -mindepth 1 -delete && tar -C /data -xf -' < "$folder/storage.tar"
 # The migrations run again, so an old backup works with a newer version of the app.
 prod run --rm -T migrate > /dev/null
-if [ "$lists" != no-newer-list ]; then
-  sh scripts/suppression-replay.sh "$lists" || {
-    echo "The replay of the suppression lists failed. The app stays down." >&2
+# The folder can also have lists of a restore that stopped. A replay only adds, so use all of them.
+[ -f "$lists" ] || lists=
+for file in "$folder"/suppression-*.jsonl ${lists:+"$lists"}; do
+  [ -f "$file" ] || continue
+  sh scripts/suppression-replay.sh "$file" || {
+    echo "The replay of the suppression lists in $file failed. The app stays down." >&2
     exit 1
   }
-fi
+done
 prod up -d --wait
