@@ -57,8 +57,8 @@ _PAID = text(
 _SAVE = text(
     "INSERT INTO core.deliveries"
     " (account_id, record_id, entity, paid, first_at, last_at, counted_at)"
-    " SELECT :account, r.record_id, r.entity, r.paid, :now, :now, CASE WHEN r.counted THEN :now END"
-    " FROM jsonb_to_recordset(CAST(:rows AS jsonb))"
+    " SELECT :account, r.record_id, r.entity, r.paid, n.at, n.at, CASE WHEN r.counted THEN n.at END"
+    " FROM (SELECT CAST(:now AS timestamptz) AS at) AS n, jsonb_to_recordset(CAST(:rows AS jsonb))"
     "   AS r (record_id uuid, entity text, paid jsonb, counted boolean)"
     " ON CONFLICT (account_id, record_id) DO UPDATE"
     " SET paid = deliveries.paid || excluded.paid, last_at = excluded.last_at,"
