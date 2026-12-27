@@ -23,8 +23,19 @@ export const areas: Area[] = [
   {
     label: 'Customers',
     href: '/admin/customers',
-    roles: ['superadmin', 'finance'],
+    roles: ['superadmin', 'finance', 'support'],
   },
+  {
+    label: 'Suppression',
+    href: '/admin/suppression',
+    roles: ['superadmin', 'compliance', 'support'],
+  },
+  {
+    label: 'Markets',
+    href: '/admin/gates',
+    roles: ['superadmin', 'compliance', 'support'],
+  },
+  { label: 'Jobs', href: '/admin/jobs', roles: ['superadmin', 'operations'] },
   { label: 'Plans', href: '/admin/plans', roles: ['superadmin', 'finance'] },
   { label: 'Rates', href: '/admin/rates', roles: ['superadmin', 'finance'] },
   { label: 'Brand', href: '/admin/brand', roles: ['superadmin'] },

@@ -95,6 +95,7 @@ def test_a_valid_token_passes(client: TestClient) -> None:
         "staff": None,
         "mfa": False,
         "sole": False,
+        "view": False,
     }
 
 

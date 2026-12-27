@@ -74,6 +74,14 @@ export const uploadPart = (
     signal,
   });
 
+/** Sends a part of a list. The body is text, and the core service does not store it. */
+export const sendLines = <T>(path: string, lines: string[]): Promise<T> =>
+  send(`${CORE}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: lines.join('\n'),
+  });
+
 /** Calls a staff route of the web app. */
 export const staffData = async <T>(path: string): Promise<T> =>
   (await send(`/api/staff${path}`)).data;

@@ -36,6 +36,8 @@ class AccessContext:
     mfa: bool
     # There is one superadmin, so nobody else can approve a change.
     sole: bool = False
+    # A staff member who looks at the screens of this account. It can only read.
+    view: bool = False
 
 
 # A row version from a client. The range fits the PostgreSQL integer column.

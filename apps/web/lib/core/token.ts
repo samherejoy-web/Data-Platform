@@ -38,6 +38,8 @@ export const mintCoreToken = async (input: {
   // The core service has the same names.
   staff: StaffRole | null;
   mfa: boolean;
+  // A staff member looks at the pages of this account. The core service checks the open view.
+  view?: boolean;
 }): Promise<string> => {
   key ??= loadKey();
   const now = Math.floor(Date.now() / 1000);
@@ -46,6 +48,7 @@ export const mintCoreToken = async (input: {
     role: input.role?.toLowerCase() ?? null,
     staff: input.staff,
     mfa: input.mfa,
+    view: input.view ?? false,
     sole: await isSoleSuperadmin(input.staff, input.mfa),
   })
     .setProtectedHeader({ alg: 'EdDSA' })

@@ -6,7 +6,7 @@ const ROWS = 50;
 // The names of the teams. The core service has their status, plan and credits.
 export default staffApi({
   GET: async (req, res) => {
-    await requireStaff(req, res, 'superadmin', 'finance');
+    await requireStaff(req, res, 'superadmin', 'finance', 'support');
     const { search, id } = req.query;
     const text = typeof search === 'string' ? search.trim().slice(0, 100) : '';
     const ids = typeof id === 'string' ? id.split(',').slice(0, 100) : null;

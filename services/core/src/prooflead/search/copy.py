@@ -26,6 +26,8 @@ from prooflead.search.mapping import ALIASES, FORMAT, document, index_body, inde
 
 log = logging.getLogger("prooflead.search")
 
+# The kind of the job that makes a new index.
+REBUILD = "search_rebuild"
 PEOPLE_OF_COMPANY = 5000
 _FIRST = uuid.UUID(int=0)
 _TABLES = {Entity.person: "people", Entity.company: "companies"}

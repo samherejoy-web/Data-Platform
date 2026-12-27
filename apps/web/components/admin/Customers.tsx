@@ -1,13 +1,14 @@
 /* eslint-disable i18next/no-literal-string -- only staff see this, in English */
+import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { type FormEvent, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
-import { Input, Select, Textarea } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { reloadCore, useCore, useNames, useStaffData } from '@/lib/admin/data';
 import { showNumber, showTime } from '@/lib/admin/format';
@@ -17,6 +18,7 @@ import { newKey } from '@/lib/money/api';
 import type { StaffPageProps } from '@/lib/staff/guard';
 import { AdminPage, LoadError } from './AdminPage';
 import { StaffConfirm } from './StaffConfirm';
+import { FormError, ReasonAndButtons, useStaffForm } from './StaffForm';
 
 type Team = { id: string; name: string; slug: string; createdAt: string };
 type Status = 'pending' | 'approved' | 'suspended';
@@ -40,12 +42,12 @@ type Change = {
   decided_by: string | null;
 };
 
-const TONES = {
+export const TONES = {
   pending: 'warning',
   approved: 'success',
   suspended: 'danger',
 } as const;
-const STATUS = {
+export const STATUS = {
   pending: 'Not approved',
   approved: 'Approved',
   suspended: 'Suspended',
@@ -56,7 +58,6 @@ const CHANGES = {
   cancelled: 'Cancelled',
   failed: 'Failed',
 };
-const MIN_REASON = 5;
 
 const query = (ids: string[]) =>
   ids.map((id) => `account=${encodeURIComponent(id)}`).join('&');
@@ -79,75 +80,12 @@ type FormProps = {
   onClose: () => void;
 };
 
-/** A form in a dialog. Each form needs a reason, and the server gives the other errors. */
-const useForm = (
-  save: (form: FormData, reason: string) => Promise<string>,
-  { onDone, onClose }: FormProps
-) => {
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (busy) return;
-    const form = new FormData(event.currentTarget);
-    const reason = String(form.get('reason')).trim();
-    if (reason.length < MIN_REASON) {
-      setErrors({ reason: 'Give a reason of 5 characters or more.' });
-      return;
-    }
-    setBusy(true);
-    setErrors({});
-    try {
-      toast.success(await save(form, reason));
-      await onDone();
-      onClose();
-    } catch (error) {
-      setErrors(
-        error instanceof FormError ? error.fields : { reason: textOf(error) }
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { errors, busy, submit };
-};
-
-class FormError extends Error {
-  constructor(readonly fields: Record<string, string>) {
-    super('The form is not complete.');
-  }
-}
-
-const ReasonAndButtons = ({
-  error,
-  busy,
-  label,
-  onClose,
-}: {
-  error?: string;
-  busy: boolean;
-  label: string;
-  onClose: () => void;
-}) => (
-  <>
-    <Field label="Reason" error={error} required>
-      {(props) => <Textarea {...props} name="reason" maxLength={500} />}
-    </Field>
-    <div className="flex justify-end gap-2">
-      <Button onClick={onClose}>Cancel</Button>
-      <Button type="submit" variant="primary" busy={busy}>
-        {label}
-      </Button>
-    </div>
-  </>
-);
-
 const SettingsForm = ({
   plans,
   ...props
 }: FormProps & { plans: { key: string; name: string }[] }) => {
   const { customer, onClose } = props;
-  const { errors, busy, submit } = useForm(async (form, reason) => {
+  const { errors, busy, submit } = useStaffForm(async (form, reason) => {
     const limit = String(form.get('limit')).trim();
     if (limit && (!/^\d+$/.test(limit) || Number(limit) > 1_000_000_000))
       throw new FormError({
@@ -220,7 +158,7 @@ const CreditForm = (props: FormProps) => {
   // A second try with the same key adds nothing two times.
   const key = useRef(newKey());
   const last = useRef('');
-  const { errors, busy, submit } = useForm(async (form, reason) => {
+  const { errors, busy, submit } = useStaffForm(async (form, reason) => {
     const text = String(form.get('credits')).trim();
     const credits = /^[+-]?\d{1,10}$/.test(text) ? Number(text) : 0;
     if (!credits || Math.abs(credits) > 1_000_000_000)
@@ -430,7 +368,11 @@ export const Customers = ({ staff }: Pick<StaffPageProps, 'staff'>) => {
     typeof router.query.search === 'string' ? router.query.search : '';
   const { data, error, isLoading, mutate } = useCustomers(search);
   const { data: me } = useStaffData<{ id: string }>('/me');
-  const { data: plans } = useCore<{ rows: PlanVersion[] }>('/plans');
+  // Support reads the customers, and changes no plan and no credits.
+  const money = staff.role !== 'support';
+  const { data: plans } = useCore<{ rows: PlanVersion[] }>(
+    money ? '/plans' : null
+  );
   const [editing, setEditing] = useState<{
     customer: Customer;
     form: 'settings' | 'credits';
@@ -488,7 +430,19 @@ export const Customers = ({ staff }: Pick<StaffPageProps, 'staff'>) => {
         empty="No team has this name"
         error={error && !data && <LoadError error={error} onRetry={mutate} />}
         columns={[
-          { key: 'name', header: 'Team', wrap: true },
+          {
+            key: 'name',
+            header: 'Team',
+            wrap: true,
+            cell: ({ id, name }) => (
+              <Link
+                href={`/admin/customers/${encodeURIComponent(id)}`}
+                className="underline underline-offset-2"
+              >
+                {name}
+              </Link>
+            ),
+          },
           {
             key: 'status',
             header: 'Status',
@@ -527,12 +481,14 @@ export const Customers = ({ staff }: Pick<StaffPageProps, 'staff'>) => {
                     <span className="sr-only">{`: ${customer.name}`}</span>
                   </Button>
                 )}
-                <Button
-                  onClick={() => setEditing({ customer, form: 'credits' })}
-                >
-                  Credits
-                  <span className="sr-only">{`: ${customer.name}`}</span>
-                </Button>
+                {money && (
+                  <Button
+                    onClick={() => setEditing({ customer, form: 'credits' })}
+                  >
+                    Credits
+                    <span className="sr-only">{`: ${customer.name}`}</span>
+                  </Button>
+                )}
               </span>
             ),
           },
@@ -554,7 +510,7 @@ export const Customers = ({ staff }: Pick<StaffPageProps, 'staff'>) => {
             <CreditForm {...form} />
           ))}
       </Dialog>
-      <Changes role={staff.role} me={me?.id} />
+      {money && <Changes role={staff.role} me={me?.id} />}
     </AdminPage>
   );
 };

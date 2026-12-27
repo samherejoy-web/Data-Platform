@@ -31,7 +31,12 @@ export type Caller = {
   role: Role | null;
   staff: StaffRole | null;
   mfa: boolean;
+  // True for staff who look at the pages of a team that is not theirs.
+  view?: boolean;
 };
+
+// The core service has the same list. It also needs an open view of this person and this team.
+const VIEW_ROLES: StaffRole[] = ['superadmin', 'support'];
 
 // `fetch` reads the path in the same way, so ".." cannot change the result after this check.
 const isAdminPath = (path: string) =>
@@ -66,7 +71,22 @@ export const authorizeCore = async (
     select: { role: true },
   });
   if (!member) {
-    throw new CoreError(403, 'forbidden', 'You are not in this team.');
+    const staff = await findStaff(prisma, session.id);
+    if (
+      staff?.secondFactor !== 'active' ||
+      !VIEW_ROLES.includes(staff.role) ||
+      isAdminPath(path)
+    )
+      throw new CoreError(403, 'forbidden', 'You are not in this team.');
+    // The token has the role of the owner, so all pages show. It has no staff rights.
+    return {
+      userId,
+      accountId,
+      role: 'OWNER',
+      staff: null,
+      mfa: true,
+      view: true,
+    };
   }
   const rights = await staffRights(session.id, path);
   return { userId, accountId, role: member.role, ...rights };

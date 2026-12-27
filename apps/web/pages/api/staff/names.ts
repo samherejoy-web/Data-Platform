@@ -10,7 +10,8 @@ export default staffApi({
       'superadmin',
       'finance',
       'compliance',
-      'operations'
+      'operations',
+      'support'
     );
     const members = await prisma.staffMember.findMany({
       select: { user: { select: { id: true, name: true } } },

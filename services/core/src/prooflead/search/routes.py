@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -34,6 +35,10 @@ log = logging.getLogger("prooflead.search")
 
 # The web app waits 8 seconds. One search can have some calls, and this is the limit for all.
 SEARCH_SECONDS = 7
+
+# The last searches of this process, for the overview of the staff: the time, the milliseconds, and
+# if it worked. It has no filter and no account.
+RECENT: deque[tuple[float, int, bool]] = deque(maxlen=1000)
 
 router = APIRouter(prefix="/v1/search/{entity}")
 
@@ -68,13 +73,16 @@ async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
         async with asyncio.timeout(SEARCH_SECONDS):
             yield result
     except (SearchDown, SearchRefused, TimeoutError) as error:
+        RECENT.append((time.time(), round((time.monotonic() - start) * 1000), False))
         log.error("search failed", extra={"kind": kind, "error": str(error) or "timeout"})
         raise _unavailable() from None
+    milliseconds = round((time.monotonic() - start) * 1000)
+    RECENT.append((time.time(), milliseconds, True))
     log.info(
         "search",
         extra={
             "kind": kind,
-            "milliseconds": round((time.monotonic() - start) * 1000),
+            "milliseconds": milliseconds,
             "filters": sum(1 for _ in rules(filters)),
             **result,
         },

@@ -280,4 +280,5 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "saved_views",
         "suppression_reversals",
         "suppressions",
+        "view_sessions",
     ]

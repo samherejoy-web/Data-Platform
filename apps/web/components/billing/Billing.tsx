@@ -1,7 +1,7 @@
-import type { Team } from '@prisma/client';
+import type { Role, Team } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 import { reloadCredits, useCredits } from '@/components/credits/Balance';
@@ -32,6 +32,8 @@ import {
 import useOwnRole from 'hooks/useOwnRole';
 import { Bounces } from './Bounces';
 import { Limits } from './Limits';
+
+type BillingTeam = Pick<Team, 'id' | 'name' | 'slug'>;
 
 const COUNTRIES = ['IN', 'US'];
 // The event of the provider comes some seconds after the checkout.
@@ -97,7 +99,7 @@ const Shop = ({
   catalog,
   payments,
 }: {
-  team: Team;
+  team: BillingTeam;
   catalog: Catalog;
   payments: Payments;
 }) => {
@@ -490,10 +492,29 @@ const Result = ({
 
 /** The credits, the plan, the payments and the limits of a team. */
 export const Billing = ({ team }: { team: Team }) => {
-  const { t } = useTranslation('common');
   const role = useOwnRole(team.slug);
+  return (
+    <BillingOf team={team} role={role}>
+      {role === 'OWNER' && <Limits team={team} />}
+    </BillingOf>
+  );
+};
+
+/** `readOnly` is for staff who look at the page of a customer. */
+export const BillingOf = ({
+  team,
+  role,
+  readOnly = false,
+  children,
+}: {
+  team: BillingTeam;
+  role?: Role;
+  readOnly?: boolean;
+  children?: ReactNode;
+}) => {
+  const { t } = useTranslation('common');
   const reads = role === 'OWNER' || role === 'ADMIN' || role === 'BILLING';
-  const pays = role === 'OWNER' || role === 'BILLING';
+  const pays = !readOnly && (role === 'OWNER' || role === 'BILLING');
   const { data: catalog, error: planError } = useSWR(
     reads ? ['plans', team.id] : null,
     () => readPlans(team.id)
@@ -544,10 +565,11 @@ export const Billing = ({ team }: { team: Team }) => {
           {pays && <Shop team={team} catalog={catalog} payments={payments} />}
         </>
       )}
-      {(role === 'OWNER' || role === 'ADMIN' || role === 'MEMBER') && (
-        <Bounces teamId={team.id} />
-      )}
-      {role === 'OWNER' && <Limits team={team} />}
+      {!readOnly &&
+        (role === 'OWNER' || role === 'ADMIN' || role === 'MEMBER') && (
+          <Bounces teamId={team.id} />
+        )}
+      {children}
       {catalog && payments && (
         <PaymentList payments={payments} catalog={catalog} />
       )}

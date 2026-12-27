@@ -30,6 +30,8 @@ router = APIRouter(prefix="/v1")
 _need_finance = require_staff(StaffRole.superadmin, StaffRole.finance)
 Finance = Annotated[AccessContext, Depends(_need_finance)]
 FinanceSession = Annotated[AsyncSession, session_for(_need_finance)]
+_need_reader = require_staff(StaffRole.superadmin, StaffRole.finance, StaffRole.support)
+ReaderSession = Annotated[AsyncSession, session_for(_need_reader)]
 _need_superadmin = require_staff(StaffRole.superadmin)
 Superadmin = Annotated[AccessContext, Depends(_need_superadmin)]
 SuperadminSession = Annotated[AsyncSession, session_for(_need_superadmin)]
@@ -71,7 +73,7 @@ async def delete_plans(
 
 @router.get("/admin/accounts")
 async def read_accounts(
-    session: FinanceSession,
+    session: ReaderSession,
     account: Annotated[list[AccountId], Query(min_length=1, max_length=100)],
 ) -> list[AccountOut]:
     """The web app has the list of the accounts, and this service has their settings."""

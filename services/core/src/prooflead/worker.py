@@ -29,7 +29,7 @@ from prooflead.payments.providers import Providers
 from prooflead.payments.service import run_due as settle_due_payments
 from prooflead.payments.service import stop_due
 from prooflead.search.client import SearchClient
-from prooflead.search.copy import copy_some, needs_rebuild, rebuild_index
+from prooflead.search.copy import REBUILD, copy_some, needs_rebuild, rebuild_index
 from prooflead.storage import S3Storage, Storage
 
 log = logging.getLogger("prooflead.worker")
@@ -39,7 +39,6 @@ FAULT_SECONDS = 5
 CREDIT_SECONDS = 60
 PAYMENT_SECONDS = 60
 EXPORT_SECONDS = 60
-REBUILD = "search_rebuild"
 # The status of a batch while its job runs.
 STEPS = {
     service.PROFILE: Status.profiling,
