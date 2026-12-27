@@ -621,6 +621,13 @@ class _Cleaner:
                 self.flag("shared_domain" if domain else "invalid", key)
                 if key == "domain":
                     del company["domain"]
+        if "parent_domain" in company:
+            above = own_domain(str(company["parent_domain"]))
+            if above:
+                company["parent_domain"] = above
+            else:
+                del company["parent_domain"]
+                self.flag("invalid", "parent_domain")
         if "domain" in company:
             yield MatchKey("domain", str(company["domain"]), "company")
         if "company_linkedin_url" in company:

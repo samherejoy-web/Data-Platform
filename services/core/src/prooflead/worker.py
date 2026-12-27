@@ -8,6 +8,7 @@ from collections.abc import Container, Mapping
 
 import dns.asyncresolver
 import httpx2
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.bounces import service as bounces
 from prooflead.checks.email import EmailCheck, NoEmailCheck, email_check
@@ -21,7 +22,7 @@ from prooflead.exports.run import ExportWork, queue_due, remove_old_files
 from prooflead.exports.service import RUN as EXPORT
 from prooflead.fields.models import Entity
 from prooflead.imports import service
-from prooflead.imports.load import fill_hashes, run_batch, undo_batch
+from prooflead.imports.load import fill_hashes, rebuild_companies, run_batch, undo_batch
 from prooflead.imports.models import Status
 from prooflead.jobs import WORKER, Handler, Job, Queue, enqueue
 from prooflead.logging import configure_logging
@@ -31,6 +32,8 @@ from prooflead.payments.service import stop_due
 from prooflead.search.client import SearchClient
 from prooflead.search.compare import CHECK, check_index, queue_check
 from prooflead.search.copy import REBUILD, copy_some, needs_rebuild, rebuild_index
+from prooflead.signals.adapters import SignalSource
+from prooflead.signals.service import READ, queue_reads, read_source
 from prooflead.storage import S3Storage, Storage
 
 log = logging.getLogger("prooflead.worker")
@@ -41,6 +44,8 @@ CREDIT_SECONDS = 60
 PAYMENT_SECONDS = 60
 EXPORT_SECONDS = 60
 CHECK_SECONDS = 3600
+# The adapters by name. The user did not select a provider yet, so there is none.
+NO_SOURCES: Mapping[str, SignalSource] = {}
 # The status of a batch while its job runs.
 STEPS = {
     service.PROFILE: Status.profiling,
@@ -60,6 +65,7 @@ def handlers(
     cipher: ContactCipher,
     search: SearchClient | None = None,
     checks: EmailCheck | None = None,
+    sources: Mapping[str, SignalSource] = NO_SOURCES,
 ) -> Mapping[str, Handler]:
     async def profile(job: Job) -> None:
         await service.profile_upload(database, storage, cipher, _batch(job))
@@ -90,6 +96,17 @@ def handlers(
         service.RUN: run,
         service.UNDO: undo,
     }
+    if sources:
+
+        async def make_again(session: AsyncSession, companies: set[uuid.UUID]) -> None:
+            await rebuild_companies(session, cipher, companies)
+
+        async def read(job: Job) -> None:
+            key = job.payload["source"]
+            if key in sources:
+                await read_source(database, make_again, key, sources[key])
+
+        found[READ] = read
     if search is not None:
 
         async def rebuild(job: Job) -> None:
@@ -111,6 +128,7 @@ def make_queue(
     search: SearchClient | None = None,
     checks: EmailCheck | None = None,
     kinds: Container[str] | None = None,
+    sources: Mapping[str, SignalSource] = NO_SOURCES,
 ) -> Queue:
     """`kinds` limits the jobs, so that a long job of one kind does not stop the others."""
 
@@ -122,7 +140,7 @@ def make_queue(
             work = ExportWork(database, storage, cipher, NoEmailCheck())
             await work.gave_up(uuid.UUID(job.payload["export"]))
 
-    found = handlers(database, storage, cipher, search, checks)
+    found = handlers(database, storage, cipher, search, checks, sources)
     if kinds is not None:
         found = {kind: handler for kind, handler in found.items() if kind in kinds}
     return Queue(database, found, gave_up=gave_up)
@@ -229,6 +247,16 @@ async def check_each_night(database: Database) -> None:
             log.error("index check not queued", extra={"error": type(error).__name__})
 
 
+async def read_signals(database: Database, sources: Mapping[str, SignalSource]) -> None:
+    """Reads each source of signals one time each day."""
+    while True:
+        try:
+            await queue_reads(database, sources)
+        except Exception as error:
+            log.error("signals not queued", extra={"error": type(error).__name__})
+        await asyncio.sleep(CHECK_SECONDS)
+
+
 async def settle_payments(database: Database, providers: Providers) -> None:
     """Gives the monthly credits, ends the plans, and stops renewals at the providers."""
     while True:
@@ -278,6 +306,8 @@ async def main() -> None:
         keep_suppression(database, cipher),
         settle_credits(database),
         settle_payments(database, payments),
+        work(make_queue(database, storage, cipher, kinds={READ}, sources=NO_SOURCES)),
+        read_signals(database, NO_SOURCES),
     ]
     if search is not None:
         jobs.append(copy_records(database, search, cipher))

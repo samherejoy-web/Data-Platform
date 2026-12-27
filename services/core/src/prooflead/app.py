@@ -16,6 +16,7 @@ from prooflead import audit_routes
 from prooflead.auth import TokenMiddleware
 from prooflead.bounces import routes as bounces
 from prooflead.brand import routes as brand
+from prooflead.companies import routes as companies
 from prooflead.config import Settings, load_public_key
 from prooflead.control import public as opt_out
 from prooflead.control import routes as control
@@ -36,6 +37,7 @@ from prooflead.search import routes as search
 from prooflead.search.client import SearchClient
 from prooflead.search.sentence import Model
 from prooflead.search.service import Snapshots
+from prooflead.signals import routes as signals
 from prooflead.storage import S3Storage
 from prooflead.views import routes as views
 
@@ -133,6 +135,8 @@ def create_app(
     app.include_router(search.router)
     app.include_router(audit_routes.router)
     app.include_router(panel.router)
+    app.include_router(companies.router)
+    app.include_router(signals.router)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

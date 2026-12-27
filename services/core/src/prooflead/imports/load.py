@@ -23,6 +23,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.bounces.evidence import UNDELIVERABLE, Lower, lower
+from prooflead.companies.tree import LOCK, forget, link_parents
 from prooflead.control.entries import find_entries, queue_records, source_hashes
 from prooflead.control.keys import MATCH_KINDS, record_hashes
 from prooflead.crypto import ContactCipher
@@ -35,14 +36,13 @@ from prooflead.imports.normalise import Clean, clean_record, company_match_name
 from prooflead.imports.readers import BadFile, Row, open_tables
 from prooflead.imports.service import SYSTEM_KEYS, fail, local_copy
 from prooflead.jobs import WORKER
+from prooflead.signals.service import forget as forget_signals
+from prooflead.signals.service import join, values_of
 from prooflead.storage import Storage
 
 DRY_ROWS = 10_000
 UNDO_RECORDS = 500
 PEOPLE_AT_ONCE = 500
-# Any fixed number. All loads and undos take the same lock, so two batches cannot make the same
-# record two times. A load reads and cleans its rows without the lock. A dry run keeps it.
-_LOCK = text("SELECT pg_advisory_xact_lock(7266003)")
 
 # The match keys from strong to weak.
 _ORDER = {
@@ -633,6 +633,7 @@ async def _rebuild(
     companies = await roots_of(
         session, {s.company_id for group in found.values() for s in group if s.company_id}
     )
+    signals = await values_of(session, parts) if entity == Entity.company else {}
     worse: Lower = {}
     if entity == Entity.person:
         addresses = {
@@ -655,6 +656,8 @@ async def _rebuild(
             empty = entity == Entity.person and not any(s.values for s in everything)
             columns = schema.columns[entity]
             values, company = _fold(sources, frozenset(contacts))
+            if member == root and member in signals:
+                join(values, signals[member])
             hidden = {n: values.pop(n) for n in list(values) if n in contacts}
             for name, value in hidden.items():
                 # A bounce report is newer than the status of a file, so it wins.
@@ -691,8 +694,16 @@ async def rebuild_people(
     session: AsyncSession, cipher: ContactCipher, people: Iterable[uuid.UUID]
 ) -> None:
     """Makes these people again, for example after a bounce report about their addresses."""
-    await session.execute(_LOCK)
+    await session.execute(LOCK)
     await _rebuild(session, cipher, await _schema(session), Entity.person, people)
+
+
+async def rebuild_companies(
+    session: AsyncSession, cipher: ContactCipher, companies: Iterable[uuid.UUID]
+) -> None:
+    """Makes these companies again, for example after a new signal."""
+    await session.execute(LOCK)
+    await _rebuild(session, cipher, await _schema(session), Entity.company, companies)
 
 
 async def _write_records(
@@ -720,6 +731,9 @@ async def _write_records(
 
 
 async def _delete_records(session: AsyncSession, entity: Entity, ids: Sequence[uuid.UUID]) -> None:
+    if entity == Entity.company:
+        await forget(session, ids)
+        await forget_signals(session, ids)
     values = {"ids": list(ids)}
     for statement in (
         "DELETE FROM core.record_keys WHERE record_id = ANY(CAST(:ids AS uuid[]))",
@@ -1034,7 +1048,7 @@ async def _load(
     await to_thread.run_sync(_skip, rows, position)
     while ready := await to_thread.run_sync(_prepare, rows, chunk, items, schema, cipher):
         async with database.session(WORKER) as session:
-            await session.execute(_LOCK)
+            await session.execute(LOCK)
             part = await write_chunk(session, cipher, schema, batch, ready)
             total = Counts(**asdict(counts))
             total.add(part)
@@ -1057,6 +1071,7 @@ async def _load(
         counts, position = total, position + len(ready)
         on_progress()
     async with database.session(WORKER) as session:
+        await link_parents(session)
         await session.execute(
             text(
                 "UPDATE core.import_batches SET status = 'done', finished_at = now(),"
@@ -1087,7 +1102,7 @@ async def _dry_run(
     # One transaction for all chunks, so a chunk finds the duplicates of an earlier one.
     async with _rolled_back(database) as session:
         while ready := await to_thread.run_sync(_prepare, first, chunk, items, schema, cipher):
-            await session.execute(_LOCK)
+            await session.execute(LOCK)
             counts.add(await write_chunk(session, cipher, schema, batch, ready))
     async with database.session(WORKER) as session:
         await session.execute(
@@ -1123,6 +1138,7 @@ async def undo_batch(database: Database, cipher: ContactCipher, batch_id: uuid.U
         while count := await _undo_sources(database, cipher, schema, batch_id, entity):
             changed += count
     async with database.session(WORKER) as session:
+        await link_parents(session)
         # A review pair goes away with its records. A pair of two records that stay can also come
         # from a different batch, so it stays too.
         await session.execute(
@@ -1139,7 +1155,7 @@ async def _undo_merges(
     database: Database, cipher: ContactCipher, schema: _Schema, batch_id: uuid.UUID
 ) -> int:
     async with database.session(WORKER) as session:
-        await session.execute(_LOCK)
+        await session.execute(LOCK)
         rows = (
             await session.execute(
                 text(
@@ -1244,7 +1260,7 @@ async def _undo_sources(
     entity: Entity,
 ) -> int:
     async with database.session(WORKER) as session:
-        await session.execute(_LOCK)
+        await session.execute(LOCK)
         values: dict[str, Any] = {"batch": batch_id, "entity": str(entity), "limit": UNDO_RECORDS}
         gone = (
             await session.execute(
