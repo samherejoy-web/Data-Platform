@@ -1,0 +1,36 @@
+{{- range $name, $worker := .Values.workers }}
+{{- $part := dict "root" $ "part" (printf "worker-%s" $name) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-worker-{{ $name }}
+  labels: {{- include "labels" $part | nindent 4 }}
+spec:
+  replicas: {{ $worker.replicas }}
+  selector:
+    matchLabels: {{- include "labels" $part | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "labels" $part | nindent 8 }}
+        {{- with $.Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      serviceAccountName: {{ $.Release.Name }}
+      automountServiceAccountToken: false
+      securityContext: {{- include "podSecurity" (dict "image" "core") | nindent 8 }}
+      # A worker gives its open job back before it stops, and a different worker continues it.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: {{ include "image" (dict "root" $ "name" "core") }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: [/app/.venv/bin/python, -m, prooflead.worker, {{ $name }}]
+          securityContext:
+            {{- include "containerSecurity" $ | nindent 12 }}
+            readOnlyRootFilesystem: true
+          env: {{- include "coreEnv" $ | nindent 12 }}
+          resources: {{- toYaml $worker.resources | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: {{ $worker.disk }}}}]
+{{- end }}

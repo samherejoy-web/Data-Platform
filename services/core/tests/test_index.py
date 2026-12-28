@@ -371,3 +371,14 @@ async def test_an_account_does_not_see_the_queue(index: Index, database: Databas
     await index.kit.load(ASHA)
     async with database.session(AccessContext("u", "a", Role.owner, None, False)) as session:
         assert await session.scalar(text("SELECT count(*) FROM core.index_queue")) == 0
+
+
+async def test_a_new_index_gets_the_shards_of_the_settings(index: Index) -> None:
+    index.client.shards, index.client.replicas = 20, 1
+    await index.rebuild()
+    found = {}
+    for name in ("people", "companies"):
+        answer = await index.client.request("GET", f"/{index.client.prefix}{name}/_settings")
+        [settings] = [one["settings"]["index"] for one in answer.values()]
+        found[name] = (settings["number_of_shards"], settings["number_of_replicas"])
+    assert found == {"people": ("20", "1"), "companies": ("2", "1")}

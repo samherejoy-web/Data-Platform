@@ -1,8 +1,8 @@
 # Deploy ProofLead on one server
 
-This guide installs releases 1 to 3 on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
+This guide installs ProofLead on one Linux server. The server can be an AWS EC2 instance or an Azure virtual machine.
 
-They have login, teams, staff access, the field registry, credit rates, the brand, the import of files and the search. They have no full contact values, export or payments. The Kubernetes setup for 100 million records is a part of release 7.
+One server is sufficient for a test and for a small launch. For a Kubernetes cluster in AWS or Azure, read `docs/CLOUD.md`. For the size of each part, read `docs/SCALE.md`. Before a public launch, go through `docs/LAUNCH.md`.
 
 ## 1. Prepare the server
 
@@ -24,7 +24,7 @@ Open only these ports in the firewall: 80 and 443 for all addresses, and 22 for 
 4. If a value contains `$` or `#`, put the value between single quotation marks.
 5. Copy `.env.production` to a password manager. If you lose `PL_TOTP_KEY`, all staff need a reset of the second factor.
    If you lose `PL_DATA_KEYS`, nobody can read the emails and phone numbers. If you lose `PL_HASH_KEY`, an import cannot find duplicates.
-   If you add a new key to `PL_DATA_KEYS`, keep the old one. A record keeps its old key until an import writes it again.
+   To change the data key, read section 8.
 6. Run `make prod-up`. This builds the images, runs the migrations and starts the app.
 7. Open `https://YOUR_DOMAIN/api/health`. The answer shows the version of the app.
 
@@ -105,9 +105,35 @@ To go back, get the old version with Git, and restore the backup. Do not start o
 The `worker` service reads the files. It needs free disk space for one copy of the file.
 The uploaded files stay in the storage, because a later step can read them again. They hold personal data.
 
+## 8. Change the data key
+
+The data key protects the emails and the phone numbers in the database. The service continues during the change.
+
+1. Run `make prod-backup`.
+2. Make a new key:
+
+   ```sh
+   sh scripts/prod.sh exec core /app/.venv/bin/python -m prooflead.keyring new
+   ```
+
+3. Add the key to `PL_DATA_KEYS` in `.env.production` with the next number. Keep the old key: `1:OLD,2:NEW`.
+4. Copy the new `.env.production` to the password manager.
+5. Run `make prod-up`. New values use the new key at once, and the worker changes the old values.
+6. Look at the number of values for each key:
+
+   ```sh
+   sh scripts/prod.sh exec core /app/.venv/bin/python -m prooflead.keyring status
+   ```
+
+7. When only the new key has values, you can delete the old key from `PL_DATA_KEYS`.
+
+The backups from before the change need the old key. Keep it in the password manager until you delete these backups.
+
+Do not change `PL_HASH_KEY`. After a change, an import cannot find duplicates, and the suppression lists cannot find persons.
+
 ## Known limits
 
 - One server is one point of failure. If it stops, the app stops.
 - `/api/health` does not examine the core service. Use `sh scripts/prod.sh ps` for that.
-- The logo storage runs on the same server. AWS S3 works only in the region `us-east-1`, because `storage.py` sets that region.
+- The file storage runs on the same server.
 - Single sign-on and directory sync are off. Correct the open review items M6, M8, M9 and M11 of task 7 before you turn them on.

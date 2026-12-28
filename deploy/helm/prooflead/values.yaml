@@ -1,0 +1,72 @@
+# The values that are the same for each cloud. values-aws.yaml and values-azure.yaml add the rest.
+# The chart has only the application. Terraform makes the database, the storage and the keys.
+
+# The public name of the site, for example app.example.com.
+domain: ""
+
+image:
+  # The registry with a slash at the end, for example 123.dkr.ecr.ap-south-1.amazonaws.com/
+  registry: ""
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+# The Kubernetes secret with the passwords and keys. docs/CLOUD.md has the list of its keys.
+# Make it with the secret store of the cloud. The chart never contains a secret value.
+secretName: prooflead
+
+# These settings are not secret. They go to the core service and to the workers.
+config:
+  PL_STORAGE: s3
+  PL_KEY_SERVICE: local
+
+web:
+  replicas: 2
+  maxReplicas: 6
+  resources:
+    requests: {cpu: 250m, memory: 384Mi}
+    limits: {memory: 768Mi}
+  # The addresses of the ingress controller. Only they can name the address of a visitor.
+  trustedProxies: ""
+  smtp: {host: "", port: "587", from: ""}
+  authProviders: credentials
+
+core:
+  replicas: 2
+  maxReplicas: 8
+  resources:
+    requests: {cpu: 500m, memory: 384Mi}
+    limits: {memory: 1Gi}
+
+# One group of workers reads the files of the customers and has almost no network access.
+# The other group does all other work.
+workers:
+  files:
+    replicas: 1
+    resources:
+      requests: {cpu: "1", memory: 1Gi}
+      limits: {memory: 2Gi}
+    # Space for a copy of the largest file.
+    disk: 20Gi
+  rest:
+    replicas: 1
+    resources:
+      requests: {cpu: 500m, memory: 512Mi}
+      limits: {memory: 1Gi}
+    disk: 5Gi
+
+# For example the annotation that gives the pods a role in the cloud.
+serviceAccount:
+  annotations: {}
+podLabels: {}
+
+ingress:
+  className: nginx
+  annotations: {}
+  tlsSecret: prooflead-tls
+  # The label of the namespace of the ingress controller.
+  namespace: ingress-nginx
+
+network:
+  # The private addresses of the database, the search, the cache and the storage.
+  # Only these are open for the workers that read files.
+  privateCidrs: ["10.0.0.0/8"]

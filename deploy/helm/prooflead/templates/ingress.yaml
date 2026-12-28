@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}
+  annotations: {{- toYaml .Values.serviceAccount.annotations | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+  annotations:
+    # The largest upload is the file of a list audit, with 5 MiB.
+    nginx.ingress.kubernetes.io/proxy-body-size: 6m
+    {{- with .Values.ingress.annotations }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls: [{hosts: [{{ .Values.domain }}], secretName: {{ .Values.ingress.tlsSecret }}}]
+  rules:
+    - host: {{ .Values.domain }}
+      http:
+        paths:
+          # The public API and the MCP server take only their own keys.
+          {{- range list "/api/v1" "/mcp" }}
+          - {path: {{ . }}, pathType: Prefix, backend: {service: {name: {{ $.Release.Name }}-core, port: {name: http}}}}
+          {{- end }}
+          - {path: /, pathType: Prefix, backend: {service: {name: {{ .Release.Name }}-web, port: {name: http}}}}

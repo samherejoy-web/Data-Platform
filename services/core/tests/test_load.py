@@ -801,3 +801,19 @@ async def test_the_catch_all_value_goes_with_the_newest_status(
     [person] = await kit.people()
     assert person["primary_email_status"] == status
     assert person.get("primary_email_catch_all") is flag
+
+
+async def test_a_company_that_did_not_change_is_not_written_again(kit: Kit) -> None:
+    """A large file names each company many times."""
+    batch = await kit.add(*(ASHA | {"full_name": f"Asha {n}", "primary_email": f"a{n}@acme.example"}
+                            for n in range(4)))  # fmt: skip
+    await kit.run(batch, chunk=1)
+    [company] = await kit.all(
+        "SELECT c.changed_at = u.changed_at AS same FROM core.companies c,"
+        " (SELECT min(changed_at) AS changed_at FROM core.people) u"
+    )
+    assert company["same"]
+    queued = await kit.all(
+        "SELECT 1 FROM core.index_queue q JOIN core.companies c ON c.id = q.record_id"
+    )
+    assert len(queued) == 1

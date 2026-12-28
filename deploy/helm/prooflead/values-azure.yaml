@@ -1,0 +1,12 @@
+# Replace each EXAMPLE with an output of deploy/terraform/azure.
+config:
+  PL_STORAGE: azure
+  PL_AZURE_ACCOUNT: EXAMPLE
+  PL_AZURE_CONTAINER: prooflead
+  PL_KEY_SERVICE: azure
+  PL_KEY_ID: https://EXAMPLE.vault.azure.net/keys/prooflead/EXAMPLE
+serviceAccount:
+  annotations:
+    azure.workload.identity/client-id: EXAMPLE
+podLabels:
+  azure.workload.identity/use: "true"

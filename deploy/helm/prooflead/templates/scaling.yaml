@@ -1,0 +1,24 @@
+{{- range $name := list "web" "core" }}
+{{- $values := index $.Values $name }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ $.Release.Name }}-{{ $name }}}
+  minReplicas: {{ $values.replicas }}
+  maxReplicas: {{ $values.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "labels" (dict "root" $ "part" $name) | nindent 6 }}
+{{- end }}

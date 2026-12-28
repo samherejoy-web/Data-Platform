@@ -1,10 +1,16 @@
-"""The worker process: python -m prooflead.worker"""
+"""The worker process: python -m prooflead.worker [files | rest]
+
+Without a name, one process does all work. In the cloud, the group `files` reads the files of the
+customers and has no way to the internet. The group `rest` does all other work.
+"""
 
 import asyncio
 import logging
 import signal
+import sys
 import uuid
-from collections.abc import Container, Mapping
+from collections.abc import Container, Coroutine, Mapping, Sequence
+from typing import Any
 
 import dns.asyncresolver
 import httpx2
@@ -42,6 +48,8 @@ from prooflead.storage import Storage, make_storage
 
 log = logging.getLogger("prooflead.worker")
 
+# The rows of one transaction. More rows are faster, but other work waits longer for the lock.
+LOAD_ROWS = 4000
 IDLE_SECONDS = 1
 FAULT_SECONDS = 5
 CREDIT_SECONDS = 60
@@ -81,7 +89,9 @@ def handlers(
         def moved() -> None:
             job.moved = True
 
-        await run_batch(database, storage, cipher, _batch(job), dry=False, on_progress=moved)
+        await run_batch(
+            database, storage, cipher, _batch(job), dry=False, chunk=LOAD_ROWS, on_progress=moved
+        )
 
     async def undo(job: Job) -> None:
         await undo_batch(database, cipher, _batch(job))
@@ -177,6 +187,7 @@ def make_audit_queue(
     cipher: ContactCipher,
     mail: list_audits.MailServers,
     checks: list_audits.ListCheck,
+    kinds: Container[str] = (list_audits.READ, list_audits.RUN),
 ) -> Queue:
     """A queue of its own, because the user waits for the result."""
 
@@ -191,7 +202,42 @@ def make_audit_queue(
         await list_audits.fail(database, uuid.UUID(job.payload["audit"]), "internal_error")
 
     found = {list_audits.READ: read, list_audits.RUN: run}
+    found = {kind: handler for kind, handler in found.items() if kind in kinds}
     return Queue(database, found, gave_up=gave_up)
+
+
+def make_queues(
+    part: str,
+    database: Database,
+    storage: Storage,
+    cipher: ContactCipher,
+    search: SearchClient | None,
+    mail: list_audits.MailServers,
+    checks: EmailCheck,
+    list_checks: list_audits.ListCheck,
+) -> list[Queue]:
+    """The queues of a group. A long job stops only the other jobs of its own queue."""
+    files = [
+        make_queue(database, storage, cipher, kinds=STEPS),
+        make_bounce_queue(database, cipher),
+        make_audit_queue(database, cipher, mail, list_checks, (list_audits.READ,)),
+    ]
+    rest = [
+        make_queue(database, storage, cipher, search, kinds={REBUILD, CHECK}),
+        make_queue(database, storage, cipher, checks=checks, kinds={EXPORT}),
+        make_queue(database, storage, cipher, kinds={RESEAL}),
+        make_audit_queue(database, cipher, mail, list_checks, (list_audits.RUN,)),
+    ]
+    return {"files": files, "rest": rest, "all": files + rest}[part]
+
+
+def part_of(arguments: Sequence[str]) -> str:
+    match list(arguments):
+        case []:
+            return "all"
+        case ["files" | "rest" as part]:
+            return part
+    raise SystemExit("Give no group, or one of these: files, rest")
 
 
 async def queue_rebuilds(database: Database, search: SearchClient) -> None:
@@ -314,7 +360,7 @@ async def work(queue: Queue) -> None:
             await asyncio.sleep(IDLE_SECONDS)
 
 
-async def main() -> None:
+async def main(part: str) -> None:
     configure_logging()
     settings = Settings()
     cipher = settings.cipher()
@@ -325,7 +371,12 @@ async def main() -> None:
     # Without OpenSearch, the changed records stay in their queue.
     search = None
     if settings.opensearch_url:
-        search = SearchClient(settings.opensearch_url, settings.opensearch_prefix)
+        search = SearchClient(
+            settings.opensearch_url,
+            settings.opensearch_prefix,
+            shards=settings.search_shards,
+            replicas=settings.search_replicas,
+        )
     mail = MailProviders(database, dns.asyncresolver.Resolver())
     storage = make_storage(settings)
     http = httpx2.AsyncClient(trust_env=False)
@@ -335,28 +386,25 @@ async def main() -> None:
         reacher = Reacher(http, settings.reacher_url, settings.reacher_key.get_secret_value())
         kind = list_audits.LIST_EMAIL
         list_checks = EmailChecks(database, cipher, reacher, kind=kind)
-    jobs = [
-        work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD, CHECK})),
-        work(make_queue(database, storage, cipher, None, checks, kinds={EXPORT})),
-        # A change of the key can take hours, so it has a queue of its own.
-        work(make_queue(database, storage, cipher, kinds={RESEAL})),
-        settle_exports(database, storage),
-        work(make_bounce_queue(database, cipher)),
-        work(make_audit_queue(database, cipher, mail, list_checks)),
-        list_audits.tidy(database),
-        api_keys.tidy(database),
-        copy_logos(database, storage, http),
-        find_providers(mail),
-        keep_suppression(database, cipher),
-        settle_credits(database),
-        settle_payments(database, payments),
-        work(make_queue(database, storage, cipher, kinds={READ}, sources=NO_SOURCES)),
-        read_signals(database, NO_SOURCES),
-    ]
-    if search is not None:
-        jobs.append(copy_records(database, search, cipher))
-        jobs.append(check_each_night(database))
-    await queue_reseal(database, cipher)
+    queues = make_queues(part, database, storage, cipher, search, mail, checks, list_checks)
+    jobs: list[Coroutine[Any, Any, None]] = [work(queue) for queue in queues]
+    if part != "files":
+        jobs += [
+            settle_exports(database, storage),
+            list_audits.tidy(database),
+            api_keys.tidy(database),
+            copy_logos(database, storage, http),
+            find_providers(mail),
+            keep_suppression(database, cipher),
+            settle_credits(database),
+            settle_payments(database, payments),
+            work(make_queue(database, storage, cipher, kinds={READ}, sources=NO_SOURCES)),
+            read_signals(database, NO_SOURCES),
+        ]
+        if search is not None:
+            jobs.append(copy_records(database, search, cipher))
+            jobs.append(check_each_night(database))
+        await queue_reseal(database, cipher)
     task = asyncio.gather(*jobs)
     for name in (signal.SIGTERM, signal.SIGINT):
         # The queue gives the open job back, so a different worker can take it at once.
@@ -374,4 +422,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(part_of(sys.argv[1:])))

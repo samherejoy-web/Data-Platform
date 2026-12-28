@@ -46,3 +46,10 @@ node_modules/
 # Python
 __pycache__/
 .venv/
+
+# The state and the settings of Terraform can have secrets.
+.terraform/
+*.tfstate*
+*.tfvars
+/deploy/terraform/*/backend.hcl
+/deploy/terraform/*/plan

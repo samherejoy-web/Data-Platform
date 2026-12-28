@@ -770,6 +770,8 @@ async def _write_records(
         names.append("company_id")
     table, columns = _TABLES[entity], ", ".join(names)
     changes = ", ".join(f"{name} = excluded.{name}" for name in names[1:])
+    old = ", ".join(f"{table}.{name}" for name in names[1:])
+    new = ", ".join(f"excluded.{name}" for name in names[1:])
     updated = "company_updated_date" if entity == Entity.company else "updated_date"
     # The names are the keys of the registry that have a real column. Their form is fixed.
     await session.execute(
@@ -778,7 +780,8 @@ async def _write_records(
             f" SELECT {columns} FROM jsonb_populate_recordset(NULL::core.{table},"
             " CAST(:rows AS jsonb))"
             f" ON CONFLICT (id) DO UPDATE SET {changes}, {updated} = CURRENT_DATE,"
-            " changed_at = now()"
+            # A large file names a company many times. An equal record needs no write.
+            f" changed_at = now() WHERE ({old}) IS DISTINCT FROM ({new})"
         ),
         {"rows": json.dumps(records)},
     )

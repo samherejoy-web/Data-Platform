@@ -1,0 +1,62 @@
+{{- $part := dict "root" . "part" "web" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-web
+  labels: {{- include "labels" $part | nindent 4 }}
+spec:
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "labels" $part | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "labels" $part | nindent 8 }}
+    spec:
+      # The web app has no rights in the cloud.
+      automountServiceAccountToken: false
+      securityContext: {{- include "podSecurity" (dict "image" "web") | nindent 8 }}
+      topologySpreadConstraints: {{- include "spread" $part | nindent 8 }}
+      terminationGracePeriodSeconds: 40
+      containers:
+        - name: web
+          image: {{ include "image" (dict "root" . "name" "web") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "containerSecurity" . | nindent 12 }}
+          env:
+            - {name: APP_URL, value: "https://{{ required "Set domain" .Values.domain }}"}
+            - {name: NEXTAUTH_URL, value: "https://{{ .Values.domain }}"}
+            - {name: PL_CORE_URL, value: "http://{{ .Release.Name }}-core:8000"}
+            - {name: SMTP_HOST, value: {{ required "Set web.smtp.host" .Values.web.smtp.host | quote }}}
+            - {name: SMTP_PORT, value: {{ .Values.web.smtp.port | quote }}}
+            - {name: SMTP_FROM, value: {{ required "Set web.smtp.from" .Values.web.smtp.from | quote }}}
+            - {name: AUTH_PROVIDERS, value: {{ .Values.web.authProviders | quote }}}
+            - {name: TRUSTED_PROXIES, value: {{ .Values.web.trustedProxies | quote }}}
+            - {name: CONFIRM_EMAIL, value: "true"}
+            - {name: SECURITY_HEADERS_ENABLED, value: "true"}
+            {{- range list "DATABASE_URL" "PL_REDIS_URL" "NEXTAUTH_SECRET" "PL_TOKEN_PRIVATE_KEY" "PL_TOTP_KEY" }}
+            - name: {{ . }}
+              valueFrom: {secretKeyRef: {name: {{ $.Values.secretName }}, key: {{ . }}}}
+            {{- end }}
+            {{- range list "SMTP_USER" "SMTP_PASSWORD" }}
+            - name: {{ . }}
+              valueFrom: {secretKeyRef: {name: {{ $.Values.secretName }}, key: {{ . }}, optional: true}}
+            {{- end }}
+          ports: [{name: http, containerPort: 3000}]
+          lifecycle: {preStop: {exec: {command: [sleep, "5"]}}}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 4
+          # The health page needs the database, so this probe asks only for the port.
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 15}
+          startupProbe: {tcpSocket: {port: http}, failureThreshold: 30, periodSeconds: 2}
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-web
+  labels: {{- include "labels" $part | nindent 4 }}
+spec:
+  selector: {{- include "labels" $part | nindent 4 }}
+  ports: [{name: http, port: 3000, targetPort: http}]

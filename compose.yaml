@@ -76,20 +76,27 @@ services:
     mem_limit: 256m
 
   core:
-    build: ./services/core
+    build:
+      context: ./services/core
+      args:
+        # For a key service: --extra aws or --extra azure.
+        EXTRAS: ${CORE_EXTRAS:-}
     image: prooflead-core:${IMAGE_TAG:-0.1.0}
     environment:
       PL_ENV: ${PL_ENV:-local}
       PL_DATABASE_URL: postgresql+asyncpg://pl_app:${PL_APP_PASSWORD}@postgres:5432/prooflead
       PL_REDIS_URL: redis://valkey:6379/0
       PL_OPENSEARCH_URL: ${PL_OPENSEARCH_URL:-}
-      PL_S3_ENDPOINT: http://storage:8333
+      PL_S3_ENDPOINT: ${PL_S3_ENDPOINT_INSIDE:-http://storage:8333}
+      PL_S3_REGION: ${PL_S3_REGION:-us-east-1}
       PL_S3_BUCKET: ${PL_S3_BUCKET:-prooflead}
       PL_S3_ACCESS_KEY: ${PL_S3_ACCESS_KEY}
       PL_S3_SECRET_KEY: ${PL_S3_SECRET_KEY}
       PL_TOKEN_PUBLIC_KEY: ${PL_TOKEN_PUBLIC_KEY:-}
       PL_DATA_KEYS: ${PL_DATA_KEYS:-}
       PL_HASH_KEY: ${PL_HASH_KEY:-}
+      PL_KEY_SERVICE: ${PL_KEY_SERVICE:-local}
+      PL_KEY_ID: ${PL_KEY_ID:-}
       # The rules change a sentence into filters when the key is empty.
       PL_MODEL_URL: ${PL_MODEL_URL:-https://api.groq.com/openai/v1}
       PL_MODEL_NAME: ${PL_MODEL_NAME:-}
@@ -129,13 +136,16 @@ services:
       PL_DATABASE_URL: postgresql+asyncpg://pl_app:${PL_APP_PASSWORD}@postgres:5432/prooflead
       PL_REDIS_URL: redis://valkey:6379/0
       PL_OPENSEARCH_URL: ${PL_OPENSEARCH_URL:-}
-      PL_S3_ENDPOINT: http://storage:8333
+      PL_S3_ENDPOINT: ${PL_S3_ENDPOINT_INSIDE:-http://storage:8333}
+      PL_S3_REGION: ${PL_S3_REGION:-us-east-1}
       PL_S3_BUCKET: ${PL_S3_BUCKET:-prooflead}
       PL_S3_ACCESS_KEY: ${PL_S3_ACCESS_KEY}
       PL_S3_SECRET_KEY: ${PL_S3_SECRET_KEY}
       PL_TOKEN_PUBLIC_KEY: ${PL_TOKEN_PUBLIC_KEY:-}
       PL_DATA_KEYS: ${PL_DATA_KEYS:-}
       PL_HASH_KEY: ${PL_HASH_KEY:-}
+      PL_KEY_SERVICE: ${PL_KEY_SERVICE:-local}
+      PL_KEY_ID: ${PL_KEY_ID:-}
       # Without a Reacher server, the status of each email check is Unknown.
       PL_REACHER_URL: ${PL_REACHER_URL:-}
       PL_REACHER_KEY: ${PL_REACHER_KEY:-}

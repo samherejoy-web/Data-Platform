@@ -22,9 +22,19 @@ class SearchRefused(Exception):
 
 
 class SearchClient:
-    def __init__(self, url: str, prefix: str = "", timeout: float = TIMEOUT_SECONDS) -> None:
-        """`prefix` comes before the name of each index, so that tests can share a server."""
-        self.prefix = prefix
+    def __init__(
+        self,
+        url: str,
+        prefix: str = "",
+        timeout: float = TIMEOUT_SECONDS,
+        shards: int = 1,
+        replicas: int = 0,
+    ) -> None:
+        """`prefix` comes before the name of each index, so that tests can share a server.
+
+        A new index of people gets this number of shards and copies.
+        """
+        self.prefix, self.shards, self.replicas = prefix, shards, replicas
         self._http = httpx2.AsyncClient(
             base_url=url.rstrip("/"), trust_env=False, timeout=httpx2.Timeout(timeout)
         )

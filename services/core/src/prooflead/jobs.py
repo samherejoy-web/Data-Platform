@@ -102,6 +102,10 @@ class Queue:
         self._retry = retry_seconds
         self._gave_up = gave_up
 
+    @property
+    def kinds(self) -> frozenset[str]:
+        return frozenset(self._handlers)
+
     async def run_one(self) -> bool:
         """Runs one job. False if there is no job for this worker."""
         async with self._database.session(WORKER) as session:

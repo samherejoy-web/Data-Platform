@@ -1,0 +1,43 @@
+{{- /* The migrations run before the new pods start. The old pods still run at this time, so each
+migration must also work with the version before it. */}}
+{{- range $name := list "core" "web" }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $.Release.Name }}-migrate-{{ $name }}
+  labels: {{- include "labels" (dict "root" $ "part" "migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels: {{- include "labels" (dict "root" $ "part" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {{- include "podSecurity" (dict "image" $name) | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "image" (dict "root" $ "name" $name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext: {{- include "containerSecurity" $ | nindent 12 }}
+          {{- if eq $name "core" }}
+          command: [sh, -c, "/app/.venv/bin/alembic upgrade head && /app/.venv/bin/python -m prooflead.fields.seed"]
+          env:
+            - name: PL_MIGRATION_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $.Values.secretName }}, key: PL_MIGRATION_DATABASE_URL}}
+          {{- else }}
+          workingDir: /migrate
+          command: [node, node_modules/prisma/build/index.js, migrate, deploy]
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $.Values.secretName }}, key: DATABASE_URL}}
+          {{- end }}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+{{- end }}

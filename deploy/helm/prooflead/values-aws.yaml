@@ -1,0 +1,10 @@
+# Replace each EXAMPLE with an output of deploy/terraform/aws.
+config:
+  PL_STORAGE: s3
+  PL_S3_REGION: ap-south-1
+  PL_S3_BUCKET: EXAMPLE
+  PL_KEY_SERVICE: aws
+  PL_KEY_ID: EXAMPLE
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: EXAMPLE

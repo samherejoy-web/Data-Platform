@@ -325,7 +325,10 @@ async def rebuild_index(
         async with database.session(WORKER) as session:
             fields = await active_fields(session)
         new = f"{name}_v{FORMAT}_{datetime.now(UTC):%Y%m%d%H%M%S%f}"
-        body: dict[str, Any] = index_body(fields, entity) | {"aliases": {name + _NEXT: {}}}
+        # There are about ten people for each company, and their documents are larger.
+        shards = client.shards if entity == Entity.person else max(1, client.shards // 10)
+        body = index_body(fields, entity, shards=shards, replicas=client.replicas)
+        body |= {"aliases": {name + _NEXT: {}}}
         await client.request("PUT", f"/{new}", body)
         after = _FIRST
         while True:

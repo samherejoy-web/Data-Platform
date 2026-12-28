@@ -1,0 +1,75 @@
+{{- /* A pod can use only the connections in this file. */}}
+{{- $dns := `{ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}], to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]}` }}
+{{- $all := dict "app.kubernetes.io/name" "prooflead" "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-closed
+spec:
+  podSelector: {matchLabels: {{ toJson $all }}}
+  policyTypes: [Ingress, Egress]
+---
+# The database, the search, the cache and the storage.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-private
+spec:
+  podSelector: {matchLabels: {{ toJson $all }}}
+  policyTypes: [Egress]
+  egress:
+    - {{ $dns }}
+    - to:
+        {{- range .Values.network.privateCidrs }}
+        - ipBlock: {cidr: {{ . }}}
+        {{- end }}
+---
+# The payment providers, the mail server and the address checks. The workers that read files are
+# not in this list, so a bad file cannot send data to the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-internet
+spec:
+  podSelector:
+    matchLabels: {{ toJson $all }}
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [web, core, worker-rest]}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 443}, {port: 465}, {port: 587}]
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            # The address that gives a pod the rights of its machine is closed.
+            except: [169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-web-to-core
+spec:
+  podSelector:
+    matchLabels: {{- include "labels" (dict "root" . "part" "web") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 8000}]
+      to: [{podSelector: {matchLabels: {app.kubernetes.io/component: core}}}]
+{{- range $name, $port := dict "web" 3000 "core" 8000 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-into-{{ $name }}
+spec:
+  podSelector:
+    matchLabels: {{- include "labels" (dict "root" $ "part" $name) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: {{ $port }}}]
+      from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $.Values.ingress.namespace }}}}
+        {{- if eq $name "core" }}
+        - podSelector: {matchLabels: {app.kubernetes.io/component: web}}
+        {{- end }}
+{{- end }}

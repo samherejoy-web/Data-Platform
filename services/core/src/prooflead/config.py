@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     opensearch_url: str = ""  # Empty means that OpenSearch is off.
     # Comes before the name of each index, so that two installations can share a server.
     opensearch_prefix: str = Field(default="", pattern="^([a-z0-9][a-z0-9_]{0,60})?$")
+    # For the next new index. docs/SCALE.md has the calculation. One server has no place for copies.
+    search_shards: int = Field(default=1, ge=1, le=100)
+    search_replicas: int = Field(default=0, ge=0, le=3)
     storage: Literal["s3", "azure"] = "s3"
     # Empty: Amazon S3. Each other server that speaks S3 needs its address.
     s3_endpoint: str = ""
