@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from prooflead.bounces.evidence import UNDELIVERABLE, Lower, lower
 from prooflead.companies.tree import LOCK, forget, link_parents
 from prooflead.control.entries import find_entries, queue_records, source_hashes
+from prooflead.control.gates import UNKNOWN, codes, market_of
 from prooflead.control.keys import MATCH_KINDS, record_hashes
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
@@ -80,6 +81,8 @@ class Counts:
     merged: int = 0
     rejected: int = 0
     quarantined: int = 0
+    # Good rows with a person that no market gate can open. They are also created or merged.
+    no_market: int = 0
 
     def add(self, other: "Counts") -> None:
         for name, value in asdict(other).items():
@@ -524,6 +527,48 @@ async def _save_sources(
         ),
         values,
     )
+    await _add_hashes(
+        session,
+        entity,
+        ((digest, record) for record, source in sources.items() for digest in source.hashes),
+    )
+
+
+async def _add_hashes(
+    session: AsyncSession, entity: Entity, pairs: Iterable[tuple[bytes, uuid.UUID]]
+) -> None:
+    """The suppression lists find the records of a hash in this table."""
+    if ordered := sorted(set(pairs)):  # The same order in each transaction, so no deadlock.
+        await session.execute(
+            text(
+                "INSERT INTO core.record_hashes (digest, record_id, entity)"
+                " SELECT digest, record_id, :entity"
+                " FROM unnest(CAST(:digests AS bytea[]), CAST(:records AS uuid[]))"
+                " AS n (digest, record_id) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "entity": str(entity),
+                "digests": [digest for digest, _ in ordered],
+                "records": [record for _, record in ordered],
+            },
+        )
+
+
+async def _remove_hashes(session: AsyncSession, sources: Iterable[Any]) -> None:
+    """Removes the hashes of sources that went away, if no other source of the record has them."""
+    pairs = sorted({(one, row.record_id) for row in sources for one in row.hashes or ()})
+    if pairs:
+        await session.execute(
+            text(
+                "DELETE FROM core.record_hashes h"
+                " USING unnest(CAST(:digests AS bytea[]), CAST(:records AS uuid[]))"
+                " AS n (digest, record_id)"
+                " WHERE h.digest = n.digest AND h.record_id = n.record_id"
+                " AND NOT EXISTS (SELECT FROM core.record_sources s"
+                "   WHERE s.record_id = n.record_id AND n.digest = ANY(s.hashes))"
+            ),
+            {"digests": [one for one, _ in pairs], "records": [record for _, record in pairs]},
+        )
 
 
 def _stored_hashes(cipher: ContactCipher, row: Any) -> set[bytes]:
@@ -550,23 +595,24 @@ async def fill_hashes(database: Database, cipher: ContactCipher, limit: int = 10
         ).all()
         if not rows:
             return 0
+        hashes = [_stored_hashes(cipher, row) for row in rows]
         await session.execute(
             text(
                 "UPDATE core.record_sources SET hashes = CAST(:hashes AS bytea[])"
                 " WHERE record_id = :record AND batch_id = :batch"
             ),
             [
-                {
-                    "record": row.record_id,
-                    "batch": row.batch_id,
-                    "hashes": sorted(_stored_hashes(cipher, row)),
-                }
-                for row in rows
+                {"record": row.record_id, "batch": row.batch_id, "hashes": sorted(mine)}
+                for row, mine in zip(rows, hashes, strict=True)
             ],
         )
         # The check refused these records until now, so the index does not have them.
         for entity in Entity:
-            mine = [row.record_id for row in rows if row.entity == entity]
+            found = [pair for pair in zip(rows, hashes, strict=True) if pair[0].entity == entity]
+            await _add_hashes(
+                session, entity, ((one, row.record_id) for row, group in found for one in group)
+            )
+            mine = [row.record_id for row, _ in found]
             await queue_records(session, entity, (await roots_of(session, mine)).values())
     return len(rows)
 
@@ -770,6 +816,11 @@ def _hashes(
     return record_hashes(cipher, contacts) | {d for kind, d in keys if kind in MATCH_KINDS}
 
 
+def _no_market(schema: _Schema, clean: Clean) -> bool:
+    phones = [str(v) for k, v in clean.person.items() if k in schema.contacts and "@" not in str(v)]
+    return UNKNOWN in codes(market_of(clean.person, clean.company, phones))
+
+
 def _prepare(
     rows: Iterator[Row],
     size: int,
@@ -881,6 +932,7 @@ async def write_chunk(
     first |= {row.number: new for (row, _), new in zip(with_person, decided.first, strict=True)}
     counts.created = sum(first.values())
     counts.merged = len(good) - counts.created
+    counts.no_market = sum(_no_market(schema, clean) for _, clean in with_person)
     return counts
 
 
@@ -1273,6 +1325,7 @@ async def _undo_sources(
             )
         ).all()
         ids = [row.record_id for row in gone]
+        await _remove_hashes(session, gone)
         if not ids:
             return 0
         await session.execute(

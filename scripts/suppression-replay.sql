@@ -25,6 +25,9 @@ CREATE TEMP TABLE new_own ON COMMIT DROP AS
 SELECT n.* FROM suppression_lines, jsonb_populate_record(
     NULL::core.account_suppressions, (line -> 'row') || '{"matched_at": null}') n
 WHERE line ->> 'list' = 'account_suppressions';
+CREATE TEMP TABLE new_gates ON COMMIT DROP AS
+SELECT n.* FROM suppression_lines, jsonb_populate_record(NULL::core.gate_versions, line -> 'row') n
+WHERE line ->> 'list' = 'gate_versions';
 
 DO $$
 BEGIN
@@ -36,6 +39,8 @@ BEGIN
         OR EXISTS (SELECT FROM new_own n JOIN core.account_suppressions o USING (id)
             WHERE (n.digest, n.account_id, n.created_at) IS DISTINCT FROM
                 (o.digest, o.account_id, o.created_at))
+        OR EXISTS (SELECT FROM new_gates n JOIN core.gate_versions o USING (id)
+            WHERE (n.gates, n.created_at) IS DISTINCT FROM (o.gates, o.created_at))
     THEN
         RAISE EXCEPTION 'the file and the backup have a different history';
     END IF;
@@ -61,9 +66,15 @@ FROM new_own n WHERE n.id = o.id AND o.removed_at IS NULL AND n.removed_at IS NO
 INSERT INTO core.account_suppressions OVERRIDING SYSTEM VALUE
 SELECT * FROM new_own ORDER BY id ON CONFLICT (id) DO NOTHING;
 
+-- The newest version is the active one. So a market that closed after the backup stays closed.
+INSERT INTO core.gate_versions OVERRIDING SYSTEM VALUE
+SELECT * FROM new_gates ORDER BY id ON CONFLICT (id) DO NOTHING;
+
 SELECT setval(pg_get_serial_sequence('core.suppressions', 'id'), max(id))
 FROM core.suppressions HAVING max(id) IS NOT NULL;
 SELECT setval(pg_get_serial_sequence('core.suppression_reversals', 'id'), max(id))
 FROM core.suppression_reversals HAVING max(id) IS NOT NULL;
 SELECT setval(pg_get_serial_sequence('core.account_suppressions', 'id'), max(id))
 FROM core.account_suppressions HAVING max(id) IS NOT NULL;
+SELECT setval(pg_get_serial_sequence('core.gate_versions', 'id'), max(id))
+FROM core.gate_versions HAVING max(id) IS NOT NULL;

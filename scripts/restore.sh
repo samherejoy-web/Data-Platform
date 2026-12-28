@@ -3,7 +3,8 @@
 # Usage: sh scripts/restore.sh FOLDER replace-all-data [FILE | no-newer-list]
 # FILE has the newest suppression lists, from suppression-export.sh. Without it, the script reads
 # the lists of the database that it replaces. The app starts only if the replay of them is good,
-# because a person who opted out after the backup must not come back.
+# because a person who opted out after the backup must not come back. The lists also have the market
+# gates. With no-newer-list, all markets close until staff open them again.
 set -eu
 cd "$(dirname "$0")/.."
 folder=${1:-}
@@ -48,4 +49,10 @@ for file in "$folder"/suppression-*.jsonl ${lists:+"$lists"}; do
     exit 1
   }
 done
+if [ "${3:-}" = no-newer-list ]; then
+  prod exec -T postgres psql -qX -1 -v ON_ERROR_STOP=1 -U prooflead -d prooflead \
+    < scripts/close-markets.sql
+  echo "All markets are closed, because there is no newer list. Open the correct markets again" >&2
+  echo "in the admin area. Until then, customers get no persons." >&2
+fi
 prod up -d --wait

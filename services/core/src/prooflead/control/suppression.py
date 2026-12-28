@@ -55,11 +55,10 @@ _ADD_OWN_OTHERS = text(
     " FROM unnest(CAST(:digests AS bytea[]), CAST(:mains AS bigint[])) AS n (digest, main_id)"
     " ON CONFLICT DO NOTHING"
 )
-# One index search for each hash. A list of all hashes in one condition can read the full table.
+# One index search for each hash. The import writes this table with the sources of the records.
 _RECORDS = text(
     "SELECT s.entity, s.record_id FROM unnest(CAST(:digests AS bytea[])) AS d (digest)"
-    " CROSS JOIN LATERAL (SELECT entity, record_id FROM core.record_sources"
-    " WHERE hashes @> ARRAY[d.digest]) AS s"
+    " JOIN core.record_hashes AS s USING (digest)"
 )
 _ENTRIES = (
     "SELECT id, kind, source, reason, created_by, created_at, reversal_id IS NOT NULL AS reversed"

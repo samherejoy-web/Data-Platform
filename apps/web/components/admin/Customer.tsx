@@ -2,12 +2,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useState } from 'react';
+import { mutate as keep } from 'swr';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DataTable } from '@/components/ui/data-table';
 import { PageState } from '@/components/ui/page-state';
-import type { CustomerDetail } from '@/lib/admin/control';
+import type { CustomerDetail, OpenView } from '@/lib/admin/control';
 import { useCore } from '@/lib/admin/data';
 import { showNumber, showTime } from '@/lib/admin/format';
 import { core } from '@/lib/admin/request';
@@ -167,7 +168,10 @@ export const Customer = ({
         confirmLabel="Start the view"
         reasonRequired
         onConfirm={async (reason) => {
-          await core(`${path}/view`, 'POST', { reason });
+          const view = `${path}/view`;
+          const opened = await core<OpenView>(view, 'POST', { reason });
+          // The page can remember that the view was not open, and it does not always ask again.
+          await keep(view, opened, { revalidate: false });
           await router.push(
             `/admin/customers/${encodeURIComponent(team.id)}/view`
           );

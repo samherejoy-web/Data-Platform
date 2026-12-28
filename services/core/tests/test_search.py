@@ -522,6 +522,10 @@ async def test_an_export_takes_the_first_results(
         ),
         ASHA | {"full_name": "Other", "primary_email": "other@acme.example", "city": "Kochi"},
     )
+    await run_as(
+        index.kit.urls.superuser,
+        "INSERT INTO core.billing_accounts (account_id, country) VALUES ('a', 'US')",
+    )
     body = {
         "entity": "person",
         "filters": {"all": [rule("city", "is", "Pune")]},

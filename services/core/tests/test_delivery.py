@@ -110,9 +110,21 @@ async def api(
         )
     )
     found = Api(app, kit)
+    await bill(kit)
+    await bill(kit, account="b")
     yield found
     await found.http.aclose()
     await app.state.database.dispose()
+
+
+async def bill(kit: Kit, country: str = "US", account: str = "a") -> None:
+    """The billing country. Without it, an account gets no contact values."""
+    await run_as(
+        kit.urls.superuser,
+        "INSERT INTO core.billing_accounts (account_id, country)"  # noqa: S608
+        f" VALUES ('{account}', '{country}')"
+        " ON CONFLICT (account_id) DO UPDATE SET country = excluded.country",
+    )
 
 
 async def set_plan(kit: Kit, plan: str = "starter", status: str = "approved") -> None:
@@ -688,7 +700,9 @@ async def test_the_shared_check_stops_a_suppressed_record(
 
 
 async def test_a_merged_record_gives_the_record_that_stays(api: Api) -> None:
-    linked = {"full_name": "Asha Rao", "person_linkedin_url": f"{test_load.PROFILE}asha-rao"}
+    # Without a country, the market gates refuse the second record.
+    linked = {"full_name": "Asha Rao", "person_linkedin_url": f"{test_load.PROFILE}asha-rao",
+              "country": "India"}  # fmt: skip
     await api.kit.load(GOOD, linked | {SECOND: "asha@home.example"})
     before = await api.ids()
     assert len(before) == 2

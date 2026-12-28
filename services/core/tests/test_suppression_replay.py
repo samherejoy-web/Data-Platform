@@ -9,17 +9,18 @@ import pytest
 import test_load
 from conftest import DatabaseUrls, remove_test_rows
 from sqlalchemy import make_url
+from test_gates import opened, set_gates
 from test_load import Kit
 from test_suppression import REASON, STAFF, suppress
 
-from prooflead.control import suppression
+from prooflead.control import gates, suppression
 from prooflead.control.keys import ACCOUNT_KINDS, Key, Kind, hash_keys
 from prooflead.db import AccessContext, StaffRole
 
 SCRIPTS = Path(__file__).parents[3] / "scripts"
 OTHER = AccessContext("staff-2", None, None, StaffRole.superadmin, True)
 OWNER = AccessContext("user-1", "a", None, None, False)
-TABLES = ("suppressions", "suppression_reversals", "account_suppressions")
+TABLES = ("suppressions", "suppression_reversals", "account_suppressions", "gate_versions")
 
 kit = test_load.kit
 
@@ -104,6 +105,31 @@ async def test_the_newer_entries_come_back(kit: Kit) -> None:
     assert ended["id"] in [row["id"] for row in waiting]
     # The next entry gets a new ID.
     assert await suppress(kit, "next@a.example") == 1
+
+
+async def test_a_closed_market_stays_closed(kit: Kit) -> None:
+    """A restore of an old backup must not open a market again."""
+    await set_gates(kit, opened("US"))
+    newest = await lines_of(kit.urls)
+    await remove_test_rows(kit.urls)
+    await replay(kit.urls, newest)
+    async with kit.database.session(STAFF) as session:
+        assert await gates.active(session) == opened("US")
+    # Staff can change the gates after the restore.
+    await set_gates(kit, opened("IN"))
+
+
+async def test_without_a_newer_list_all_markets_close(kit: Kit) -> None:
+    connection = await _connect(kit.urls)
+    try:
+        await connection.execute(_sql("close-markets.sql"))
+    finally:
+        await connection.close()
+    async with kit.database.session(STAFF) as session:
+        found = await gates.active(session)
+    # The refused countries of the buyers stay.
+    assert (found.open, "DE" in found.refused_buyers) == ([], True)
+    await set_gates(kit, opened("IN"))
 
 
 async def test_an_old_file_removes_nothing(kit: Kit) -> None:

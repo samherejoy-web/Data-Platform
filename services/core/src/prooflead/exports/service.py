@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control.gates import need_country
 from prooflead.credits import service as credits
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database, Role
@@ -178,6 +179,7 @@ class Exports:
             values = {"account": self.account, "key": body.key}
             if row := (await session.execute(_BY_KEY, values)).one_or_none():
                 return await self._same(session, row, digest)
+            await need_country(session, self.account)
             terms = await _terms(session, self.account, body)
             most = most_credits(body.entity, terms.fields, terms.card, len(found))
             if most > body.max_credits:

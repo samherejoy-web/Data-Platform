@@ -21,6 +21,7 @@ import { useNames } from '@/lib/admin/data';
 import { showTime } from '@/lib/admin/format';
 import { type RequestError, core, send } from '@/lib/admin/request';
 import type { Catalog } from '@/lib/money/api';
+import { COUNTRY_CODES } from '@/lib/money/countries';
 import type { StaffPageProps } from '@/lib/staff/guard';
 import { AdminPage, Conflict, LoadError } from './AdminPage';
 import { StaffConfirm } from './StaffConfirm';
@@ -32,9 +33,8 @@ const CLASSES = {
   email: 'Only emails',
   phone: 'Only phones',
 };
-const CODE = /^[A-Z]{2}$/;
-const isCountry = (code: string) =>
-  CODE.test(code) && countryName(code) !== code;
+// The browser also has names for codes that are no country, for example ZZ.
+const isCountry = (code: string) => COUNTRY_CODES.includes(code);
 const idOf = ({ country, field_class }: Gate) => `${country} ${field_class}`;
 
 const CodeForm = ({

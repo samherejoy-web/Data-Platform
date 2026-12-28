@@ -622,7 +622,10 @@ def test_staff_read_the_settings_of_the_accounts(client: TestClient) -> None:
     }
     assert (second["account_id"], second["status"]) == ("a", "approved")
     assert second["daily_export_limit"] == 7
-    assert code(client.get(path, headers=staff("support"))) == (403, "forbidden")
+    # Support reads the settings for the customer page, and cannot change them.
+    assert client.get(path, headers=staff("support")).status_code == 200
+    assert code(client.patch(ACCOUNT, json=patch, headers=staff("support"))) == (403, "forbidden")
+    assert code(client.get(path, headers=staff("operations"))) == (403, "forbidden")
     assert client.get("/v1/admin/accounts", headers=staff()).status_code == 422
 
 

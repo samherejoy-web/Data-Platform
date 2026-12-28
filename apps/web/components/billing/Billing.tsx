@@ -1,7 +1,13 @@
 import type { Role, Team } from '@prisma/client';
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 import { reloadCredits, useCredits } from '@/components/credits/Balance';
@@ -26,16 +32,17 @@ import {
   readLedger,
   readPayments,
   readPlans,
+  saveCountry,
   showMoney,
   startCheckout,
 } from '@/lib/money/api';
+import { PAYS_FROM, countriesIn } from '@/lib/money/countries';
 import useOwnRole from 'hooks/useOwnRole';
 import { Bounces } from './Bounces';
 import { Limits } from './Limits';
 
 type BillingTeam = Pick<Team, 'id' | 'name' | 'slug'>;
 
-const COUNTRIES = ['IN', 'US'];
 // The event of the provider comes some seconds after the checkout.
 const WAIT_MS = 3000;
 const WAIT_TIMES = 20;
@@ -94,6 +101,72 @@ const CreditCard = ({ teamId }: { teamId: string }) => {
   );
 };
 
+/** Without a country, the team gets no contacts, because we cannot sell to each country. */
+const CountryCard = ({
+  teamId,
+  payments,
+  onChanged,
+}: {
+  teamId: string;
+  payments: Payments;
+  onChanged: (payments: Payments) => void;
+}) => {
+  const { t, i18n } = useTranslation('common');
+  const [country, setCountry] = useState(payments.country ?? '');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const fixed = payments.currency !== null;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setProblem('');
+    try {
+      onChanged(await saveCountry(teamId, country));
+      toast.success(t('billing-country-saved'));
+    } catch (error) {
+      setProblem(textOf(error));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <Card title={t('billing-country')} description={t('billing-country-hint')}>
+      <form onSubmit={save} className="flex flex-wrap items-end gap-3">
+        <div className="w-full sm:max-w-xs">
+          <Field label={t('billing-country')} error={problem || undefined}>
+            {(props) => (
+              <Select
+                {...props}
+                required
+                value={country}
+                disabled={fixed}
+                onChange={({ target }) => setCountry(target.value)}
+              >
+                <option value="">{t('billing-country-select')}</option>
+                {countriesIn(i18n.language).map(({ code, name }) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
+        {!fixed && (
+          <Button
+            type="submit"
+            busy={busy}
+            disabled={!country || country === payments.country}
+          >
+            {t('billing-country-save')}
+          </Button>
+        )}
+      </form>
+    </Card>
+  );
+};
+
 const Shop = ({
   team,
   catalog,
@@ -103,10 +176,11 @@ const Shop = ({
   catalog: Catalog;
   payments: Payments;
 }) => {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const { show, money } = useDates();
   const [period, setPeriod] = useState<'month' | 'year'>('month');
-  const [country, setCountry] = useState(payments.country ?? 'US');
+  const country = payments.country ?? '';
+  const canBuy = PAYS_FROM.includes(country);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
   // The same purchase has the same key until its choice changes.
@@ -114,7 +188,6 @@ const Shop = ({
   const currency = (
     payments.currency ?? (country === 'IN' ? 'INR' : 'USD')
   ).toLowerCase() as 'inr' | 'usd';
-  const names = new Intl.DisplayNames(i18n.language, { type: 'region' });
 
   const buy = async (item: { plan: string } | { pack: string }) => {
     const name = JSON.stringify([item, period, country]);
@@ -176,7 +249,9 @@ const Shop = ({
         <Button
           variant="primary"
           busy={busy === JSON.stringify(choice)}
-          disabled={busy !== null && busy !== JSON.stringify(choice)}
+          disabled={
+            !canBuy || (busy !== null && busy !== JSON.stringify(choice))
+          }
           onClick={() => void buy(choice)}
         >
           {t('buy')}
@@ -190,23 +265,12 @@ const Shop = ({
     <>
       {problem && <Alert status="error">{problem}</Alert>}
       <Card title={t('plans')}>
-        <div className="mb-3 grid gap-4 sm:max-w-lg sm:grid-cols-2">
-          <Field label={t('billing-country')}>
-            {(props) => (
-              <Select
-                {...props}
-                value={country}
-                disabled={payments.currency !== null}
-                onChange={({ target }) => setCountry(target.value)}
-              >
-                {COUNTRIES.map((code) => (
-                  <option key={code} value={code}>
-                    {names.of(code)}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
+        {!canBuy && (
+          <p className="mb-3 text-mut">
+            {country ? t('billing-country-no-pay') : t('billing-country-first')}
+          </p>
+        )}
+        <div className="mb-3 sm:max-w-xs">
           <Field label={t('billing-period')}>
             {(props) => (
               <Select
@@ -552,6 +616,13 @@ export const BillingOf = ({
       )}
       {catalog && payments && (
         <>
+          {pays && (
+            <CountryCard
+              teamId={team.id}
+              payments={payments}
+              onChanged={(next) => void mutate(next, { revalidate: false })}
+            />
+          )}
           <PlanCard
             teamId={team.id}
             catalog={catalog}

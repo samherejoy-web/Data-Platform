@@ -33,7 +33,8 @@ def upgrade() -> None:
             account_id text PRIMARY KEY,
             -- The ID that a provider gets. It says nothing about the account.
             id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-            country text NOT NULL CHECK (country IN ('IN', 'US')),
+            -- An account can give its country without a payment. Payments take only some of them.
+            country text NOT NULL CHECK (country ~ '^[A-Z]{2}$'),
             -- Null until the first payment. After that it never changes.
             currency text CHECK (currency IN ('INR', 'USD')),
             stripe_customer text UNIQUE,

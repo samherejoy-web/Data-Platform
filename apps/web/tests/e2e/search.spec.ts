@@ -25,8 +25,9 @@ const PAGE = `/teams/${SLUG}/search`;
 const cities = ['Pune', 'Mumbai', 'Austin'];
 const HEADER = [
   ...['first_name', 'last_name', 'title', 'company_name', 'website', 'city'],
-  ...['employee_count', 'primary_email', 'person_linkedin_url'],
+  ...['employee_count', 'primary_email', 'person_linkedin_url', 'country'],
 ];
+// The market gates hide a person without a country.
 // 30 persons: 10 in each city. The first person of each group of three has a link.
 const people = Array.from({ length: 30 }, (_, i) => {
   const name = `Name${String.fromCharCode(97 + (i % 26))}${i < 26 ? '' : 'z'}`;
@@ -35,6 +36,7 @@ const people = Array.from({ length: 30 }, (_, i) => {
     ...[`Company ${i % 5}`, `company${i % 5}.example`, cities[i % 3]],
     ...[`${(i % 5) * 100 + 50}`, `${name}.tester@company${i % 5}.example`],
     i % 3 ? '' : `https://www.linkedin.com/in/${name.toLowerCase()}`,
+    i % 3 === 2 ? 'United States' : 'India',
   ].join(',');
 });
 

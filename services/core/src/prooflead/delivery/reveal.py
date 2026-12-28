@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.control.gates import need_country
 from prooflead.credits import service as credits
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext
@@ -101,6 +102,7 @@ async def reveal(
         rows = _rows(old.rows, records, allowed)
         return RevealOut(rows=rows, charged=old.charged, balance=old.balance)
 
+    await need_country(session, account)
     fields = await service.chosen_fields(session, account, body.entity, body.fields)
     _need_contacts(body, fields)
     records = await service.read_records(session, cipher, account, body.entity, body.ids)

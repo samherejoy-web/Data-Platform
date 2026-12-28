@@ -20,6 +20,7 @@ from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.audit import record
+from prooflead.control import gates
 from prooflead.credits import service as credits
 from prooflead.credits.models import Source
 from prooflead.db import AccessContext, Database
@@ -267,14 +268,39 @@ async def _market(
     country = wanted or (billing.country if billing else None)
     if country is None:
         raise ApiError(422, "country_missing", "Select the billing country.")
+    await _check_change(session, billing, country)
     if country not in MARKETS:
         raise ApiError(422, "country_not_supported", "We cannot take payments from this country.")
     provider, currency = MARKETS[country]
-    if billing and billing.currency not in (None, currency):
-        raise ApiError(409, "currency_fixed", "The currency of this account cannot change.")
     if billing is None or billing.country != country:
         await session.execute(_SAVE_COUNTRY, {"account": account, "country": country})
     return provider, currency
+
+
+async def _check_change(session: AsyncSession, billing: Row[Any] | None, country: str) -> None:
+    """Refuses a change after a payment, and a change away from a refused country."""
+    if billing is None or billing.country == country:
+        return
+    if billing.currency is not None:
+        raise ApiError(409, "currency_fixed", "The currency of this account cannot change.")
+    if billing.country in (await gates.active(session)).refused_buyers:
+        raise gates.refused_buyer()
+
+
+async def set_country(database: Database, ctx: AccessContext, country: str) -> PaymentsOut:
+    """Stores the billing country. An account needs it before its first contact value."""
+    account = str(ctx.account_id)
+    async with database.session(WORKER) as session:
+        await credits.lock_account(session, account)
+        billing = (await session.execute(_BILLING, {"account": account})).one_or_none()
+        await _check_change(session, billing, country)
+        if billing is None or billing.country != country:
+            await session.execute(_SAVE_COUNTRY, {"account": account, "country": country})
+            before = {"country": billing.country} if billing else None
+            await record(
+                session, ctx, "billing.country", f"account:{account}", before, {"country": country}
+            )
+        return await overview(session, account)
 
 
 async def _reserve(

@@ -274,6 +274,7 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
         "plan_versions",
         "provider_plans",
         "rate_versions",
+        "record_hashes",
         "record_keys",
         "record_merges",
         "record_sources",

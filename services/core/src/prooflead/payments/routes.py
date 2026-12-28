@@ -9,7 +9,13 @@ from prooflead.auth import require_account, session_for
 from prooflead.db import AccessContext, Role
 from prooflead.errors import ApiError
 from prooflead.payments import service
-from prooflead.payments.models import CheckoutIn, CheckoutOut, PaymentsOut, ProviderName
+from prooflead.payments.models import (
+    CheckoutIn,
+    CheckoutOut,
+    CountryIn,
+    PaymentsOut,
+    ProviderName,
+)
 
 # The web app has the same limit.
 MAX_EVENT_BYTES = 1024 * 1024
@@ -33,6 +39,11 @@ async def checkout(body: CheckoutIn, ctx: Payer, request: Request) -> CheckoutOu
 @router.get("/payments")
 async def read_payments(ctx: Reader, session: ReaderSession) -> PaymentsOut:
     return await service.overview(session, str(ctx.account_id))
+
+
+@router.put("/billing-country")
+async def set_country(body: CountryIn, ctx: Payer, request: Request) -> PaymentsOut:
+    return await service.set_country(request.app.state.database, ctx, body.country)
 
 
 @router.post("/payments/cancel")

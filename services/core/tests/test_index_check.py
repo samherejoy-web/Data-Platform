@@ -75,7 +75,7 @@ async def test_an_old_market_and_a_removed_record_are_found(index: Index) -> Non
     await run_as(
         index.kit.urls.superuser,
         "UPDATE core.people SET country = 'Germany' WHERE full_name = 'Asha Rao'",
-        "UPDATE core.people SET status = 'archived' WHERE full_name = 'Ravi Nair'",
+        "UPDATE core.people SET status = 'removed' WHERE full_name = 'Ravi Nair'",
     )
     await forget_the_queue(index)
     assert set(await differences(index)) == set(people.values())

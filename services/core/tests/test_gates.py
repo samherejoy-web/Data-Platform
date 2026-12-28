@@ -14,7 +14,7 @@ import test_search
 from conftest import DatabaseUrls, run_as
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from test_delivery import EMAIL, GOOD, MOBILE
+from test_delivery import EMAIL, GOOD, MOBILE, bill
 from test_filters import rule
 from test_index import RAVI, Index
 from test_load import ASHA, Kit
@@ -214,6 +214,7 @@ async def test_an_index_without_markets_shows_no_person(index: Index, api: Api) 
 async def test_no_record_goes_out_without_the_gates(
     index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await bill(index.kit)
     await load(index, ASHA | {"primary_email_status": "valid"})
     asha = str((await index.kit.people())[0]["id"])
     body = {"entity": "person", "ids": [asha], "fields": [EMAIL], "key": "k1"}
@@ -305,6 +306,7 @@ async def test_a_gate_for_emails_only(index: Index, api: Api) -> None:
         index.kit.urls.superuser,
         "INSERT INTO core.account_settings (account_id, plan) VALUES ('a', 'starter')",
     )
+    await bill(index.kit)
     await load(index, RAVI | {"primary_email_status": "valid"})
     await set_gates(index.kit, Gates(open=[Gate(country="IN", field_class=FieldClass.email)]))
     [row] = (await api.rows({"columns": ["full_name", EMAIL, MOBILE]}))["rows"]
@@ -317,14 +319,6 @@ async def test_a_gate_for_emails_only(index: Index, api: Api) -> None:
 
 
 # The buyer
-
-
-async def bill(kit: Kit, country: str, account: str = "a") -> None:
-    await run_as(
-        kit.urls.superuser,
-        "INSERT INTO core.billing_accounts (account_id, country)"  # noqa: S608
-        f" VALUES ('{account}', '{country}')",
-    )
 
 
 async def test_a_buyer_in_a_refused_country(index: Index, api: Api) -> None:
@@ -363,6 +357,31 @@ async def test_a_refused_buyer_during_an_open_export(paid_api: test_delivery.Api
     done = await shop.read(one)
     assert (done["delivered"], done["fault"]) == (0, "country_refused")
     assert await shop.money() == before
+
+
+async def test_the_start_values_refuse_a_buyer(paid_api: test_delivery.Api) -> None:
+    """A customer of a refused country gets nothing, also without a payment."""
+    await test_delivery.set_plan(paid_api.kit)
+    await paid_api.kit.load(GOOD)
+    body = {"entity": "person", "ids": await paid_api.ids(), "fields": [EMAIL], "key": "k1"}
+    await bill(paid_api.kit, "DE")
+    answer = await paid_api.post("/v1/reveal", body)
+    assert (answer.status_code, answer.json()["error"]["code"]) == (403, "country_refused")
+
+
+async def test_a_buyer_without_a_country_gets_no_contact(paid_api: test_delivery.Api) -> None:
+    await test_delivery.set_plan(paid_api.kit)
+    await run_as(paid_api.kit.urls.superuser, "TRUNCATE core.billing_accounts CASCADE")
+    await paid_api.kit.load(GOOD)
+    shop = test_exports.Shop(paid_api)
+    ids = await paid_api.ids()
+    body = {"entity": "person", "ids": ids, "fields": [EMAIL], "key": "k1"}
+    # The price needs no country, so that the customer can look first.
+    assert (await paid_api.post("/v1/price", body)).status_code == 200
+    for path, one in (("/v1/reveal", body), (test_exports.URL, shop.body(ids))):
+        answer = await paid_api.post(path, one)
+        assert (answer.status_code, answer.json()["error"]["code"]) == (409, "country_missing")
+    assert await paid_api.charges() == []
 
 
 # The routes

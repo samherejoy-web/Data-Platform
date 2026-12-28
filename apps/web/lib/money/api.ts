@@ -326,6 +326,9 @@ export const startCheckout = (
   }
 ) => call<Checkout>(team, '/payments/checkout', 'POST', body);
 
+export const saveCountry = (team: string, country: string) =>
+  call<Payments>(team, '/billing-country', 'PUT', { country });
+
 /** An amount in the smallest unit, as text. */
 export const showMoney = (amount: number, currency: string, language = 'en') =>
   new Intl.NumberFormat(language, {

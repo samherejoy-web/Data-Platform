@@ -167,6 +167,14 @@ async def test_a_company_with_a_suppressed_value(index: Index, api: Api) -> None
             ),
             {"digest": index.kit.cipher.digest("phone", "+912226543210"), "id": company["id"]},
         )
+        # The import writes each hash in both tables.
+        await session.execute(
+            text(
+                "INSERT INTO core.record_hashes (digest, record_id, entity)"
+                " VALUES (CAST(:digest AS bytea), :id, 'company')"
+            ),
+            {"digest": index.kit.cipher.digest("phone", "+912226543210"), "id": company["id"]},
+        )
     await suppress(index.kit, "+91 22 2654 3210", kind="phone")
     await settle(index)
     assert await names(api, "/v1/search/company") == []
@@ -181,6 +189,7 @@ async def test_an_error_of_the_check_gives_no_records(
     index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await load(index, GOOD)
+    await test_delivery.bill(index.kit)
     asha = str((await index.kit.people())[0]["id"])
 
     async def broken(*args: Any) -> Any:
@@ -646,6 +655,36 @@ async def test_the_worker_does_the_work(index: Index, monkeypatch: pytest.Monkey
     assert await index.kit.all(waiting) == []
 
 
+async def test_the_search_for_records_uses_an_index(kit: Kit) -> None:
+    """With row security, PostgreSQL reads the full table for an operator that is not safe."""
+    async with kit.database.session(WORKER) as session:
+        await session.execute(text("SET LOCAL enable_seqscan = off"))
+        plan = await session.scalars(
+            text(f"EXPLAIN {suppression._RECORDS.text}"), {"digests": [b"1", b"2"]}
+        )
+        assert "Seq Scan" not in "\n".join(plan)
+
+
+async def test_the_search_table_follows_the_sources(kit: Kit) -> None:
+    pairs = (
+        "SELECT h.record_id, h.entity, h.digest FROM core.record_hashes h ORDER BY 1, 3",
+        "SELECT DISTINCT record_id, entity, unnest(hashes) AS digest FROM core.record_sources"
+        " ORDER BY 1, 3",
+    )
+
+    async def same() -> int:
+        found, wanted = [await kit.all(one) for one in pairs]
+        assert found == wanted
+        return len(found)
+
+    await kit.load(ASHA, RAVI)
+    before = await same()
+    second = await kit.load(ASHA | {EMAIL: "asha.second@acme.example"})
+    assert await same() > before
+    await kit.undo(second)
+    assert await same() == before
+
+
 def test_no_other_code_reads_the_records() -> None:
     """Only these files name the tables of the records. The check is the only one for a customer."""
     source = Path(check.__file__).parents[1]
@@ -659,6 +698,7 @@ def test_no_other_code_reads_the_records() -> None:
         "checks/mx.py",  # Only the domains of the companies.
         "control/check.py",
         "control/entries.py",  # Only the hashes.
+        "control/gates.py",  # Only the signals of the market.
         "control/suppression.py",  # Only the hashes.
         "imports/load.py",
         "search/copy.py",
