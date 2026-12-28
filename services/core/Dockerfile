@@ -5,9 +5,11 @@ COPY --from=uv /uv /bin/uv
 ENV UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+# The libraries of one cloud: --extra aws or --extra azure. One server needs none.
+ARG EXTRAS=""
+RUN uv sync --locked --no-dev --no-install-project $EXTRAS
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-dev --no-editable $EXTRAS
 
 FROM python:3.13.18-slim-trixie
 RUN useradd --system --uid 10001 --no-create-home prooflead

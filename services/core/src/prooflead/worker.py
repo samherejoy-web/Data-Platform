@@ -32,12 +32,13 @@ from prooflead.logging import configure_logging
 from prooflead.payments.providers import Providers
 from prooflead.payments.service import run_due as settle_due_payments
 from prooflead.payments.service import stop_due
+from prooflead.reseal import RESEAL, queue_reseal, reseal
 from prooflead.search.client import SearchClient
 from prooflead.search.compare import CHECK, check_index, queue_check
 from prooflead.search.copy import REBUILD, copy_some, needs_rebuild, rebuild_index
 from prooflead.signals.adapters import SignalSource
 from prooflead.signals.service import READ, queue_reads, read_source
-from prooflead.storage import S3Storage, Storage
+from prooflead.storage import Storage, make_storage
 
 log = logging.getLogger("prooflead.worker")
 
@@ -92,7 +93,14 @@ def handlers(
         work = ExportWork(database, storage, cipher, checks or NoEmailCheck())
         await work.run(uuid.UUID(job.payload["export"]), moved)
 
+    async def change_key(job: Job) -> None:
+        def moved() -> None:
+            job.moved = True
+
+        await reseal(database, cipher, moved)
+
     found: dict[str, Handler] = {
+        RESEAL: change_key,
         EXPORT: export,
         service.PROFILE: profile,
         service.DRY_RUN: dry_run,
@@ -319,7 +327,7 @@ async def main() -> None:
     if settings.opensearch_url:
         search = SearchClient(settings.opensearch_url, settings.opensearch_prefix)
     mail = MailProviders(database, dns.asyncresolver.Resolver())
-    storage = S3Storage(settings)
+    storage = make_storage(settings)
     http = httpx2.AsyncClient(trust_env=False)
     checks = email_check(settings, database, cipher, http)
     list_checks: list_audits.ListCheck = list_audits.NoListCheck()
@@ -330,6 +338,8 @@ async def main() -> None:
     jobs = [
         work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD, CHECK})),
         work(make_queue(database, storage, cipher, None, checks, kinds={EXPORT})),
+        # A change of the key can take hours, so it has a queue of its own.
+        work(make_queue(database, storage, cipher, kinds={RESEAL})),
         settle_exports(database, storage),
         work(make_bounce_queue(database, cipher)),
         work(make_audit_queue(database, cipher, mail, list_checks)),
@@ -346,6 +356,7 @@ async def main() -> None:
     if search is not None:
         jobs.append(copy_records(database, search, cipher))
         jobs.append(check_each_night(database))
+    await queue_reseal(database, cipher)
     task = asyncio.gather(*jobs)
     for name in (signal.SIGTERM, signal.SIGINT):
         # The queue gives the open job back, so a different worker can take it at once.

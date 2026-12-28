@@ -29,6 +29,7 @@ test('the overview shows the present state', async ({ page }) => {
     'Overview',
     'Fields',
     'Imports',
+    'Companies',
     'Customers',
     'Suppression',
     'Markets',
@@ -41,7 +42,7 @@ test('the overview shows the present state', async ({ page }) => {
   ]);
   await nav.getByRole('link', { name: 'Security' }).click();
   await expect(page.getByText('The second factor is active')).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(12);
+  await expect(nav.getByRole('link')).toHaveCount(13);
   await checkPage(page, 'security');
 });
 

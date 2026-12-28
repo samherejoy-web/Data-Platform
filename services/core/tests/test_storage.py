@@ -1,13 +1,20 @@
+import base64
+import hashlib
+import hmac
+import os
 import threading
+import uuid
 from collections.abc import Callable, Iterator
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from prooflead.app import create_app
 from prooflead.config import Settings
-from prooflead.storage import S3Storage
+from prooflead.storage import AzureStorage, S3Storage, make_storage
 
 
 def storage_state(settings: Settings) -> str:
@@ -16,16 +23,77 @@ def storage_state(settings: Settings) -> str:
         return state
 
 
-async def test_put_and_get(make_settings: Callable[..., Settings], bucket: dict[str, str]) -> None:
-    storage = S3Storage(make_settings(**bucket))
+# The public name and key of the Azurite emulator.
+AZURE = {
+    "storage": "azure",
+    "azure_account": "devstoreaccount1",
+    "azure_key": (
+        "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+    ),
+}
 
-    await storage.put("one.png", b"first")
-    await storage.put("one.png", b"second")
 
-    assert await storage.get("one.png") == b"second"
+@pytest.fixture
+def azure() -> dict[str, str]:
+    """A new container in Azurite. Terraform makes the container of a real cloud."""
+    server = os.environ.get("PL_TEST_AZURE_URL")
+    if not server:
+        pytest.skip("Set PL_TEST_AZURE_URL to the address of Azurite")
+    account, name = AZURE["azure_account"], f"test-{uuid.uuid4().hex[:12]}"
+    day, version = formatdate(usegmt=True), "2023-11-03"
+    resource = f"/{account}/{account}/{name}\nrestype:container"
+    signed = f"PUT{chr(10) * 12}x-ms-date:{day}\nx-ms-version:{version}\n{resource}"
+    key = base64.b64decode(AZURE["azure_key"])
+    mark = base64.b64encode(hmac.digest(key, signed.encode(), hashlib.sha256)).decode()
+    answer = httpx2.put(
+        f"{server}/{account}/{name}?restype=container",
+        headers={
+            "x-ms-date": day,
+            "x-ms-version": version,
+            "authorization": f"SharedKey {account}:{mark}",
+        },
+    )
+    assert answer.status_code == 201, answer.text
+    return AZURE | {"azure_container": name, "azure_endpoint": f"{server}/{account}"}
+
+
+@pytest.mark.parametrize("kind", ["bucket", "azure"])
+async def test_each_storage_does_the_same(
+    make_settings: Callable[..., Settings], request: pytest.FixtureRequest, kind: str
+) -> None:
+    storage = make_storage(make_settings(**request.getfixturevalue(kind)))
+    assert isinstance(storage, AzureStorage if kind == "azure" else S3Storage)
+
+    await storage.put("one/a.png", b"first")
+    await storage.put("one/a.png", b"second")
+
+    assert await storage.get("one/a.png") == b"second"
     assert await storage.get("two.png") is None
-    assert await storage.exists("one.png")
+    assert await storage.exists("one/a.png")
     assert not await storage.exists("two.png")
+    await storage.check()
+    await storage.delete("one/a.png")
+    await storage.delete("one/a.png")
+    assert await storage.get("one/a.png") is None
+
+
+async def test_azure_reports_a_wrong_key(
+    make_settings: Callable[..., Settings], azure: dict[str, str]
+) -> None:
+    wrong = base64.b64encode(b"wrong").decode()
+    storage = make_storage(make_settings(**azure | {"azure_key": wrong}))
+    with pytest.raises(Exception, match=r"(?i)auth"):
+        await storage.check()
+
+
+@pytest.mark.parametrize(
+    "values", [{"s3_bucket": ""}, {"storage": "azure"}, {"storage": "azure", "azure_account": "a"}]
+)
+def test_an_incomplete_storage_stops_the_start(
+    make_settings: Callable[..., Settings], values: dict[str, str]
+) -> None:
+    with pytest.raises(ValueError, match="Set PL_"):
+        make_settings(**values)
 
 
 async def test_get_without_a_bucket_finds_nothing(

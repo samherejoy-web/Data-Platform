@@ -1,7 +1,6 @@
 """Encryption and keyed hashes for contact values.
 
-The key ring comes from the settings. A cloud key service can replace it later: only
-`read_keys` knows where the keys come from.
+The key ring comes from the settings. `keyring.py` opens it, if a key service sealed it.
 """
 
 import hashlib
@@ -38,6 +37,15 @@ class ContactCipher:
         header = bytes([_VERSION]) + self._current.to_bytes(2)
         nonce = os.urandom(_NONCE_BYTES)
         return header + nonce + self._ciphers[self._current].encrypt(nonce, value.encode(), header)
+
+    @property
+    def key_number(self) -> bytes:
+        """The number of the key for new values, in the form of the header."""
+        return self._current.to_bytes(2)
+
+    @property
+    def has_old_keys(self) -> bool:
+        return len(self._ciphers) > 1
 
     def is_current(self, data: bytes) -> bool:
         """False if an older key made this value."""

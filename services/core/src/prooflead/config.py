@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from prooflead import keyring
 from prooflead.crypto import ContactCipher, read_keys
 
 # The secrets in .env.example. They are public, so only local and test can use them.
@@ -52,14 +53,26 @@ class Settings(BaseSettings):
     opensearch_url: str = ""  # Empty means that OpenSearch is off.
     # Comes before the name of each index, so that two installations can share a server.
     opensearch_prefix: str = Field(default="", pattern="^([a-z0-9][a-z0-9_]{0,60})?$")
-    s3_endpoint: str
-    s3_bucket: str
-    s3_access_key: SecretStr
-    s3_secret_key: SecretStr
+    storage: Literal["s3", "azure"] = "s3"
+    # Empty: Amazon S3. Each other server that speaks S3 needs its address.
+    s3_endpoint: str = ""
+    s3_region: str = "us-east-1"  # The signature needs a region. A local server ignores it.
+    s3_bucket: str = ""
+    # Empty is possible only for Amazon S3. Then the machine has a role with the rights.
+    s3_access_key: SecretStr = SecretStr("")
+    s3_secret_key: SecretStr = SecretStr("")
+    azure_account: str = ""
+    azure_container: str = ""
+    # Empty: the machine has an identity with the rights.
+    azure_key: SecretStr = SecretStr("")
+    azure_endpoint: str = ""  # Only for a test server.
     # Checks the tokens of the web app. Without it, no token passes.
     token_public_key: str = ""
     # The keys for contact values, for example "1:HEX". The highest number is for new values.
     data_keys: SecretStr = SecretStr("")
+    # With aws or azure, the two values have keys that this key service sealed, as base64 text.
+    key_service: Literal["local", "aws", "azure"] = "local"
+    key_id: str = ""  # The key in the key service: an ARN, or the address in the Key Vault.
     # Makes the hashes that find duplicates. A change here makes all stored hashes useless.
     hash_key: SecretStr = SecretStr("")
 
@@ -109,6 +122,15 @@ class Settings(BaseSettings):
         given = self.data_keys.get_secret_value() or self.hash_key.get_secret_value()
         if self.env in ("local", "test") and not given:
             return self
+        if self.key_service != "local":
+            if not self.key_id:
+                raise ValueError("Set PL_KEY_ID to the key of the key service")
+            try:
+                keyring.split_sealed(self.data_keys.get_secret_value())
+                keyring.decode(self.hash_key.get_secret_value())
+            except ValueError as error:
+                raise ValueError(f"PL_DATA_KEYS or PL_HASH_KEY: {error}") from None
+            return self
         try:
             read_keys(self.data_keys.get_secret_value())
         except ValueError as error:
@@ -121,10 +143,26 @@ class Settings(BaseSettings):
         """None if the settings have no keys. This is possible only for local work and tests."""
         if not self.hash_key.get_secret_value():
             return None
+        if self.key_service != "local":
+            service = keyring.key_service(self.key_service, self.key_id)
+            keys = keyring.split_sealed(self.data_keys.get_secret_value())
+            hashing = {1: keyring.decode(self.hash_key.get_secret_value())}
+            return ContactCipher(
+                keyring.open_keys(service, keys), keyring.open_keys(service, hashing)[1]
+            )
         return ContactCipher(
             read_keys(self.data_keys.get_secret_value()),
             bytes.fromhex(self.hash_key.get_secret_value()),
         )
+
+    @model_validator(mode="after")
+    def need_a_storage(self) -> Self:
+        if self.storage == "azure":
+            if not (self.azure_account and self.azure_container):
+                raise ValueError("Set PL_AZURE_ACCOUNT and PL_AZURE_CONTAINER")
+        elif not self.s3_bucket:
+            raise ValueError("Set PL_S3_BUCKET")
+        return self
 
     @model_validator(mode="after")
     def reject_public_secrets(self) -> Self:
@@ -132,9 +170,12 @@ class Settings(BaseSettings):
             return self
         secrets = {
             "database_url": unquote(urlsplit(self.database_url).password or ""),
-            "s3_access_key": self.s3_access_key.get_secret_value(),
-            "s3_secret_key": self.s3_secret_key.get_secret_value(),
         }
+        # In a cloud, the machine can have a role in place of a key.
+        given = self.s3_access_key.get_secret_value() or self.s3_secret_key.get_secret_value()
+        if self.storage == "s3" and (self.s3_endpoint or given):
+            secrets["s3_access_key"] = self.s3_access_key.get_secret_value()
+            secrets["s3_secret_key"] = self.s3_secret_key.get_secret_value()
         if self.migration_database_url:
             password = urlsplit(self.migration_database_url).password or ""
             secrets["migration_database_url"] = unquote(password)

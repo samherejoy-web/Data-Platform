@@ -27,8 +27,18 @@ dependencies = [
     "uvicorn>=0.58,<0.59",
 ]
 
+[project.optional-dependencies]
+aws = [
+    "boto3>=1.40,<2",
+]
+azure = [
+    "azure-identity>=1.20,<2",
+    "azure-keyvault-keys>=4.10,<5",
+]
+
 [dependency-groups]
 dev = [
+    "boto3-stubs[kms]>=1.45.8",
     "hypothesis>=6,<7",
     "mypy>=2.5,<3",
     "pytest>=9.2,<10",

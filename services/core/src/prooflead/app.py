@@ -42,7 +42,7 @@ from prooflead.search.client import SearchClient
 from prooflead.search.sentence import Model
 from prooflead.search.service import Snapshots
 from prooflead.signals import routes as signals
-from prooflead.storage import S3Storage
+from prooflead.storage import make_storage
 from prooflead.views import routes as views
 
 CHECK_TIMEOUT_SECONDS = 2
@@ -87,7 +87,7 @@ def create_app(
     # The health check opens a new connection each time. Requests use a pool.
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     database = Database(settings.database_url)
-    storage = S3Storage(settings)
+    storage = make_storage(settings)
     client = None
     if settings.opensearch_url:
         client = SearchClient(settings.opensearch_url, settings.opensearch_prefix, timeout=7)
