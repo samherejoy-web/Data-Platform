@@ -63,6 +63,7 @@ export const Search = ({
   intro,
   base = NO_FILTERS,
   start = 'person',
+  readOnly = false,
 }: {
   teamId: string;
   title?: string;
@@ -71,6 +72,8 @@ export const Search = ({
   /** Filters of the page itself. The person cannot remove them here. */
   base?: Node[];
   start?: Entity;
+  /** For staff in a view: no button that takes credits. */
+  readOnly?: boolean;
 }) => {
   const { t, i18n } = useTranslation('common');
   // These get the focus when a button of the filters goes away.
@@ -378,20 +381,24 @@ export const Search = ({
             {t('search-count-all')}
           </Button>
         )}
-        <Button
-          disabled={selected.length === 0}
-          onClick={() => setAsking('reveal')}
-        >
-          {t('reveal')}
-          {selected.length > 0 && ` (${selected.length})`}
-        </Button>
-        <Button
-          disabled={!result || result.total === 0}
-          onClick={() => setAsking('export')}
-        >
-          {t('export')}
-          {selected.length > 0 && ` (${selected.length})`}
-        </Button>
+        {!readOnly && (
+          <>
+            <Button
+              disabled={selected.length === 0}
+              onClick={() => setAsking('reveal')}
+            >
+              {t('reveal')}
+              {selected.length > 0 && ` (${selected.length})`}
+            </Button>
+            <Button
+              disabled={!result || result.total === 0}
+              onClick={() => setAsking('export')}
+            >
+              {t('export')}
+              {selected.length > 0 && ` (${selected.length})`}
+            </Button>
+          </>
+        )}
         <Button
           aria-pressed={compact}
           onClick={() => setCompact((old) => !old)}

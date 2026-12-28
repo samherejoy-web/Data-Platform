@@ -181,6 +181,10 @@ test('support looks at the pages of a customer and changes nothing', async ({
   await ask.getByRole('button', { name: 'Start the view' }).click();
   const banner = page.getByRole('region', { name: 'View as a customer' });
   await expect(banner).toContainText('You can only read.');
+  await expect(page.getByRole('button', { name: 'Companies' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^(Show contacts|Export)/ })
+  ).toHaveCount(0);
   await page.getByRole('tab', { name: 'Credits and billing' }).click();
   await expect(
     page.getByRole('heading', { name: 'Credits and billing' })

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { sendEmail } from '@/lib/email/sendEmail';
+import env from '@/lib/env';
 import { LIMITS } from '@/lib/limits';
 import { prisma } from '@/lib/prisma';
 import { decodeJwt } from 'jose';
@@ -106,10 +107,16 @@ it('refuses a different site and too many requests for one address', async () =>
     { origin: 'https://evil.example' }
   );
   expect(other.status).toBe(403);
-  LIMITS.optOut.account!.max = 2;
+  LIMITS.optOut.pair!.max = 2;
   const replies: number[] = [];
   for (let i = 0; i < 3; i++)
     replies.push((await post('opt-out', { email })).status);
   expect(replies).toEqual([200, 200, 429]);
-  expect(seen).toHaveLength(2);
+  const refused = await post('opt-out', { email });
+  expect(refused.json.error.message).toMatch(/^Too many .* in \d+ minutes\.$/);
+  // A stranger cannot stop the request of the person.
+  env.trustedProxies = ['127.0.0.1'];
+  const person = { 'x-forwarded-for': '2001:db8:77::1' };
+  expect((await post('opt-out', { email }, person)).status).toBe(200);
+  expect(seen).toHaveLength(3);
 });

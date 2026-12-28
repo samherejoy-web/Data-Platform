@@ -40,9 +40,11 @@ export const LIMITS = {
   reset: { address: { max: 30, seconds: 15 * MINUTE } },
   confirm: { address: { max: 30, seconds: 15 * MINUTE } },
   // The page for a person without an account who wants no data here.
+  // The account has a high limit, because a stranger must not stop the request of the person.
   optOut: {
+    pair: { max: 5, seconds: HOUR },
     address: { max: 30, seconds: HOUR },
-    account: { max: 5, seconds: HOUR },
+    account: { max: 20, seconds: HOUR },
   },
   password: { account: { max: 10, seconds: 15 * MINUTE } },
   sso: {
@@ -173,7 +175,11 @@ const count = async (
     : countLocal(key, setting.seconds);
   if (attempts > setting.max) {
     res.setHeader('Retry-After', Math.max(1, Math.ceil(wait)));
-    throw new ApiError(429, 'Too many attempts. Try again later.');
+    const minutes = Math.max(1, Math.ceil(wait / 60));
+    throw new ApiError(
+      429,
+      `Too many attempts. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`
+    );
   }
 };
 

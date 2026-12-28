@@ -86,7 +86,7 @@ export const CustomerView = ({ team }: { team: TeamOfPage }) => {
             <TabsTrigger value="billing">Credits and billing</TabsTrigger>
           </TabsList>
           <TabsContent value="search">
-            <Search teamId={team.id} />
+            <Search teamId={team.id} readOnly />
           </TabsContent>
           <TabsContent value="exports">
             <Exports teamId={team.id} slug={team.slug} />
