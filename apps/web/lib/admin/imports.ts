@@ -7,6 +7,8 @@ export type Counts = {
   merged: number;
   rejected: number;
   quarantined: number;
+  /** The rows with a person that has no country. An old import does not have it. */
+  no_market?: number;
 };
 
 export type Status =

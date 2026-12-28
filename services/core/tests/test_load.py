@@ -378,6 +378,25 @@ async def test_a_bad_line_goes_to_quarantine_and_the_next_line_is_good(kit: Kit)
     assert counts == Counts(read=2, created=1, quarantined=1)
 
 
+@pytest.mark.parametrize("dry", [True, False])
+async def test_the_counts_show_the_people_without_a_market(kit: Kit, dry: bool) -> None:
+    """The gates refuse a person without a country, so the staff must know it before the import."""
+    nowhere = {"country": "", "company_country": ""}
+    batch = await kit.add(
+        ASHA,
+        ASHA | nowhere | {"primary_email": "no.country@acme.example"},
+        ASHA | nowhere | {"primary_email": "bad@acme.example", "country": "Atlantis"},
+        ASHA | {"primary_email": "company@acme.example", "country": ""},
+        ASHA | nowhere | {"primary_email": "phone@acme.example", "mobile_phone": "+919812345678"},
+        {"company_name": "Only A Company", "domain": "only.example"},
+    )
+
+    counts = await kit.run(batch, dry=dry)
+
+    assert counts.read == 6
+    assert counts.no_market == 2
+
+
 async def test_a_dry_run_reads_10000_rows_and_writes_no_record(kit: Kit) -> None:
     batch = await kit.add(*many(10_500))
 

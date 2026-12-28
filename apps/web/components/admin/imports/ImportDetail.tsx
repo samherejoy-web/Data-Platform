@@ -28,7 +28,7 @@ import { Mapping } from './Mapping';
 // The server gives this number of rows in one answer.
 const REJECT_PAGE = 500;
 
-const countLabels: [keyof Counts, string][] = [
+const countLabels: [Exclude<keyof Counts, 'no_market'>, string][] = [
   ['read', 'Rows read'],
   ['created', 'New records'],
   ['merged', 'Joined with a record'],
@@ -258,6 +258,14 @@ const Steps = ({
             counts={shown}
             label={isOpen ? 'Result of the dry run' : 'Counts'}
           />
+        )}
+        {!!shown?.no_market && (
+          <Alert status="error">
+            {showNumber(shown.no_market)}{' '}
+            {shown.no_market === 1 ? 'row' : 'rows'} with people have no country
+            that we can read. Customers cannot find these people until a source
+            gives their country.
+          </Alert>
         )}
         {status === 'undone' && <p>The values of this import are removed.</p>}
       </div>

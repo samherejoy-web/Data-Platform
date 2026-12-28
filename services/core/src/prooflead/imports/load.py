@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.bounces.evidence import UNDELIVERABLE, Lower, lower
 from prooflead.control.entries import find_entries, queue_records, source_hashes
+from prooflead.control.gates import UNKNOWN, codes, market_of
 from prooflead.control.keys import MATCH_KINDS, record_hashes
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
@@ -80,6 +81,8 @@ class Counts:
     merged: int = 0
     rejected: int = 0
     quarantined: int = 0
+    # Good rows with a person that no market gate can open. They are also created or merged.
+    no_market: int = 0
 
     def add(self, other: "Counts") -> None:
         for name, value in asdict(other).items():
@@ -799,6 +802,11 @@ def _hashes(
     return record_hashes(cipher, contacts) | {d for kind, d in keys if kind in MATCH_KINDS}
 
 
+def _no_market(schema: _Schema, clean: Clean) -> bool:
+    phones = [str(v) for k, v in clean.person.items() if k in schema.contacts and "@" not in str(v)]
+    return UNKNOWN in codes(market_of(clean.person, clean.company, phones))
+
+
 def _prepare(
     rows: Iterator[Row],
     size: int,
@@ -910,6 +918,7 @@ async def write_chunk(
     first |= {row.number: new for (row, _), new in zip(with_person, decided.first, strict=True)}
     counts.created = sum(first.values())
     counts.merged = len(good) - counts.created
+    counts.no_market = sum(_no_market(schema, clean) for _, clean in with_person)
     return counts
 
 

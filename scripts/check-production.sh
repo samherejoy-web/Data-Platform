@@ -31,7 +31,8 @@ docker run -d --name "$mail" --network prooflead-check_default -p 127.0.0.1:1802
 # Caddy makes its own certificate authority for localhost.
 prod exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > "$work/root.crt"
 export STAFF_COMMAND="sh scripts/prod.sh exec -T -e STAFF_NAME=Check web node scripts/staff-grant.mts"
-stack() { NODE_EXTRA_CA_CERTS="$work/root.crt" node scripts/stack-check.mjs https://localhost http://127.0.0.1:18025; }
+# The first argument is "closed" if no market is open.
+stack() { MARKETS="${1:-open}" NODE_EXTRA_CA_CERTS="$work/root.crt" node scripts/stack-check.mjs https://localhost http://127.0.0.1:18025; }
 is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2, not $3"; exit 1; fi; }
 users() { prod exec -T postgres psql -U prooflead -tAc 'SELECT count(*) FROM "User"' prooflead; }
 # A person who opted out after the backup must stay in the list after the restore.
@@ -62,12 +63,12 @@ file put after
 opt_out after
 is "open markets before" "$(open_markets)" 2
 sql "$(cat scripts/close-markets.sql)" > /dev/null
-stack > /dev/null
+stack closed > /dev/null
 is "a new account after the backup" "$(users)" "$((before + 1))"
 sh scripts/restore.sh "$folder" replace-all-data > /dev/null
 is "accounts after the restore" "$(users)" "$before"
 is "opt-outs after the restore" "$(opted_out before) $(opted_out after)" "1 1"
 is "open markets after the restore" "$(open_markets)" 0
 is "files after the restore" "$(file get)" before
-stack > /dev/null
+stack closed > /dev/null
 echo "PASS the app works after the restore"

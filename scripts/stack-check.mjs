@@ -64,7 +64,7 @@ const importFile = async () => {
   // The confirmation can change the session.
   const changed = r.headers.getSetCookie().map((c) => c.split(';')[0]); if (changed.length) cookie = changed.join('; ');
   const imports = '/api/core/v1/admin/imports';
-  const text = `First Name,Last Name,Company,Email\nAsha,Rao,Acme,asha-${id}@acme.example\nRavi,Shah,Acme,ravi-${id}@acme.example\nAsha,Rao,Acme,asha-${id}@acme.example\n`;
+  const text = `First Name,Last Name,Company,Email,Country\nAsha,Rao,Acme,asha-${id}@acme.example,India\nRavi,Shah,Acme,ravi-${id}@acme.example,India\nAsha,Rao,Acme,asha-${id}@acme.example,India\n`;
   r = await call(imports, { method: 'POST', body: { filename: 'check.csv', size_bytes: text.length, source_name: 'Check' } });
   const batch = `${imports}/${r.json?.id}`;
   check('import made', r.status === 201, `${r.status} ${r.text}`);
@@ -77,8 +77,8 @@ const importFile = async () => {
   };
   const step = (path, more = {}) => call(`${batch}/${path}`, { method: 'POST', body: { version: r.json.version, ...more } });
   let now = await until('mapping', 'failed');
-  check('the worker reads the file', now?.status === 'mapping' && now.columns.length === 4, r.text.slice(0, 200));
-  const keys = ['first_name', 'last_name', 'company_name', 'primary_email'];
+  check('the worker reads the file', now?.status === 'mapping' && now.columns.length === 5, r.text.slice(0, 200));
+  const keys = ['first_name', 'last_name', 'company_name', 'primary_email', 'country'];
   r = await call(`${batch}/mapping`, { method: 'PUT', body: { version: now.version, mapping: keys.map((key, position) => ({ position, action: 'map', key })) } });
   check('mapping without problems', r.status === 200 && !Object.keys(r.json.problems).length, r.text.slice(0, 200));
   await step('dry-run'); await until('ready', 'failed');
@@ -94,8 +94,11 @@ const importFile = async () => {
     }
     return answer;
   };
-  let search = await found(2);
-  check('the search finds the records', search.json?.rows?.length === 2, `${search.status} ${search.text.slice(0, 200)}`);
+  // With closed markets, no customer can find a person. The worker first gets time for the copy.
+  const open = process.env.MARKETS !== 'closed';
+  if (!open) await new Promise((d) => setTimeout(d, 15000));
+  let search = await found(open ? 2 : 0);
+  check(open ? 'the search finds the records' : 'the search hides the closed markets', search.status === 200 && search.json?.rows?.length === (open ? 2 : 0), `${search.status} ${search.text.slice(0, 200)}`);
   check('the search hides the emails', search.status === 200 && !search.text.includes(id), 'an email is visible');
   await step('undo', { reason: 'The check is complete' }); now = await until('undone', 'failed');
   check('import undone', now?.status === 'undone', now?.status);

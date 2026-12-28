@@ -320,6 +320,37 @@ test('the list of the rejected rows is complete after the import', async ({
   await expect(rowsOf(page, 'Rows without a record')).toHaveCount(3);
 });
 
+test('the dry run warns about the people without a market', async ({
+  page,
+}) => {
+  const counts = {
+    read: 9,
+    created: 9,
+    merged: 0,
+    rejected: 0,
+    quarantined: 0,
+  };
+  let more: object = { no_market: 4 };
+  await page.route(BATCH, (route) =>
+    route.fulfill({
+      json: batchOf({
+        status: 'ready',
+        dry_run_current: true,
+        dry_counts: { ...counts, ...more },
+      }),
+    })
+  );
+  await signIn(page, 'operations');
+  await page.goto(`/admin/imports/${ID}`);
+  const warning = page.getByText('have no country that we can read');
+  await expect(warning).toContainText('4 rows');
+  // An old import has no such count.
+  more = {};
+  await page.reload();
+  await expect(count(page, 'Rows read')).toHaveText('9');
+  await expect(warning).toBeHidden();
+});
+
 /** The answers for an upload with one part. `sent` has the requests. */
 const fakeUpload = async (page: Page) => {
   const sent: string[] = [];
