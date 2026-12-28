@@ -45,52 +45,36 @@ class Link:
     confidence: int
 
 
+# One query for all sources needs minutes and more than 700 MB for its plan, because row security
+# hides the types of the joins of 64 partitions from the planner. So each source has a small query.
+_DECISIONS = text("""
+    SELECT DISTINCT ON (company_id) company_id, decided, parent_id, relation
+    FROM core.company_moves WHERE CAST(:one AS uuid) IS NULL OR company_id = :one
+    ORDER BY company_id, id DESC
+""")
+_ACTIVE = text("""
+    SELECT id, status = 'active' AS active, merged_into FROM core.companies
+    WHERE id = ANY(CAST(:ids AS uuid[]))
+""")
 # Two companies with the same domain give no link, because we do not know which one is correct.
-# MATERIALIZED gives each part its own plan. One plan for all these joins of 64 partitions needs
-# minutes and more than 700 MB, also if the tables are empty.
-_WANTED = """
-    WITH decision AS MATERIALIZED (
-        SELECT DISTINCT ON (company_id) company_id, decided, parent_id, relation
-        FROM core.company_moves WHERE CAST(:one AS uuid) IS NULL OR company_id = :one
-        ORDER BY company_id, id DESC
-    ), wanted AS MATERIALIZED (
-        SELECT c.id, coalesce(m.merged_into, d.parent_id) AS parent_id, d.relation,
-               'staff' AS source, 100 AS confidence
-        FROM decision d JOIN core.companies c ON c.id = d.company_id
-        JOIN core.companies m ON m.id = d.parent_id
-        WHERE d.decided
-        UNION ALL
-        SELECT c.id, p.id, CASE
-                 WHEN c.attributes ->> 'company_relation_type' IN
-                      ('subsidiary', 'branch', 'brand', 'gcc_unit')
-                 THEN c.attributes ->> 'company_relation_type'
-                 WHEN c.attributes ? 'gcc_unit' THEN 'gcc_unit' ELSE 'subsidiary' END,
-               'import', 80
-        FROM core.companies c JOIN LATERAL (
-            SELECT min(p.id::text)::uuid AS id FROM core.companies p
-            WHERE p.domain = c.parent_domain AND p.status = 'active' AND p.id <> c.id
-            HAVING count(*) = 1
-        ) p ON true
-        WHERE c.parent_domain IS NOT NULL AND c.parent_domain IS DISTINCT FROM c.domain
-          AND (CAST(:one AS uuid) IS NULL OR c.id = :one)
-          AND NOT EXISTS (SELECT FROM decision d WHERE d.company_id = c.id AND d.decided)
-    ), good AS MATERIALIZED (
-        SELECT w.* FROM wanted w JOIN core.companies c ON c.id = w.id AND c.status = 'active'
-        JOIN core.companies p ON p.id = w.parent_id AND p.status = 'active' AND p.id <> w.id
-    )
+_FILES = """
+    SELECT c.id, p.id AS parent_id, CASE
+             WHEN c.attributes ->> 'company_relation_type' IN
+                  ('subsidiary', 'branch', 'brand', 'gcc_unit')
+             THEN c.attributes ->> 'company_relation_type'
+             WHEN c.attributes ? 'gcc_unit' THEN 'gcc_unit' ELSE 'subsidiary' END AS relation
+    FROM core.companies c JOIN LATERAL (
+        SELECT min(p.id::text)::uuid AS id FROM core.companies p
+        WHERE p.domain = c.parent_domain AND p.status = 'active' AND p.id <> c.id
+        HAVING count(*) = 1
+    ) p ON true
+    WHERE c.status = 'active' AND c.parent_domain IS NOT NULL
+      AND c.parent_domain IS DISTINCT FROM c.domain
 """
-_CHANGES = text(
-    _WANTED  # noqa: S608 - fixed texts
-    + """
-    SELECT c.id, g.parent_id, g.relation, g.source, g.confidence FROM core.companies c
-    LEFT JOIN good g ON g.id = c.id
-    WHERE (c.parent_id IS NOT NULL OR g.id IS NOT NULL)
-      AND (CAST(:one AS uuid) IS NULL OR c.id = :one)
-      AND (c.parent_id, c.relation_type, c.relation_source)
-          IS DISTINCT FROM (g.parent_id, g.relation, g.source)
-    ORDER BY c.id
-    """
-)
+_NOW = """
+    SELECT id, parent_id, relation_type, relation_source FROM core.companies
+    WHERE parent_id IS NOT NULL
+"""
 _WRITE_LINKS = text("""
     UPDATE core.companies c SET parent_id = n.parent_id, relation_type = n.relation,
         relation_source = n.source, relation_confidence = n.confidence,
@@ -216,10 +200,57 @@ async def _apply(
     return refused
 
 
-def _link(row: Any) -> Link | None:
-    if row.parent_id is None:
-        return None
-    return Link(row.parent_id, row.relation, row.source, row.confidence)
+async def _wanted(session: AsyncSession, one: uuid.UUID | None) -> dict[uuid.UUID, Link]:
+    """The links that the decisions and the files give, for all companies or for one."""
+    decisions = {
+        row.company_id: row
+        for row in await session.execute(_DECISIONS, {"one": one})
+        if row.decided
+    }
+    only = "" if one is None else " AND c.id = :one"
+    values = {} if one is None else {"one": one}
+    wanted = {
+        row.id: Link(row.parent_id, row.relation, "import", 80)
+        for row in await session.execute(text(_FILES + only), values)
+        if row.id not in decisions
+    }
+    moved = {key: row for key, row in decisions.items() if row.parent_id is not None}
+    known = await _states(session, {*moved, *(row.parent_id for row in moved.values())})
+    # The parent of a decision can be a part of a different company now.
+    known |= await _states(session, {row.merged_into for row in known.values() if row.merged_into})
+    for company, row in moved.items():
+        target = known.get(row.parent_id)
+        parent = (target.merged_into if target else None) or row.parent_id
+        states = [known.get(company), known.get(parent)]
+        if parent != company and all(state is not None and state.active for state in states):
+            wanted[company] = Link(parent, row.relation, "staff", 100)
+    return wanted
+
+
+async def _states(session: AsyncSession, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Any]:
+    if not (wanted := list(ids)):
+        return {}
+    return {row.id: row for row in await session.execute(_ACTIVE, {"ids": wanted})}
+
+
+async def _changes(
+    session: AsyncSession, one: uuid.UUID | None = None
+) -> dict[uuid.UUID, Link | None]:
+    """The companies whose link of now is not the wanted link."""
+    only = "" if one is None else " AND id = :one"
+    values = {} if one is None else {"one": one}
+    now = {
+        row.id: (row.parent_id, row.relation_type, row.relation_source)
+        for row in await session.execute(text(_NOW + only), values)
+    }
+    wanted = await _wanted(session, one)
+    changes: dict[uuid.UUID, Link | None] = {
+        company: link
+        for company, link in wanted.items()
+        if now.get(company) != (link.parent, link.relation, link.source)
+    }
+    changes |= {company: None for company in now if company not in wanted}
+    return dict(sorted(changes.items()))
 
 
 async def link_parents(session: AsyncSession) -> int:
@@ -228,8 +259,7 @@ async def link_parents(session: AsyncSession) -> int:
     A link that is not possible stays in the review list, so the next call finds it again.
     """
     await session.execute(LOCK)
-    rows = (await session.execute(_CHANGES, {"one": None})).all()
-    changes = {row.id: _link(row) for row in rows}
+    changes = await _changes(session)
     refused = await _apply(session, changes)
     return len(changes) - len(refused)
 
@@ -266,8 +296,7 @@ async def _decide(
         ),
         {**decision, "company": company, "reason": reason, "by": ctx.user_id},
     )
-    row = (await session.execute(_CHANGES, {"one": company})).one_or_none()
-    if row is not None and await _apply(session, {company: _link(row)}):
+    if await _apply(session, await _changes(session, company)):
         # The error rolls the decision back too.
         raise ApiError(
             409,
