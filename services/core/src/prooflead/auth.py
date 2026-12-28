@@ -38,6 +38,7 @@ VIEW_READS = (
     ("GET", re.compile(r"/v1/credits(/ledger|/limits)?")),
     ("GET", re.compile(rf"/v1/exports(/{_ONE}(/receipt(/rows)?)?)?")),
     ("GET", re.compile(rf"/v1/bounces/{_ONE}")),
+    ("GET", re.compile(rf"/v1/list-audits(/{_ONE})?")),
     ("GET", re.compile(rf"/v1/search/{_ENTITY}/fields")),
     ("POST", re.compile(rf"/v1/search/{_ENTITY}(/total|/counts)?")),
 )

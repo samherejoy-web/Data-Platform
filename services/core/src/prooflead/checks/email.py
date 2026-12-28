@@ -233,13 +233,16 @@ class EmailChecks:
         clock: Callable[[], datetime] = _utc_now,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         daily: int = DAILY_BUDGET,
+        kind: str = "email",
     ) -> None:
+        """Results of a different `kind` have other hashes, so no record finds them."""
         self.database = database
         self.reacher = reacher
         self._cipher = cipher
         self._clock = clock
         self._sleep = sleep
         self._daily = daily
+        self._kind = kind
         self._room = asyncio.Semaphore(AT_ONCE)
         self._warned: date | None = None
 
@@ -283,7 +286,15 @@ class EmailChecks:
 
     def _digest(self, address: str) -> bytes:
         # The match key of a record has the same form (imports/normalise.py).
-        return self._cipher.digest("email", address.strip().lower())
+        return self._cipher.digest(self._kind, address.strip().lower())
+
+    async def forget(self, addresses: Iterable[str]) -> None:
+        """Removes the results of these addresses."""
+        async with self.database.session(WORKER) as session:
+            await session.execute(
+                text("DELETE FROM core.email_checks WHERE digest = ANY(CAST(:digests AS bytea[]))"),
+                {"digests": [self._digest(address) for address in addresses]},
+            )
 
     async def _rows(self, digests: Sequence[bytes]) -> dict[bytes, Any]:
         async with self.database.session(WORKER) as session:

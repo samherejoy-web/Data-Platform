@@ -27,6 +27,7 @@ from prooflead.errors import add_error_handlers
 from prooflead.exports import routes as exports
 from prooflead.fields import routes as fields
 from prooflead.imports import routes as imports
+from prooflead.listaudit import routes as list_audits
 from prooflead.logging import RequestMiddleware, configure_logging
 from prooflead.panel import routes as panel
 from prooflead.payments import routes as payments
@@ -137,6 +138,7 @@ def create_app(
     app.include_router(panel.router)
     app.include_router(companies.router)
     app.include_router(signals.router)
+    app.include_router(list_audits.router)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

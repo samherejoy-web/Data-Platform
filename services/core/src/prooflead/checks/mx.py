@@ -127,6 +127,13 @@ class MailProviders:
 
     async def provider(self, domain: str) -> Provider:
         """The stored provider, or a new look-up if the stored one is older than 30 days."""
+        return await self._find(domain, keep=True)
+
+    async def peek(self, domain: str) -> Provider:
+        """The same answer, but a new result is not stored."""
+        return await self._find(domain, keep=False)
+
+    async def _find(self, domain: str, keep: bool) -> Provider:
         name = host_name(domain)
         if name is None:
             return Provider.unknown
@@ -139,7 +146,8 @@ class MailProviders:
         found = await self._look_up(name)
         if found == Provider.unknown:
             return old
-        await self._store(name, found)
+        if keep:
+            await self._store(name, found)
         return found
 
     async def refresh(self, limit: int = 100) -> int:

@@ -11,7 +11,7 @@ import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.bounces import service as bounces
-from prooflead.checks.email import EmailCheck, NoEmailCheck, email_check
+from prooflead.checks.email import EmailCheck, EmailChecks, NoEmailCheck, Reacher, email_check
 from prooflead.checks.mx import MailProviders
 from prooflead.config import Settings
 from prooflead.control import suppression
@@ -25,6 +25,7 @@ from prooflead.imports import service
 from prooflead.imports.load import fill_hashes, rebuild_companies, run_batch, undo_batch
 from prooflead.imports.models import Status
 from prooflead.jobs import WORKER, Handler, Job, Queue, enqueue
+from prooflead.listaudit import service as list_audits
 from prooflead.logging import configure_logging
 from prooflead.payments.providers import Providers
 from prooflead.payments.service import run_due as settle_due_payments
@@ -159,6 +160,28 @@ def make_bounce_queue(database: Database, cipher: ContactCipher) -> Queue:
         await bounces.fail(database, uuid.UUID(job.payload["report"]), "internal_error")
 
     return Queue(database, {bounces.PROCESS: process}, gave_up=gave_up)
+
+
+def make_audit_queue(
+    database: Database,
+    cipher: ContactCipher,
+    mail: list_audits.MailServers,
+    checks: list_audits.ListCheck,
+) -> Queue:
+    """A queue of its own, because the user waits for the result."""
+
+    async def read(job: Job) -> None:
+        await list_audits.read_file(database, cipher, uuid.UUID(job.payload["audit"]))
+
+    async def run(job: Job) -> None:
+        audit = uuid.UUID(job.payload["audit"])
+        await list_audits.run(database, cipher, mail, checks, audit)
+
+    async def gave_up(job: Job) -> None:
+        await list_audits.fail(database, uuid.UUID(job.payload["audit"]), "internal_error")
+
+    found = {list_audits.READ: read, list_audits.RUN: run}
+    return Queue(database, found, gave_up=gave_up)
 
 
 async def queue_rebuilds(database: Database, search: SearchClient) -> None:
@@ -297,11 +320,18 @@ async def main() -> None:
     storage = S3Storage(settings)
     http = httpx2.AsyncClient(trust_env=False)
     checks = email_check(settings, database, cipher, http)
+    list_checks: list_audits.ListCheck = list_audits.NoListCheck()
+    if settings.reacher_url:
+        reacher = Reacher(http, settings.reacher_url, settings.reacher_key.get_secret_value())
+        kind = list_audits.LIST_EMAIL
+        list_checks = EmailChecks(database, cipher, reacher, kind=kind)
     jobs = [
         work(make_queue(database, storage, cipher, search, kinds={*STEPS, REBUILD, CHECK})),
         work(make_queue(database, storage, cipher, None, checks, kinds={EXPORT})),
         settle_exports(database, storage),
         work(make_bounce_queue(database, cipher)),
+        work(make_audit_queue(database, cipher, mail, list_checks)),
+        list_audits.tidy(database),
         find_providers(mail),
         keep_suppression(database, cipher),
         settle_credits(database),
