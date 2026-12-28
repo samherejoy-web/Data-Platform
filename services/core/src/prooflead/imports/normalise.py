@@ -671,8 +671,14 @@ def _title(person: dict[str, object], company: dict[str, object]) -> None:
         person["board_member"] = True
 
 
-def clean_record(values: dict[str, str], types: dict[str, tuple[str, str]]) -> Clean:
-    """Cleans one row. The types give the entity and the field type for each key."""
+def clean_record(
+    values: dict[str, str], types: dict[str, tuple[str, str]], *, keep: bool = False
+) -> Clean:
+    """Cleans one row. The types give the entity and the field type for each key.
+
+    With `keep`, a person or a company without an identity keeps its values. A list audit needs
+    the title and the country of a row with a bad address. An import must not use it.
+    """
     cleaner = _Cleaner()
     record = cleaner.record
     phones: dict[str, list[str]] = {"person": [], "company": []}
@@ -698,10 +704,12 @@ def clean_record(values: dict[str, str], types: dict[str, tuple[str, str]]) -> C
     company_keys = list(cleaner.company(company))
 
     if not (name or emails or "person_linkedin_url" in person) and person:
-        person.clear()
+        if not keep:
+            person.clear()
         cleaner.flag("no_identity", "person")
     if company and not any(key in company for key in _COMPANY_IDENTITY):
-        company.clear()
+        if not keep:
+            company.clear()
         cleaner.flag("no_identity", "company")
     if not person and not company:
         record.reject = "junk" if cleaner.saw_junk else "no_identity"

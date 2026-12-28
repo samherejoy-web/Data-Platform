@@ -161,7 +161,7 @@ def _count(
     if country and not ("country" in values or "company_country" in values):
         values |= {"country": country, "company_country": country}
     given = EMAIL in values
-    clean = clean_record(values, _TYPES)
+    clean = clean_record(values, _TYPES, keep=True)
     flags = set(clean.flags)
     phones.bad_form += sum(f"invalid:{key}" in flags for key in _PHONES)
 

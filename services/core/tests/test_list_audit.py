@@ -93,10 +93,11 @@ class Audits:
         return await self.read(answer.json()["id"], **who)
 
     async def start(self, audit: dict[str, Any], country: str | None = None, **who: Any) -> Any:
+        # The user answers a question with its first choice, for example for "Country".
         columns = [
-            {"position": one["position"], "key": one["suggested"]}
+            {"position": one["position"], "key": key}
             for one in audit["columns"]
-            if one["suggested"]
+            if (key := one["suggested"] or next(iter(one["choices"]), None))
         ]
         body = {"columns": columns, "country": country}
         return await self.call("POST", f"/{audit['id']}/start", json=body, who=who)
@@ -241,6 +242,15 @@ async def test_a_row_of_a_closed_market_has_only_the_simple_counts(audits: Audit
     assert found["closed_rows"] == 1
     assert audits.checks.asked == ["b@acme.example"]
     assert audits.mail.asked == ["acme.example"]
+
+
+async def test_a_row_with_only_a_bad_address_keeps_its_own_market(audits: Audits) -> None:
+    found = await audits.report(
+        "Email,Title,Country,Company domain,Company country\n"
+        "not an address,Sales Manager,Germany,acme.example,India\n",
+        country=None,
+    )
+    assert found["closed_rows"] == 1
 
 
 async def test_a_row_without_a_country_is_closed_until_the_user_gives_one(audits: Audits) -> None:

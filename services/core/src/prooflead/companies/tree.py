@@ -88,6 +88,12 @@ _WRITE_TOPS = text("""
     FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS n(id uuid, top uuid)
     WHERE c.id = n.id AND c.ultimate_parent_id IS DISTINCT FROM n.top
 """)
+# With "= ANY", the plan has a copy of all IDs for each partition. For 50,000 companies that needs
+# more than 700 MB.
+_CLEAR_CLOSURE = text("""
+    DELETE FROM core.company_closure
+    WHERE descendant_id IN (SELECT unnest(CAST(:ids AS uuid[])))
+""")
 _WRITE_CLOSURE = text("""
     INSERT INTO core.company_closure (ancestor_id, descendant_id, depth)
     SELECT above, below, depth FROM jsonb_to_recordset(CAST(:rows AS jsonb))
@@ -180,10 +186,7 @@ async def _apply(
         if company not in moved:
             moved |= {one for level in forest.levels(company) for one in level}
     chains = {company: forest.above(company) for company in moved}
-    await session.execute(
-        text("DELETE FROM core.company_closure WHERE descendant_id = ANY(CAST(:ids AS uuid[]))"),
-        {"ids": list(moved)},
-    )
+    await session.execute(_CLEAR_CLOSURE, {"ids": list(moved)})
     closure = [
         {"above": str(top), "below": str(company), "depth": depth}
         for company, chain in chains.items()
