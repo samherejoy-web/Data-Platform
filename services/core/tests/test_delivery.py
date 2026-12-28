@@ -111,6 +111,7 @@ async def api(
     )
     found = Api(app, kit)
     await bill(kit)
+    await bill(kit, account="b")
     yield found
     await found.http.aclose()
     await app.state.database.dispose()
@@ -699,7 +700,9 @@ async def test_the_shared_check_stops_a_suppressed_record(
 
 
 async def test_a_merged_record_gives_the_record_that_stays(api: Api) -> None:
-    linked = {"full_name": "Asha Rao", "person_linkedin_url": f"{test_load.PROFILE}asha-rao"}
+    # Without a country, the market gates refuse the second record.
+    linked = {"full_name": "Asha Rao", "person_linkedin_url": f"{test_load.PROFILE}asha-rao",
+              "country": "India"}  # fmt: skip
     await api.kit.load(GOOD, linked | {SECOND: "asha@home.example"})
     before = await api.ids()
     assert len(before) == 2

@@ -360,7 +360,6 @@ async def test_a_name_at_a_different_company_is_not_suppressed(
 async def test_the_list_of_an_account_stops_its_reveal(paid_api: test_delivery.Api) -> None:
     kit = paid_api.kit
     await kit.load(GOOD)
-    await test_delivery.bill(kit, account="b")
     asha = await paid_api.one()
     keys = hash_keys(kit.cipher, [Key(kind=Kind.email, value=ASHA_EMAIL)], ACCOUNT_KINDS).good
     owner = AccessContext("user-1", "b", None, None, False)
