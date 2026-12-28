@@ -508,3 +508,30 @@ async def test_the_versions_do_not_change(kit: Kit) -> None:
                 text("INSERT INTO core.gate_versions (gates, created_by, reason)"
                      " VALUES ('{}', 'staff-1', '    ')")
             )  # fmt: skip
+
+
+def test_a_closed_class_takes_its_facts_with_it(kit: Kit) -> None:
+    """The line type of a phone tells that there is a phone."""
+    sealed = kit.cipher.seal(json.dumps({MOBILE: INDIA, EMAIL: "asha@acme.example"}))
+    person = {
+        "contacts": sealed,
+        "primary_email_status": "Deliverable",
+        "city": "Pune",
+        "attributes": {"mobile_phone_line_type": "mobile", "mobile_phone_shared": False, "x": 1},
+    }
+    left = gates.without_closed(kit.cipher, person, {FieldClass.email})
+    assert left["attributes"] == {"x": 1}
+    assert (left["primary_email_status"], left["city"]) == ("Deliverable", "Pune")
+    left = gates.without_closed(kit.cipher, person, {FieldClass.phone})
+    assert left["primary_email_status"] is None
+    assert left["attributes"] == person["attributes"]
+
+
+async def test_the_country_of_an_older_source_also_counts(kit: Kit) -> None:
+    await kit.load(ASHA | {"country": "Germany"})
+    second = await kit.load(ASHA)
+    [person] = await kit.all("SELECT * FROM core.people")
+    assert market_of(person, None, []) == "DE+IN"
+    await kit.undo(second)
+    [person] = await kit.all("SELECT * FROM core.people")
+    assert market_of(person, None, []) == "DE"

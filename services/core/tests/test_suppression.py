@@ -1,5 +1,6 @@
 """The suppression lists in the search, the price, the reveal, the export and the import."""
 
+import asyncio
 import json
 import logging
 import re
@@ -24,6 +25,7 @@ from test_index import RAVI, Index
 from test_load import ASHA, PROFILE, Kit
 from test_search import URL, Api, load
 
+from prooflead.companies.tree import LOCK
 from prooflead.control import check, entries, suppression
 from prooflead.control.keys import ACCOUNT_KINDS, GLOBAL_KINDS, Key, Kind, hash_keys
 from prooflead.control.models import Source
@@ -542,6 +544,30 @@ async def test_the_only_superadmin_waits_24_hours(index: Index, api: Api) -> Non
     # All forms of the number end together.
     open_rows = "SELECT id FROM core.suppressions WHERE reversal_id IS NULL"
     assert await kit.all(open_rows) == []
+
+
+async def test_a_second_superadmin_stops_the_delay_with_the_first_page(
+    index: Index, api: Api
+) -> None:
+    """Nobody must open the page of the reversals for this."""
+    await suppress(index.kit, "+919812345678", kind="phone")
+    [entry] = (await api.call("GET", ADMIN, **staff())).json()["rows"]
+    path, body = f"{ADMIN}/{entry['id']}/reverse", {"reason": "A good request"}
+    assert (await api.call("POST", path, body, **staff(sole=True))).json()["apply_after"]
+    assert (await api.call("GET", "/v1/admin/overview", **staff(sub="staff-2"))).status_code == 200
+    await make_old(index.kit.urls, 25)
+    assert await suppression.apply_due(index.kit.database) == 0
+
+
+async def test_the_search_for_records_waits_for_an_import(kit: Kit) -> None:
+    """Else it can miss a person that an import writes at the same time."""
+    await suppress(kit, ASHA_EMAIL)
+    async with kit.database.session(WORKER) as importing:
+        await importing.execute(LOCK)
+        search = asyncio.create_task(suppression.match_new(kit.database))
+        await asyncio.sleep(0.5)
+        assert not search.done()
+    assert await asyncio.wait_for(search, 10) == 1
 
 
 @pytest.mark.parametrize("by", ["staff-1", "system:worker"])

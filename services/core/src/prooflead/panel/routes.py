@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.auth import require_staff, session_for
+from prooflead.control import suppression
+from prooflead.credits import changes
 from prooflead.db import AccessContext, StaffRole
 from prooflead.errors import ApiError
 from prooflead.fields.models import Entity
@@ -44,6 +46,10 @@ class RebuildIn(ReasonIn):
 
 @router.get("/overview")
 async def read_overview(ctx: Staff, session: StaffSession) -> overview.Overview:
+    # This is the first page of the staff area. A second superadmin ends the delays that replace
+    # a second person, also if nobody opens the pages of the waiting changes.
+    await suppression.stop_delays(session, ctx)
+    await changes.stop_delays(session, ctx)
     return await overview.read(session, ctx)
 
 

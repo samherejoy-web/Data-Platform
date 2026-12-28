@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.audit import record
+from prooflead.companies.tree import LOCK
 from prooflead.control.entries import queue_records
 from prooflead.control.keys import Hashed
 from prooflead.control.models import AccountEntryOut, Added, EntryOut, ReversalOut, Source
@@ -179,6 +180,8 @@ async def match_new(database: Database, limit: int = GROUP) -> int:
     total = 0
     for table in ("suppressions", "account_suppressions"):
         async with database.session(WORKER) as session:
+            # An import that did not see the entry must end first. The next import sees it.
+            await session.execute(LOCK)
             rows = (
                 await session.execute(
                     text(

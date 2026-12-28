@@ -16,7 +16,7 @@ from prooflead.db import AccessContext
 _LOCK = text("SELECT pg_advisory_xact_lock(hashtext('view_sessions'), hashtext(:user))")
 _END = text(
     "UPDATE core.view_sessions SET ended_at = now() WHERE user_id = :user AND ended_at IS NULL"
-    " AND (CAST(:account AS text) IS NULL OR account_id = :account) RETURNING id"
+    " AND (CAST(:account AS text) IS NULL OR account_id = :account) RETURNING id, account_id"
 )
 _START = text(
     "INSERT INTO core.view_sessions (user_id, account_id) VALUES (:user, :account)"
@@ -40,7 +40,7 @@ async def start(session: AsyncSession, ctx: AccessContext, account: str, reason:
     """Starts a view, and ends the other view of this person."""
     values = {"user": ctx.user_id, "account": account}
     await session.execute(_LOCK, values)
-    await session.execute(_END, values | {"account": None})
+    await _end(session, ctx, None)
     found = ViewOut.model_validate((await session.execute(_START, values)).one())
     after = {"view": str(found.id), "ends_at": found.ends_at.isoformat()}
     await record(session, ctx, "view.start", f"account:{account}", None, after, reason)
@@ -53,6 +53,11 @@ async def read(session: AsyncSession, ctx: AccessContext, account: str) -> ViewO
 
 
 async def end(session: AsyncSession, ctx: AccessContext, account: str) -> None:
-    view = await session.scalar(_END, {"user": ctx.user_id, "account": account})
-    if view is not None:
-        await record(session, ctx, "view.end", f"account:{account}", {"view": str(view)}, None)
+    await _end(session, ctx, account)
+
+
+async def _end(session: AsyncSession, ctx: AccessContext, account: str | None) -> None:
+    """Ends the view of this account, or each view of this person."""
+    for view in await session.execute(_END, {"user": ctx.user_id, "account": account}):
+        before = {"view": str(view.id)}
+        await record(session, ctx, "view.end", f"account:{view.account_id}", before, None)

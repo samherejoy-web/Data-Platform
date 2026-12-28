@@ -61,7 +61,9 @@ _PAGE = text(
 @router.get("/credits")
 async def read_credits(ctx: Member, session: MemberSession) -> CreditsOut:
     account = str(ctx.account_id)
-    found = await service.balance(session, account)
+    # Staff in a view must not change the ledger of a customer.
+    read = service.balance_without_writes if ctx.view else service.balance
+    found = await read(session, account)
     limit, used = await service.member_use(
         session, account, ctx.user_id, await service.clock(session)
     )

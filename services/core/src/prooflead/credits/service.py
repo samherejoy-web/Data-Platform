@@ -77,6 +77,10 @@ _NEXT_END = text(
     "SELECT min(ends_at) FROM core.credit_lots"
     " WHERE account_id = :account AND remaining > 0 AND ends_at > :now"
 )
+_LEFT = text(
+    "SELECT coalesce(sum(remaining), 0) FROM core.credit_lots"
+    " WHERE account_id = :account AND (ends_at IS NULL OR ends_at > :now)"
+)
 _REPLAY_HOLD = text(
     "SELECT id, request_hash FROM core.credit_holds WHERE account_id = :account AND key = :key"
 )
@@ -411,6 +415,14 @@ async def balance(session: AsyncSession, account: str) -> Balance:
     now = await lock_account(session, account)
     values = {"account": account, "now": now}
     total = int(await session.scalar(_TOTAL, values) or 0)
+    held = int((await session.execute(_HELD, values)).scalar_one())
+    return Balance(total, held, total - held, await session.scalar(_NEXT_END, values))
+
+
+async def balance_without_writes(session: AsyncSession, account: str) -> Balance:
+    """The same numbers, but a new account does not have its free credits yet."""
+    values = {"account": account, "now": await clock(session)}
+    total = int((await session.execute(_LEFT, values)).scalar_one())
     held = int((await session.execute(_HELD, values)).scalar_one())
     return Balance(total, held, total - held, await session.scalar(_NEXT_END, values))
 

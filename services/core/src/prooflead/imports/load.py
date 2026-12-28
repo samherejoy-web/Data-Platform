@@ -25,12 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from prooflead.bounces.evidence import UNDELIVERABLE, Lower, lower
 from prooflead.companies.tree import LOCK, forget, link_parents
 from prooflead.control.entries import find_entries, queue_records, source_hashes
-from prooflead.control.gates import UNKNOWN, codes, market_of
+from prooflead.control.gates import OTHER_COUNTRIES, UNKNOWN, codes, market_of
 from prooflead.control.keys import MATCH_KINDS, record_hashes
 from prooflead.crypto import ContactCipher
 from prooflead.db import Database
 from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldStatus
 from prooflead.fields.models import Storage as FieldStorage
+from prooflead.imports.countries import country_code
 from prooflead.imports.mapping import MapItem, apply
 from prooflead.imports.models import Batch, Status
 from prooflead.imports.normalise import Clean, clean_record, company_match_name
@@ -713,6 +714,11 @@ async def _rebuild(
             values, company = _fold(sources, frozenset(contacts))
             if member == root and member in signals:
                 join(values, signals[member])
+            if entity == Entity.person and member == root:
+                # The most restrictive country wins, also if its source did not.
+                shown = _codes([values.get("country")])
+                if others := _codes(s.values.get("country") for s in everything) - shown:
+                    values[OTHER_COUNTRIES] = sorted(others)
             hidden = {n: values.pop(n) for n in list(values) if n in contacts}
             for name, value in hidden.items():
                 # A bounce report is newer than the status of a file, so it wins.
@@ -742,6 +748,10 @@ async def _rebuild(
     await _write_records(session, schema, entity, records)
     if gone:
         await _delete_records(session, entity, gone)
+
+
+def _codes(countries: Iterable[Any]) -> set[str]:
+    return {country_code(str(one)) or UNKNOWN for one in countries if one}
 
 
 async def rebuild_people(

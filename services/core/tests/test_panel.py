@@ -308,6 +308,17 @@ async def test_a_view_is_for_one_person_one_account_and_30_minutes(api: Api) -> 
     assert (await call(api, "GET", VIEW, **staff())).json() is None
 
 
+async def test_a_view_of_the_credits_writes_nothing(paid: Api) -> None:
+    """A new account gets its free credits at its first request, and not from staff."""
+    kit = paid.kit
+    await call(paid, "POST", "/v1/admin/accounts/new/view", WHY, **staff())
+    count = "SELECT count(*) AS n FROM core.credit_ledger"
+    before = await kit.all(count)
+    answer = await call(paid, "GET", "/v1/credits", **viewer(acc="new"))
+    assert (answer.status_code, answer.json()["total"]) == (200, 0)
+    assert await kit.all(count) == before
+
+
 async def test_the_start_and_the_end_of_a_view(api: Api) -> None:
     assert await status(api, "POST", VIEW, {"reason": "no"}, **staff()) == 422
     assert await status(api, "POST", VIEW, WHY, **staff()) == 201
@@ -320,6 +331,7 @@ async def test_the_start_and_the_end_of_a_view(api: Api) -> None:
     rows = await api.kit.all("SELECT action, target, reason FROM core.audit_log ORDER BY id")
     assert [tuple(row.values()) for row in rows] == [
         ("view.start", "account:a", WHY["reason"]),
+        ("view.end", "account:a", None),
         ("view.start", "account:b", WHY["reason"]),
         ("view.end", "account:b", None),
     ]

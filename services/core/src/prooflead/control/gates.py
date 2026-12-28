@@ -31,6 +31,8 @@ from prooflead.plans.service import active_catalog, active_plan
 UNKNOWN = "unknown"
 _JOIN = "+"
 _CONTACTS = (FieldClass.email, FieldClass.phone)
+# The countries of the sources that did not win. The load writes this. It is not a field.
+OTHER_COUNTRIES = "other_countries"
 _LOCK = text("SELECT pg_advisory_xact_lock(hashtext('gate_versions'))")
 _BILLING = text("SELECT country FROM core.billing_accounts WHERE account_id = :account")
 _COMPANIES = text(
@@ -76,8 +78,9 @@ def signals(
     country = _country(person, "country")
     company_country = _country(company, "company_country")
     numbers = sorted({code for one in phones if (code := _phone_country(one))})
+    others = (person.get("attributes") or {}).get(OTHER_COUNTRIES) or person.get(OTHER_COUNTRIES)
     # A company has staff in many countries. So its country counts only if there is no better one.
-    found = {one for one in (country or company_country, *numbers) if one}
+    found = {one for one in (country or company_country, *numbers, *(others or ())) if one}
     return Signals(
         market=_JOIN.join(sorted(found)) or UNKNOWN,
         country=country,
@@ -199,15 +202,26 @@ async def need_country(session: AsyncSession, account: str) -> None:
 def without_closed(
     cipher: ContactCipher, person: Mapping[str, Any], classes: set[FieldClass]
 ) -> Mapping[str, Any]:
-    """The person without the contact values of the closed classes."""
+    """The person without the contact values of the closed classes.
+
+    The facts about a value also go away, for example the line type of a phone.
+    """
     if classes == set(_CONTACTS) or not person["contacts"]:
         return person
+    values = json.loads(cipher.open(person["contacts"]))
     kept = {
         key: value
-        for key, value in json.loads(cipher.open(person["contacts"])).items()
+        for key, value in values.items()
         if (FieldClass.email if "@" in str(value) else FieldClass.phone) in classes
     }
-    return {**person, "contacts": cipher.seal(json.dumps(kept)) if kept else None}
+    facts = tuple(f"{key}_" for key in values.keys() - kept.keys())
+    left = {key: None if key.startswith(facts) else value for key, value in person.items()}
+    left["attributes"] = {
+        key: value
+        for key, value in (person.get("attributes") or {}).items()
+        if not key.startswith(facts)
+    }
+    return left | {"contacts": cipher.seal(json.dumps(kept)) if kept else None}
 
 
 # The work of the staff
