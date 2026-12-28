@@ -42,6 +42,8 @@ const WEBHOOK_HEADERS: Record<string, string[]> = {
     'x-razorpay-event-id',
   ],
 };
+// The file of a list audit. The core service has the same limit.
+const MAX_LIST_BYTES = 5 * 1024 * 1024;
 // The core service has the same limit.
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
@@ -146,7 +148,10 @@ const forward = async (req: NextApiRequest, res: NextApiResponse) => {
   }
 
   const headers = pickHeaders(req, REQUEST_HEADERS);
-  const body = await readBody(req);
+  const body = await readBody(
+    req,
+    path.startsWith('/v1/list-audits?') ? MAX_LIST_BYTES : MAX_BODY_BYTES
+  );
   const answer = await callCore(caller, path, {
     method,
     headers,

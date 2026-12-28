@@ -94,10 +94,6 @@ export const domain = z
     return domain.trim().toLowerCase();
   });
 
-export const apiKeyId = z
-  .string(message('API key is required', 'API key must be a string'))
-  .min(1, 'API key is required');
-
 export const token = z
   .string(message('Token is required', 'Token must be a string'))
   .min(1, 'Token is required');

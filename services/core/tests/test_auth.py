@@ -24,7 +24,8 @@ from prooflead.logging import configure_logging
 
 # The specification, written again here. The check does not trust the list in the code.
 # The webhooks have the signature of the payment provider: see test_payments.py.
-OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks")
+# The document of the public API has no data of a customer.
+OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks", "/api/v1/openapi.json")
 BAD_JSON: dict[str, Any] = {"content": "{bad", "headers": {"content-type": "application/json"}}
 
 
@@ -291,6 +292,9 @@ def routes_open_without_a_token(app: FastAPI) -> list[str]:
                 url = url.replace(f"{{{name}}}", str(uuid.uuid4()))
             if isinstance(route.original_route, APIWebSocketRoute):
                 if not websocket_is_refused(client, url):
+                    found.append(path)
+            elif path == "/mcp":
+                if client.post(url, **BAD_JSON).status_code != 401:
                     found.append(path)
             # A new kind of route, for example a mount, needs its own check here.
             elif not isinstance(route.original_route, APIRoute):

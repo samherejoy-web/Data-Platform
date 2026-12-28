@@ -14,6 +14,7 @@ from prooflead.api import keys as api_keys
 from prooflead.bounces import service as bounces
 from prooflead.checks.email import EmailCheck, EmailChecks, NoEmailCheck, Reacher, email_check
 from prooflead.checks.mx import MailProviders
+from prooflead.companies.logos import copy_logos
 from prooflead.config import Settings
 from prooflead.control import suppression
 from prooflead.credits.changes import run_due
@@ -334,6 +335,7 @@ async def main() -> None:
         work(make_audit_queue(database, cipher, mail, list_checks)),
         list_audits.tidy(database),
         api_keys.tidy(database),
+        copy_logos(database, storage, http),
         find_providers(mail),
         keep_suppression(database, cipher),
         settle_credits(database),

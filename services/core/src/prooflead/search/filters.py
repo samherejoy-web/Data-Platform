@@ -25,7 +25,8 @@ MAX_ALL_PARTS = 500
 # OpenSearch refuses a query with more than 1,024 parts. A word in one field is one part.
 MAX_CLAUSES = 1000
 
-# These three are not fields of the registry.
+# These are not fields of the registry.
+COMPANY = "company"  # One company, without the companies below it.
 TREE = "company_tree"  # A company and all companies below it.
 # An Indian company with a parent in a different country, see `centres.mark`.
 CENTRE = "global_centre"
@@ -65,7 +66,12 @@ OPERATORS: dict[str, tuple[Op, ...]] = {
     FieldType.email: _PRESENCE,
     FieldType.phone: _PRESENCE,
 }
-_SPECIAL = {TREE: (Op.is_,), CENTRE: (Op.is_,), ANYWHERE: (Op.contains, Op.phrase)}
+_SPECIAL = {
+    COMPANY: (Op.is_,),
+    TREE: (Op.is_,),
+    CENTRE: (Op.is_,),
+    ANYWHERE: (Op.contains, Op.phrase),
+}
 
 Value = Annotated[str, StringConstraints(max_length=500)]
 
@@ -171,6 +177,7 @@ _VALID: dict[str, tuple[Callable[[str], bool], str]] = {
     FieldType.decimal: (_decimal, "Give a number."),
     FieldType.date: (_day, "Give a date as YYYY-MM-DD."),
     FieldType.boolean: (lambda value: value in ("true", "false"), "Give true or false."),
+    COMPANY: (_id, "Select a company."),
     TREE: (_id, "Select a company."),
     CENTRE: (lambda value: value in CENTRES, "Select a kind of centre."),
 }

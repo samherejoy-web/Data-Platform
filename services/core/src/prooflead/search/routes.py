@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+import uuid
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ from prooflead.search.service import (
     SearchBody,
     SearchField,
     SearchResult,
+    SearchRow,
     TotalBody,
     ValueCount,
     field_out,
@@ -119,6 +121,15 @@ async def find(body: SearchBody, search: Found) -> SearchResult:
         result = await search.rows(body)
         size["found"] = result.total
     return result
+
+
+@router.get("/records/{record}")
+async def read_record(record: uuid.UUID, search: Found) -> SearchRow:
+    """One record with all columns. The contact values have a mask."""
+    rows = await search.read([record], search.columns)
+    if not rows:
+        raise ApiError(404, "not_found", "There is no record with this ID.")
+    return rows[0]
 
 
 @router.post("/total")

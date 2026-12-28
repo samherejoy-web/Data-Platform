@@ -1,6 +1,12 @@
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import useSWR from 'swr';
 import { Balance } from '@/components/credits/Balance';
 import { Button } from '@/components/ui/button';
@@ -10,6 +16,7 @@ import { textOf } from '@/lib/admin/request';
 import type { Contact } from '@/lib/money/api';
 import {
   type SearchResult,
+  type SearchRow,
   type View,
   countAll,
   findRows,
@@ -18,10 +25,11 @@ import {
 } from '@/lib/search/api';
 import { SearchCursor } from '@/lib/search/cursor';
 import {
+  COMPANY,
   type Entity,
   type Node,
-  type Rule,
   type SearchState,
+  TREE,
   entityOfView,
   fromView,
   isRule,
@@ -32,9 +40,11 @@ import {
   toFilters,
 } from '@/lib/search/state';
 import { ColumnDialog } from './ColumnDialog';
+import { DetailsPanel } from './DetailsPanel';
 import { ExportDialog } from './ExportDialog';
 import { FilterEditor } from './FilterEditor';
 import { FilterTokens } from './FilterTokens';
+import { GroupEditor } from './GroupEditor';
 import { Pager } from './Pager';
 import { ResultTable } from './ResultTable';
 import { RevealDialog } from './RevealDialog';
@@ -44,18 +54,35 @@ import { Views } from './Views';
 // One reveal has 100 records at most.
 const MOST_SELECTED = 100;
 
+const NO_FILTERS: Node[] = [];
+
 /** The search of one team. */
-export const Search = ({ teamId }: { teamId: string }) => {
+export const Search = ({
+  teamId,
+  title,
+  intro,
+  base = NO_FILTERS,
+  start = 'person',
+}: {
+  teamId: string;
+  title?: string;
+  /** Text and controls above the search. */
+  intro?: ReactNode;
+  /** Filters of the page itself. The person cannot remove them here. */
+  base?: Node[];
+  start?: Entity;
+}) => {
   const { t, i18n } = useTranslation('common');
   // These get the focus when a button of the filters goes away.
   const addButton = useRef<HTMLButtonElement>(null);
   const countText = useRef<HTMLParagraphElement>(null);
   const router = useRouter();
-  const [state, setState] = useState<SearchState>(() => startState('person'));
+  const [state, setState] = useState<SearchState>(() => startState(start));
   /** Filters from a sentence. The search uses them only after the user agrees. */
   const [draft, setDraft] = useState<Node[] | null>(null);
   const [page, setPage] = useState(1);
-  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  const [editing, setEditing] = useState<number | 'new' | 'group' | null>(null);
+  const [details, setDetails] = useState<SearchRow | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [compact, setCompact] = useState(false);
   const [view, setView] = useState<View | null>(null);
@@ -71,7 +98,9 @@ export const Search = ({ teamId }: { teamId: string }) => {
   >({});
   const [asking, setAsking] = useState<'reveal' | 'export' | null>(null);
   const [cursor, setCursor] = useState(() => new SearchCursor());
-  const { entity, filters, columns, sort, size } = state;
+  const { entity, columns, sort, size } = state;
+  const filters = [...base, ...state.filters];
+  const isOwnPage = title !== undefined;
 
   // A view that is on its way must not replace something that the person did later.
   const turn = useRef(0);
@@ -121,7 +150,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
 
   const change = (more: Partial<SearchState>) =>
     startSearch({ ...state, ...more });
-  const shownFilters = draft ?? filters;
+  const shownFilters = draft ?? state.filters;
   const setFilters = (next: Node[]) =>
     draft ? setDraft(next) : change({ filters: next });
 
@@ -199,9 +228,9 @@ export const Search = ({ teamId }: { teamId: string }) => {
     }
   };
 
-  const saveRule = (rule: Rule) => {
+  const saveNode = (rule: Node) => {
     setFilters(
-      editing === 'new'
+      editing === 'new' || editing === 'group'
         ? [...shownFilters, rule]
         : shownFilters.map((node, index) => (index === editing ? rule : node))
     );
@@ -231,7 +260,9 @@ export const Search = ({ teamId }: { teamId: string }) => {
   return (
     <div className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-xl font-semibold">{t('search')}</h1>
+        <h1 className="mr-auto text-xl font-semibold">
+          {title ?? t('search')}
+        </h1>
         <div
           role="group"
           aria-label={t('search-kind')}
@@ -250,18 +281,21 @@ export const Search = ({ teamId }: { teamId: string }) => {
           ))}
         </div>
         <Balance teamId={teamId} />
-        <Views
-          teamId={teamId}
-          // A view has the filters that the page shows, also before their search.
-          state={{ ...state, filters: shownFilters }}
-          current={view}
-          onOpen={open}
-          onCurrent={(next) => {
-            setView(next);
-            setAddress(next?.id);
-          }}
-        />
+        {!isOwnPage && (
+          <Views
+            teamId={teamId}
+            // A view has the filters that the page shows, also before their search.
+            state={{ ...state, filters: shownFilters }}
+            current={view}
+            onOpen={open}
+            onCurrent={(next) => {
+              setView(next);
+              setAddress(next?.id);
+            }}
+          />
+        )}
       </div>
+      {intro}
       <SentenceBox
         key={entity}
         teamId={teamId}
@@ -275,6 +309,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
       />
       <FilterTokens
         addButton={addButton}
+        teamId={teamId}
         filters={shownFilters}
         fields={fields ?? []}
         onEdit={setEditing}
@@ -282,6 +317,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
           setFilters(shownFilters.filter((_, i) => i !== index))
         }
         onAdd={() => setEditing('new')}
+        onAddGroup={() => setEditing('group')}
         onClear={() => setFilters([])}
       />
       {/* A screen reader reads only a change of a status that was there before. */}
@@ -334,8 +370,8 @@ export const Search = ({ teamId }: { teamId: string }) => {
         >
           {result &&
             (entity === 'person'
-              ? t('search-count-people', { number })
-              : t('search-count-companies', { number }))}
+              ? t('search-count-people', { number, count: total })
+              : t('search-count-companies', { number, count: total }))}
         </p>
         {result && !isExact && (
           <Button variant="ghost" onClick={count}>
@@ -390,6 +426,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
               setChosen({ query, ids: ids.slice(0, MOST_SELECTED) });
             }}
             revealed={revealed}
+            onOpen={setDetails}
             loading={isValidating || !result || page > last}
             empty={
               <PageState
@@ -414,11 +451,44 @@ export const Search = ({ teamId }: { teamId: string }) => {
         teamId={teamId}
         entity={entity}
         fields={fields ?? []}
-        open={editing !== null}
+        open={editing === 'new' || (edited !== undefined && isRule(edited))}
         rule={edited && isRule(edited) ? edited : undefined}
-        others={shownFilters.filter((_, index) => index !== editing)}
-        onSave={saveRule}
+        others={[
+          ...base,
+          ...shownFilters.filter((_, index) => index !== editing),
+        ]}
+        onSave={saveNode}
         onClose={() => setEditing(null)}
+      />
+      <GroupEditor
+        teamId={teamId}
+        entity={entity}
+        fields={fields ?? []}
+        open={editing === 'group' || (edited !== undefined && !isRule(edited))}
+        group={edited && !isRule(edited) ? edited : undefined}
+        level={2}
+        onSave={saveNode}
+        onClose={() => setEditing(null)}
+      />
+      <DetailsPanel
+        teamId={teamId}
+        entity={entity}
+        row={details}
+        fields={fields ?? []}
+        onClose={() => setDetails(null)}
+        onFilter={(rule) => {
+          setDetails(null);
+          setDraft(null);
+          // A filter for a company replaces the last one.
+          change({
+            filters: [
+              ...state.filters.filter(
+                (node) => !isRule(node) || ![COMPANY, TREE].includes(node.field)
+              ),
+              rule,
+            ],
+          });
+        }}
       />
       <RevealDialog
         open={asking === 'reveal'}
@@ -441,7 +511,7 @@ export const Search = ({ teamId }: { teamId: string }) => {
         open={asking === 'export'}
         onClose={() => setAsking(null)}
         teamId={teamId}
-        state={state}
+        state={{ ...state, filters }}
         fields={fields ?? []}
         ids={selected}
         total={result?.total ?? 0}

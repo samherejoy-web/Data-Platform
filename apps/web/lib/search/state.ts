@@ -72,6 +72,18 @@ export const WIDTHS: Record<Width, number> = {
 /** A search for words in the main text fields. It is not a field of the registry. */
 export const ANYWHERE = 'anywhere';
 export const ANYWHERE_OPS: Op[] = ['contains', 'phrase'];
+/** Filters that are not fields. `company` has no units, and `company_tree` has all units below. */
+export const COMPANY = 'company';
+export const TREE = 'company_tree';
+export const CENTRE = 'global_centre';
+export const SPECIAL_OPS: Record<string, Op[]> = {
+  [ANYWHERE]: ANYWHERE_OPS,
+  [COMPANY]: ['is'],
+  [TREE]: ['is'],
+  [CENTRE]: ['is'],
+};
+/** The service has the same limit. The filters of the page are the first level. */
+export const MAX_LEVELS = 3;
 /** These operators have no value. */
 export const NO_VALUE: Op[] = ['known', 'unknown'];
 
@@ -133,6 +145,13 @@ export const valueFault = (
 };
 
 export const isRule = (node: Node): node is Rule => 'field' in node;
+
+/** The number of levels of groups in a node. A rule has none. */
+export const levelsOf = (node: Node): number =>
+  isRule(node)
+    ? 0
+    : 1 +
+      Math.max(0, ...[...(node.all ?? []), ...(node.any ?? [])].map(levelsOf));
 
 /** The filters for the core service. */
 export const toFilters = (nodes: Node[]): Filters =>
@@ -320,7 +339,7 @@ export const fromView = (
   const known = new Map(fields.map((field) => [field.key, field]));
   const missing = new Set<string>();
   const opsOf = (key: string) =>
-    key === ANYWHERE ? ANYWHERE_OPS : (known.get(key)?.operators ?? []);
+    SPECIAL_OPS[key] ?? known.get(key)?.operators ?? [];
   const { tree } = view.filters;
   const parts = list(tree?.any).length ? fromFilters(tree) : list(tree?.all);
   const filters = parts

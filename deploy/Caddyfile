@@ -2,9 +2,9 @@
 # It has no access log, because an address can hold a token or personal data.
 {$SITE_DOMAIN} {
 	encode zstd gzip
-	# The largest upload is an avatar of 3 MB.
+	# The largest upload is the file of a list audit, with 5 MiB.
 	request_body {
-		max_size 5MB
+		max_size 6MB
 	}
 	# Caddy replaces X-Forwarded-For from the visitor with the real address.
 	# The public API and the MCP server take only their own keys, so they do not use the web app.

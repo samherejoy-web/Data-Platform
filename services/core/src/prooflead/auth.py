@@ -43,6 +43,9 @@ VIEW_READS = (
     ("GET", re.compile(rf"/v1/bounces/{_ONE}")),
     ("GET", re.compile(rf"/v1/list-audits(/{_ONE})?")),
     ("GET", re.compile(rf"/v1/search/{_ENTITY}/fields")),
+    ("GET", re.compile(rf"/v1/search/{_ENTITY}/records/{_ONE}")),
+    ("GET", re.compile(rf"/v1/companies/{_ONE}/(tree|signals)")),
+    ("GET", re.compile(r"/v1/logos/[0-9a-f]{64}[.][a-z]{3,4}")),
     ("POST", re.compile(rf"/v1/search/{_ENTITY}(/total|/counts)?")),
 )
 _OPEN_VIEW = text(

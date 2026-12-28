@@ -696,10 +696,16 @@ def test_no_other_code_reads_the_records() -> None:
     }
     assert found == {
         "checks/mx.py",  # Only the domains of the companies.
+        "companies/centres.py",  # Only the parents, for the mark of a company in the index.
+        "companies/logos.py",  # Only the domain and the address of the logo.
+        "companies/routes.py",  # Only IDs for a customer, before the check. All else is for staff.
+        "companies/tree.py",  # Only the links between the companies.
         "control/check.py",
         "control/entries.py",  # Only the hashes.
         "control/gates.py",  # Only the signals of the market.
         "control/suppression.py",  # Only the hashes.
         "imports/load.py",
+        "listaudit/service.py",  # Only IDs. The check examines them before a count.
         "search/copy.py",
+        "signals/service.py",  # Only the domains of the companies.
     }

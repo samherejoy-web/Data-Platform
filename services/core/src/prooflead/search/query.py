@@ -7,7 +7,16 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from prooflead.fields.models import FieldDef, FieldType, is_hidden
-from prooflead.search.filters import ANYWHERE, ANYWHERE_FIELDS, CENTRE, TREE, Group, Op, Rule
+from prooflead.search.filters import (
+    ANYWHERE,
+    ANYWHERE_FIELDS,
+    CENTRE,
+    COMPANY,
+    TREE,
+    Group,
+    Op,
+    Rule,
+)
 
 Query = dict[str, Any]
 _TEXT = (FieldType.text, FieldType.keyword, FieldType.keyword_list, FieldType.url)
@@ -55,6 +64,8 @@ def _anywhere(rule: Rule, fields: Mapping[str, FieldDef]) -> Query:
 def _rule(rule: Rule, fields: Mapping[str, FieldDef]) -> Query:
     if rule.field == TREE:
         return {"terms": {TREE: [value.lower() for value in rule.values]}}
+    if rule.field == COMPANY:
+        return {"terms": {"company_id": [value.lower() for value in rule.values]}}
     if rule.field == CENTRE:
         return {"terms": {CENTRE: list(rule.values)}}
     if rule.field == ANYWHERE:

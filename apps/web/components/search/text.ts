@@ -1,9 +1,14 @@
 import { useTranslation } from 'next-i18next';
+import useSWR from 'swr';
+import { readTree } from '@/lib/search/api';
 import {
   ANYWHERE,
+  CENTRE,
+  COMPANY,
   type Node,
   type Op,
   type SearchField,
+  TREE,
   isRule,
 } from '@/lib/search/state';
 
@@ -33,13 +38,58 @@ export const groupsOf = (fields: SearchField[]) => {
 
 const SHOWN = 3;
 
+const companiesIn = (nodes: Node[]): string[] =>
+  nodes.flatMap((node) => {
+    if (!isRule(node))
+      return companiesIn([...(node.all ?? []), ...(node.any ?? [])]);
+    return [COMPANY, TREE].includes(node.field) ? node.values : [];
+  });
+
+/** The names of the companies in the filters. A filter has only their IDs. */
+const useCompanyNames = (teamId: string, filters: Node[]) => {
+  const ids = Array.from(new Set(companiesIn(filters)))
+    .slice(0, 20)
+    .sort();
+  const { data } = useSWR(
+    ids.length ? ['company-names', teamId, ids.join()] : null,
+    async () =>
+      Object.fromEntries(
+        await Promise.all(
+          ids.map((id) =>
+            readTree(teamId, id)
+              .then(({ company }) => [id, company.name])
+              .catch(() => [id, null])
+          )
+        )
+      ) as Record<string, string | null>
+  );
+  return data ?? {};
+};
+
 /** The text of one filter, for its token. */
-export const useFilterText = (fields: SearchField[]) => {
+export const useFilterText = (
+  fields: SearchField[],
+  teamId: string,
+  filters: Node[]
+) => {
   const { t } = useTranslation('common');
+  const companies = useCompanyNames(teamId, filters);
   const opText = useOpText();
   const labels = new Map(fields.map(({ key, label }) => [key, label]));
-  const nameOf = (key: string) =>
-    key === ANYWHERE ? t('search-anywhere') : (labels.get(key) ?? key);
+  const special: Record<string, string> = {
+    [ANYWHERE]: t('search-anywhere'),
+    [COMPANY]: t('filter-company'),
+    [TREE]: t('filter-company-tree'),
+    [CENTRE]: t('filter-centre'),
+  };
+  const nameOf = (key: string) => special[key] ?? labels.get(key) ?? key;
+  const valueOf = (field: string, value: string) => {
+    if (field === CENTRE)
+      return value === 'in_house' ? t('centre-in-house') : t('centre-service');
+    if (field === COMPANY || field === TREE)
+      return companies[value] ?? t('filter-one-company');
+    return value;
+  };
   const boolean = new Set(
     fields.filter(({ type }) => type === 'boolean').map(({ key }) => key)
   );
@@ -56,7 +106,7 @@ export const useFilterText = (fields: SearchField[]) => {
       ? values.map((value) =>
           value === 'true' ? t('search-yes') : t('search-no')
         )
-      : values;
+      : values.map((value) => valueOf(field, value));
     const word = match === 'all' ? t('search-and') : t('search-or');
     let end = shown.slice(0, SHOWN).join(` ${word} `);
     if (op === 'between') {

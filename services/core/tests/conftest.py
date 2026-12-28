@@ -235,10 +235,12 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
         " core.payment_lots, core.payment_links, core.payment_reversals, core.payment_events,"
         " core.provider_plans, core.bounce_items, core.bounce_reports,"
         " core.email_checks, core.suppressions, core.suppression_reversals,"
-        " core.account_suppressions, core.opt_outs, core.api_keys, core.api_calls",
+        " core.account_suppressions, core.opt_outs, core.api_keys, core.api_calls,"
+        " core.company_logos",
         "DELETE FROM core.plan_versions WHERE created_by <> 'system'",
         "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
-        "DELETE FROM core.gate_versions WHERE created_by <> 'system'",
+        # The first version is from a migration. close-markets.sql also writes one as the system.
+        "DELETE FROM core.gate_versions WHERE id > (SELECT min(id) FROM core.gate_versions)",
         "DELETE FROM core.brand_versions WHERE version <> 1",
         "UPDATE core.brand_versions SET status = 'published'",
     )

@@ -14,8 +14,8 @@ export type DialogProps = {
   footer?: ReactNode;
   /** `alertdialog` is for a question. A click outside does not close it. */
   role?: 'dialog' | 'alertdialog';
-  /** `side` is a panel at the left edge, for the navigation on a phone. */
-  placement?: 'center' | 'side';
+  /** `side` is a panel at the left edge, for the navigation. `end` is a panel for details. */
+  placement?: 'center' | 'side' | 'end';
   closeLabel?: string;
 };
 
@@ -74,9 +74,12 @@ export const Dialog = ({
           }}
           className={cn(
             'fixed z-50 overflow-y-auto border-ln bg-p1 text-ink outline-none',
-            placement === 'center'
-              ? 'inset-x-0 top-1/2 mx-auto max-h-[92dvh] w-[min(440px,92vw)] -translate-y-1/2 rounded-[14px] border p-[22px]'
-              : 'inset-y-0 left-0 w-[min(300px,86vw)] border-r p-[18px]'
+            {
+              center:
+                'inset-x-0 top-1/2 mx-auto max-h-[92dvh] w-[min(440px,92vw)] -translate-y-1/2 rounded-[14px] border p-[22px]',
+              side: 'inset-y-0 left-0 w-[min(300px,86vw)] border-r p-[18px]',
+              end: 'inset-y-0 right-0 w-[min(520px,100vw)] border-l p-[22px]',
+            }[placement]
           )}
         >
           <Radix.Title className="mb-3 pr-10 text-xl font-semibold leading-tight">

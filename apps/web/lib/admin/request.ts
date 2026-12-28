@@ -61,6 +61,17 @@ export const uploadAsset = (file: File): Promise<{ key: string }> =>
     body: file,
   });
 
+/** The logo of a company. The body is the image itself. */
+export const sendLogo = (
+  company: string,
+  file: File
+): Promise<{ key: string }> =>
+  send(`${CORE}/companies/${company}/logo`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: file,
+  });
+
 /** Sends one part of a file. The body is the part itself. */
 export const uploadPart = (
   path: string,

@@ -9,26 +9,33 @@ import { useFilterText } from './text';
 /** The filters as tokens. A click on a token edits it. */
 export const FilterTokens = ({
   addButton,
+  label,
+  teamId,
   filters,
   fields,
   onEdit,
   onRemove,
   onAdd,
+  onAddGroup,
   onClear,
 }: {
   addButton: RefObject<HTMLButtonElement>;
+  label?: string;
+  teamId: string;
   filters: Node[];
   fields: SearchField[];
   onEdit: (index: number) => void;
   onRemove: (index: number) => void;
   onAdd: () => void;
-  onClear: () => void;
+  /** Without it, a group cannot have one more group in it. */
+  onAddGroup?: () => void;
+  onClear?: () => void;
 }) => {
   const { t } = useTranslation('common');
-  const { textOf } = useFilterText(fields);
+  const { textOf } = useFilterText(fields, teamId, filters);
   return (
     <ul
-      aria-label={t('search-filters')}
+      aria-label={label ?? t('search-filters')}
       className="flex min-w-0 flex-wrap items-center gap-2"
     >
       {filters.map((node, index) => {
@@ -42,20 +49,14 @@ export const FilterTokens = ({
               excluded ? 'border-no text-no' : 'border-ln'
             )}
           >
-            {isRule(node) ? (
-              <button
-                type="button"
-                onClick={() => onEdit(index)}
-                className="min-w-0 truncate rounded-[7px] px-2.5 py-1.5 !-outline-offset-2 hover:underline"
-              >
-                {text}
-              </button>
-            ) : (
-              // A group comes from a sentence or a saved view. It can only be removed.
-              <span className="min-w-0 truncate px-2.5 py-1.5" title={text}>
-                {text}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => onEdit(index)}
+              title={isRule(node) ? undefined : text}
+              className="min-w-0 truncate rounded-[7px] px-2.5 py-1.5 !-outline-offset-2 hover:underline"
+            >
+              {text}
+            </button>
             <button
               type="button"
               aria-label={t('search-remove-filter', { filter: text })}
@@ -76,7 +77,14 @@ export const FilterTokens = ({
           {t('search-add-filter')}
         </Button>
       </li>
-      {filters.length > 0 && (
+      {onAddGroup && (
+        <li>
+          <Button variant="ghost" onClick={onAddGroup}>
+            {t('search-add-group')}
+          </Button>
+        </li>
+      )}
+      {onClear && filters.length > 0 && (
         <li>
           <Button
             variant="ghost"

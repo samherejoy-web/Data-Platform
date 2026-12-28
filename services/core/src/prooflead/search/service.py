@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.companies.logos import keys_of
 from prooflead.control import check, gates
 from prooflead.crypto import ContactCipher
 from prooflead.db import AccessContext, Database
@@ -77,6 +78,8 @@ class SearchRow(BaseModel):
     matched: list[str]
     # The company is a global centre: `in_house` or `service_company`.
     centre: str | None = None
+    # The name of the image at `/v1/logos/`.
+    logo: str | None = None
 
 
 class SearchResult(BaseModel):
@@ -398,6 +401,12 @@ class Search:
                 companies = await check.allowed(
                     session, self._cipher, account, Entity.company, list(wanted)
                 )
+            domains = {
+                row["domain"]
+                for row in [*records.values(), *companies.values()]
+                if row.get("domain")
+            }
+            logos = await keys_of(session, domains)
         rows = []
         for hit, key in zip(hits, ids, strict=True):
             record = records.get(key)
@@ -411,6 +420,7 @@ class Search:
                     company_id=company["id"] if company else None,
                     values=self._columns(columns, record, company),
                     centre=(hit.get("fields", {}).get(CENTRE) or [None])[0],
+                    logo=logos.get(company["domain"]) if company else None,
                     matched=sorted(
                         {
                             name.removeprefix(MATCHED)

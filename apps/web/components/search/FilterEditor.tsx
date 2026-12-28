@@ -10,13 +10,16 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { countValues } from '@/lib/search/api';
 import {
   ANYWHERE,
-  ANYWHERE_OPS,
+  CENTRE,
+  COMPANY,
   type Entity,
   NO_VALUE,
   type Node,
   type Op,
   type Rule,
   type SearchField,
+  SPECIAL_OPS,
+  TREE,
   linesOf,
   toFilters,
   valueFault,
@@ -152,7 +155,7 @@ const Form = ({
   const [problem, setProblem] = useState('');
 
   const field = fields.find((item) => item.key === key);
-  const ops = key === ANYWHERE ? ANYWHERE_OPS : (field?.operators ?? []);
+  const ops = SPECIAL_OPS[key] ?? field?.operators ?? [];
   const kind = field?.type === 'date' ? 'date' : 'text';
   const lines = linesOf(text);
   const faults = {
@@ -161,11 +164,19 @@ const Form = ({
     range: t('search-bad-range'),
   };
 
+  const toggle = (value: string) =>
+    setText(
+      (lines.includes(value)
+        ? lines.filter((line) => line !== value)
+        : [...lines, value]
+      ).join('\n')
+    );
+
   const selectField = (next: string) => {
     const allowed =
-      next === ANYWHERE
-        ? ANYWHERE_OPS
-        : (fields.find((item) => item.key === next)?.operators ?? []);
+      SPECIAL_OPS[next] ??
+      fields.find((item) => item.key === next)?.operators ??
+      [];
     setKey(next);
     if (!allowed.includes(op)) setOp(allowed[0] ?? 'is');
     setText('');
@@ -207,6 +218,13 @@ const Form = ({
           >
             <option value="">{t('search-select-field')}</option>
             <option value={ANYWHERE}>{t('search-anywhere')}</option>
+            <option value={CENTRE}>{t('filter-centre')}</option>
+            {/* These come from the details of a company, so only an edit shows them. */}
+            {(key === COMPANY || key === TREE) && (
+              <option value={key}>
+                {key === TREE ? t('filter-company-tree') : t('filter-company')}
+              </option>
+            )}
             {groupsOf(fields.filter(({ operators }) => operators.length)).map(
               ([group, items]) => (
                 <optgroup key={group} label={group}>
@@ -278,17 +296,34 @@ const Form = ({
         !ONE_VALUE.includes(op) &&
         op !== 'between' && (
           <>
-            {field?.type !== 'boolean' && (
-              <Field label={t('search-values')} hint={t('search-values-hint')}>
-                {(props) => (
-                  <Textarea
-                    {...props}
-                    value={text}
-                    onChange={(event) => setText(event.target.value)}
-                  />
-                )}
-              </Field>
-            )}
+            {key === CENTRE &&
+              (['in_house', 'service_company'] as const).map((value) => (
+                <Checkbox
+                  key={value}
+                  label={
+                    value === 'in_house'
+                      ? t('centre-in-house')
+                      : t('centre-service')
+                  }
+                  checked={lines.includes(value)}
+                  onChange={() => toggle(value)}
+                />
+              ))}
+            {field?.type !== 'boolean' &&
+              ![CENTRE, COMPANY, TREE].includes(key) && (
+                <Field
+                  label={t('search-values')}
+                  hint={t('search-values-hint')}
+                >
+                  {(props) => (
+                    <Textarea
+                      {...props}
+                      value={text}
+                      onChange={(event) => setText(event.target.value)}
+                    />
+                  )}
+                </Field>
+              )}
             {op === 'is' && field && hasList(field) && (
               <Values
                 key={field.key}
@@ -297,14 +332,7 @@ const Form = ({
                 field={field}
                 others={others}
                 chosen={lines}
-                onToggle={(value) =>
-                  setText(
-                    (lines.includes(value)
-                      ? lines.filter((line) => line !== value)
-                      : [...lines, value]
-                    ).join('\n')
-                  )
-                }
+                onToggle={toggle}
               />
             )}
             {field?.type === 'keyword_list' && (

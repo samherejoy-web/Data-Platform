@@ -35,6 +35,8 @@ export default function AccountLayout({
           ...(typeof slug === 'string'
             ? [
                 { label: t('search'), href: `/teams/${slug}/search` },
+                { label: t('centres'), href: `/teams/${slug}/centres` },
+                { label: t('list-audit'), href: `/teams/${slug}/list-audit` },
                 { label: t('exports'), href: `/teams/${slug}/exports` },
                 {
                   label: t('credits-and-billing'),

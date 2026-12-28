@@ -411,10 +411,10 @@ test('the dialog for a new API key is good', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await checkPageDialog(page, 'api-key-name');
+  // This group has no core service, so the key is not made. keys.spec.ts makes one.
   await dialog.getByLabel('Name').fill('A key');
   await dialog.getByRole('button', { name: 'Create API Key' }).click();
-  await expect(dialog.getByText('Save this API key')).toBeVisible();
-  await checkPageDialog(page, 'api-key-new');
+  await expect(dialog.getByRole('alert')).toContainText('not available');
   expect(blocked).toEqual([]);
 });
 

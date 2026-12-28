@@ -4,7 +4,6 @@ import { maxLengthPolicies } from '../common';
 import { slugify } from '../server-common';
 import {
   teamName,
-  apiKeyId,
   slug,
   domain,
   email,
@@ -24,14 +23,6 @@ import {
   name,
   image,
 } from './primitives';
-
-export const createApiKeySchema = z.object({
-  name: name(50),
-});
-
-export const deleteApiKeySchema = z.object({
-  apiKeyId,
-});
 
 export const teamSlugSchema = z.object({
   slug,

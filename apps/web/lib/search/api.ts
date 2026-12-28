@@ -7,6 +7,29 @@ export type SearchRow = {
   company_id: string | null;
   values: Record<string, unknown>;
   matched: string[];
+  /** The company is a global centre in India. */
+  centre: 'in_house' | 'service_company' | null;
+  /** The name of the image of the company. */
+  logo: string | null;
+};
+
+export type TreeCompany = {
+  id: string;
+  name: string | null;
+  city: string | null;
+  country: string | null;
+  relation: string | null;
+};
+export type CompanyTree = {
+  company: TreeCompany;
+  above: TreeCompany[];
+  below: TreeCompany[];
+  next_after: string | null;
+};
+export type Signal = {
+  kind: string;
+  on: string;
+  detail: Record<string, unknown>;
 };
 
 export type SearchResult = {
@@ -98,3 +121,17 @@ export const updateView = (
 
 export const deleteView = (team: string, id: string) =>
   call<undefined>(team, `/views/${id}`, 'DELETE');
+
+export const readRecord = (team: string, entity: Entity, id: string) =>
+  call<SearchRow>(team, `/search/${entity}/records/${id}`);
+
+export const readTree = (team: string, id: string, after?: string) =>
+  call<CompanyTree>(
+    team,
+    `/companies/${id}/tree${after ? `?after=${after}` : ''}`
+  );
+
+export const readSignals = (team: string, id: string) =>
+  call<Signal[]>(team, `/companies/${id}/signals`);
+
+export const logoUrl = (key: string) => `/api/core/v1/logos/${key}`;

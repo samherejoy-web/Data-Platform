@@ -173,7 +173,8 @@ async def test_a_large_tree_refuses_a_cycle_and_level_11(kit: Kit) -> None:
     start = time.monotonic()
     async with kit.database.session(WORKER) as session:
         assert await _apply(session, changes) == []
-    assert time.monotonic() - start < 30
+    # Two test runs share the machine, so this limit is only for a query that never ends.
+    assert time.monotonic() - start < 90
     count = text("SELECT count(*), max(depth) FROM core.company_closure")
     async with kit.database.session(WORKER) as session:
         before = (await session.execute(count)).one()

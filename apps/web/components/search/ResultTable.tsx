@@ -2,10 +2,11 @@ import { GlobeAltIcon } from '@heroicons/react/24/outline';
 import cn from 'classnames';
 import { useTranslation } from 'next-i18next';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PageState } from '@/components/ui/page-state';
 import type { Contact } from '@/lib/money/api';
-import type { SearchRow } from '@/lib/search/api';
+import { type SearchRow, logoUrl } from '@/lib/search/api';
 import {
   type SearchField,
   type ShownColumn,
@@ -49,6 +50,29 @@ const IconLink = ({
   ) : null;
 };
 
+/** The image of a company, or its first letters. */
+export const Logo = ({ name, logo }: { name: string; logo: string | null }) => {
+  const [failed, setFailed] = useState(false);
+  return logo && !failed ? (
+    // The image is small already, and only a person with a session can read it.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={logoUrl(logo)}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="size-6 shrink-0 rounded-[5px] bg-white object-contain"
+    />
+  ) : (
+    <span
+      aria-hidden="true"
+      className="grid size-6 shrink-0 place-items-center rounded-[5px] bg-p2 text-[11px] font-semibold text-mut"
+    >
+      {initials(name)}
+    </span>
+  );
+};
+
 /** The width on the screen. On a phone, a wide first column leaves room for the others. */
 const widthOf = ({ width, pinned }: ShownColumn) =>
   pinned ? `min(${WIDTHS[width]}px, 46vw)` : `${WIDTHS[width]}px`;
@@ -71,6 +95,7 @@ export const ResultTable = ({
   selected,
   onSelect,
   revealed,
+  onOpen,
 }: {
   label: string;
   columns: ShownColumn[];
@@ -86,6 +111,8 @@ export const ResultTable = ({
   onSelect: (ids: string[]) => void;
   /** The contact values that the person paid for, by the ID of the row. */
   revealed: Record<string, Record<string, Contact>>;
+  /** Shows the details of a row. */
+  onOpen: (row: SearchRow) => void;
 }) => {
   const { t, i18n } = useTranslation('common');
   const known = new Map(fields.map((field) => [field.key, field]));
@@ -141,7 +168,8 @@ export const ResultTable = ({
     );
   };
 
-  const contentOf = (key: string, { id, values }: SearchRow): ReactNode => {
+  const contentOf = (key: string, row: SearchRow): ReactNode => {
+    const { id, values } = row;
     const contact = revealed[id]?.[key];
     if (contact) return contactOf(contact);
     const value = values[key];
@@ -158,17 +186,27 @@ export const ResultTable = ({
       const company = key === 'company_name';
       return (
         <span className="flex min-w-0 items-center gap-1.5">
-          {company && (
-            <span
-              aria-hidden="true"
-              className="grid size-6 shrink-0 place-items-center rounded-[5px] bg-p2 text-[11px] font-semibold text-mut"
+          {company && <Logo name={name} logo={row.logo} />}
+          {/* The first name of a row opens it. */}
+          {company && values.full_name !== undefined ? (
+            <span className="truncate">{name}</span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpen(row)}
+              aria-label={t('details-of', { name })}
+              className="truncate rounded !-outline-offset-2 font-semibold hover:underline"
             >
-              {initials(name)}
-            </span>
+              {name}
+            </button>
           )}
-          <span className={cn('truncate', !company && 'font-semibold')}>
-            {name}
-          </span>
+          {company && row.centre && (
+            <Badge className="shrink-0">
+              {row.centre === 'in_house'
+                ? t('centre-in-house')
+                : t('centre-service')}
+            </Badge>
+          )}
           {company && (
             <IconLink
               value={values.website}
