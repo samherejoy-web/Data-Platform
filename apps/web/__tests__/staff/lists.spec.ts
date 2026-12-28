@@ -2,7 +2,7 @@
 import type { StaffRole } from '@prisma/client';
 import { areas } from '@/lib/admin/areas';
 import { prisma } from '@/lib/prisma';
-import { createUser } from '../core/support';
+import { createTeam, createUser } from '../core/support';
 import { activeCookie, createStaffWithFactor, staffCall } from './support';
 
 afterAll(() => prisma.$disconnect());
@@ -97,8 +97,8 @@ it.each([
   ['events', 'operations', 403],
   ['events', 'finance', 403],
   ['events', 'compliance', 200],
-  ['names', 'support', 403],
-  ['names', 'operations', 403],
+  ['names', 'support', 200],
+  ['names', 'operations', 200],
   ['names', 'finance', 200],
   ['names', 'compliance', 200],
 ] as const)('%s for the role %s gives %s', async (name, role, status) => {
@@ -121,3 +121,36 @@ it.each(['support', 'operations', 'finance', 'compliance'] as const)(
     }
   }
 );
+
+describe('the list of the customers', () => {
+  it('finds a team by its name, its address and its ID', async () => {
+    const cookie = await cookieOf('finance');
+    const team = await createTeam();
+    const other = await createTeam();
+    for (const query of [
+      { search: team.slug.toUpperCase() },
+      { search: team.id },
+      { id: `${team.id},none` } as Record<string, string>,
+    ]) {
+      const reply = await staffCall('accounts', cookie, { query });
+      expect(reply.json.data).toEqual([
+        {
+          id: team.id,
+          name: team.name,
+          slug: team.slug,
+          createdAt: team.createdAt.toISOString(),
+        },
+      ]);
+    }
+    const all = await staffCall('accounts', cookie, { query: {} });
+    const found = all.json.data.map(({ id }: { id: string }) => id);
+    expect(found).toEqual(expect.arrayContaining([team.id, other.id]));
+  });
+
+  it('is only for finance, support and the superadmin', async () => {
+    for (const role of ['operations', 'compliance'] as const)
+      expect((await staffCall('accounts', await cookieOf(role))).status).toBe(
+        403
+      );
+  });
+});

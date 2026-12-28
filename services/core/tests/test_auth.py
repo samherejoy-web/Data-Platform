@@ -23,7 +23,8 @@ from prooflead.db import AccessContext, Role, StaffRole
 from prooflead.logging import configure_logging
 
 # The specification, written again here. The check does not trust the list in the code.
-OPEN_PATHS = ("/health", "/v1/brand/public")
+# The webhooks have the signature of the payment provider: see test_payments.py.
+OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks")
 BAD_JSON: dict[str, Any] = {"content": "{bad", "headers": {"content-type": "application/json"}}
 
 
@@ -94,6 +95,8 @@ def test_a_valid_token_passes(client: TestClient) -> None:
         "role": "member",
         "staff": None,
         "mfa": False,
+        "sole": False,
+        "view": False,
     }
 
 

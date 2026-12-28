@@ -22,11 +22,25 @@ const noStorage = {
   PL_S3_SECRET_KEY: 'test',
 };
 
-/** With `full`, the service has storage and the starting fields. */
+// The keys for contact values. The import does not work without them.
+const keys = {
+  PL_DATA_KEYS: `1:${'ab'.repeat(32)}`,
+  PL_HASH_KEY: 'cd'.repeat(32),
+};
+// Each run has its own search indexes.
+const SEARCH_URL =
+  process.env.PL_TEST_OPENSEARCH_URL ?? 'http://127.0.0.1:9200';
+const PREFIX = `web_${Date.now()}_${process.pid}_`;
+const workers = new WeakMap<ChildProcess, ChildProcess>();
+
+/**
+ * With `full`, the service has storage, the starting fields and a worker. With `search`, it also
+ * uses a real OpenSearch.
+ */
 export const startCore = async (
   port: number,
   publicKey: string,
-  { full = false } = {}
+  { full = false, search = false } = {}
 ) => {
   const env = {
     ...process.env,
@@ -35,7 +49,11 @@ export const startCore = async (
     PL_MIGRATION_DATABASE_URL: asyncpg('TEST_CORE_MIGRATION_DATABASE_URL'),
     PL_REDIS_URL: 'redis://127.0.0.1:1/0',
     PL_TOKEN_PUBLIC_KEY: publicKey,
-    ...(full ? storage() : noStorage),
+    ...(full ? { ...storage(), ...keys } : noStorage),
+    ...(search && {
+      PL_OPENSEARCH_URL: SEARCH_URL,
+      PL_OPENSEARCH_PREFIX: PREFIX,
+    }),
   };
   const run = (...command: string[]) => {
     const { status, stderr } = spawnSync(
@@ -59,6 +77,16 @@ export const startCore = async (
     ],
     { cwd: directory, env, stdio: 'ignore' }
   );
+  if (full) {
+    workers.set(
+      core,
+      spawn('uv', ['run', '--locked', 'python', '-m', 'prooflead.worker'], {
+        cwd: directory,
+        env,
+        stdio: 'ignore',
+      })
+    );
+  }
   for (let attempt = 0; attempt < 150; attempt++) {
     const live = await fetch(`http://127.0.0.1:${port}/health/live`).catch(
       () => null
@@ -70,7 +98,16 @@ export const startCore = async (
   throw new Error('The core service did not start');
 };
 
+/** Removes the search indexes of this run. */
+export const clearSearch = () =>
+  fetch(`${SEARCH_URL}/${PREFIX}*`, { method: 'DELETE' });
+
 export const stopCore = async (core?: ChildProcess) => {
+  const worker = core && workers.get(core);
+  if (worker) {
+    workers.delete(core);
+    await stopCore(worker);
+  }
   if (!core || core.exitCode !== null) return;
   const stopped = new Promise((resolve) => core.once('exit', resolve));
   core.kill('SIGTERM');

@@ -26,6 +26,8 @@ def production(make_settings: Callable[..., Settings], **overrides: object) -> S
         "s3_access_key": "Zk3-long-random",
         "s3_secret_key": "Mv9-long-random",
         "token_public_key": new_key_pair()[1],
+        "data_keys": f"1:{'ab' * 32}",
+        "hash_key": "cd" * 32,
     }
     return make_settings(**(real | overrides))
 
@@ -128,3 +130,25 @@ def test_a_bad_public_key_stops_local_work(
 ) -> None:
     with pytest.raises(ValidationError, match="PL_TOKEN_PUBLIC_KEY"):
         make_settings(env=env, token_public_key=key)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("data_keys", ""), ("data_keys", "1:zz"), ("hash_key", ""), ("hash_key", "zz")],
+)
+def test_production_needs_the_keys_for_contact_values(
+    make_settings: Callable[..., Settings], field: str, value: str
+) -> None:
+    with pytest.raises(ValidationError, match=f"PL_{field.upper()}") as raised:
+        production(make_settings, **{field: value})
+    assert "zz" not in str(raised.value)
+
+
+def test_local_work_can_start_without_the_keys(make_settings: Callable[..., Settings]) -> None:
+    assert make_settings(env="local").cipher() is None
+    assert production(make_settings).cipher() is not None
+
+
+def test_only_one_of_the_two_keys_is_an_error(make_settings: Callable[..., Settings]) -> None:
+    with pytest.raises(ValidationError, match="PL_HASH_KEY"):
+        make_settings(env="local", data_keys=f"1:{'ab' * 32}")

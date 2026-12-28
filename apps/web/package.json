@@ -17,8 +17,7 @@
     "team:domain": "node scripts/team-domain.mjs",
     "test": "jest",
     "test:design": "playwright test -c playwright.design.config.ts",
-    "test:e2e": "npm run test:design && playwright test",
-    "sync-stripe": "node sync-stripe.js"
+    "test:e2e": "npm run test:design && playwright test"
   },
   "dependencies": {
     "@boxyhq/react-ui": "3.6.0",
@@ -55,7 +54,6 @@
     "react-hot-toast": "2.6.0",
     "react-i18next": "15.5.3",
     "redis": "4.7.1",
-    "stripe": "17.7.0",
     "swr": "2.4.1",
     "tailwindcss": "3.4.17",
     "typescript": "5.9.3",

@@ -1,10 +1,8 @@
 import asyncio
-from collections.abc import Callable
 from typing import Any
 
 import pytest
-from alembic import command
-from conftest import DatabaseUrls, alembic_config, run_as, scalars
+from conftest import DatabaseUrls, run_as, scalars
 from sqlalchemy import Executable, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncResult
@@ -209,14 +207,6 @@ async def test_the_check_refuses_a_session_without_staff_rights(database: Databa
         for after in (0, 1):
             with pytest.raises(PermissionError):
                 await verify_chain(session, after)
-
-
-@pytest.fixture
-def own_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls:
-    """A database that a test can change. The other tests do not see it."""
-    urls = make_database()
-    command.upgrade(alembic_config(urls.owner), "head")
-    return urls
 
 
 @pytest.mark.parametrize("visible", ["id < 3", "false"])

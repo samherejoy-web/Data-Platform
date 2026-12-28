@@ -14,13 +14,28 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from prooflead import audit_routes
 from prooflead.auth import TokenMiddleware
+from prooflead.bounces import routes as bounces
 from prooflead.brand import routes as brand
 from prooflead.config import Settings, load_public_key
+from prooflead.control import public as opt_out
+from prooflead.control import routes as control
+from prooflead.credits import routes as credits
 from prooflead.db import Database
+from prooflead.delivery import routes as delivery
 from prooflead.errors import add_error_handlers
+from prooflead.exports import routes as exports
 from prooflead.fields import routes as fields
+from prooflead.imports import routes as imports
 from prooflead.logging import RequestMiddleware, configure_logging
+from prooflead.panel import routes as panel
+from prooflead.payments import routes as payments
+from prooflead.payments.providers import Providers
+from prooflead.plans import routes as plans
 from prooflead.rates import routes as rates
+from prooflead.search import routes as search
+from prooflead.search.client import SearchClient
+from prooflead.search.sentence import Model
+from prooflead.search.service import Snapshots
 from prooflead.storage import S3Storage
 from prooflead.views import routes as views
 
@@ -59,23 +74,44 @@ async def _probe(dependency: str, check: Awaitable[None]) -> str:
     return "up"
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(
+    settings: Settings, payment_transport: httpx2.AsyncBaseTransport | None = None
+) -> FastAPI:
     configure_logging()
     # The health check opens a new connection each time. Requests use a pool.
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     database = Database(settings.database_url)
     storage = S3Storage(settings)
+    client = None
+    if settings.opensearch_url:
+        client = SearchClient(settings.opensearch_url, settings.opensearch_prefix, timeout=7)
+
+    model_key = settings.model_key.get_secret_value()
+    model_http = httpx2.AsyncClient(trust_env=False) if model_key else None
+
+    providers = Providers(settings, payment_transport)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
+        if client is not None:
+            await client.close()
+        if model_http is not None:
+            await model_http.aclose()
+        await providers.close()
         await engine.dispose()
         await database.dispose()
 
-    # No public API documents: only health and brand routes can work without a token.
+    # No public API documents: only health, brand and webhook routes work without a token.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.database = database
     app.state.storage = storage
+    app.state.cipher = settings.cipher()
+    app.state.search = client
+    app.state.snapshots = Snapshots(client) if client else None
+    app.state.model_http = model_http
+    app.state.providers = providers
+    app.state.model = Model(settings.model_url, model_key, settings.model_name)
     # The last middleware runs first. So each refusal gets a request ID and a log line.
     app.add_middleware(TokenMiddleware, key=load_public_key(settings.token_public_key))
     app.add_middleware(RequestMiddleware)
@@ -85,7 +121,18 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(brand.admin_router)
     app.include_router(fields.router)
     app.include_router(rates.router)
+    app.include_router(plans.router)
+    app.include_router(credits.router)
+    app.include_router(delivery.router)
+    app.include_router(control.router)
+    app.include_router(opt_out.router)
+    app.include_router(exports.router)
+    app.include_router(payments.router)
+    app.include_router(bounces.router)
+    app.include_router(imports.router)
+    app.include_router(search.router)
     app.include_router(audit_routes.router)
+    app.include_router(panel.router)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

@@ -3,6 +3,12 @@ import { type ChainPart, checkChain } from '@/lib/admin/chain';
 import { changesOf, dayRange, showTime } from '@/lib/admin/format';
 import { move } from '@/lib/admin/order';
 import {
+  catalogOf,
+  changesOfCatalogs,
+  formOfCatalog,
+  newItem,
+} from '@/lib/admin/plans';
+import {
   cardOf,
   changesOfCards,
   formOf,
@@ -10,14 +16,30 @@ import {
   stateOfVersions,
 } from '@/lib/admin/rates';
 import { RequestError } from '@/lib/admin/request';
+import { showMoney } from '@/lib/money/api';
 
 describe('the navigation', () => {
   it.each([
-    ['superadmin', ['Overview', 'Fields', 'Rates', 'Brand', 'Audit']],
-    ['operations', ['Overview', 'Fields']],
-    ['finance', ['Overview', 'Rates']],
-    ['compliance', ['Overview', 'Audit']],
-    ['support', ['Overview']],
+    [
+      'superadmin',
+      [
+        'Overview',
+        'Fields',
+        'Imports',
+        'Customers',
+        'Suppression',
+        'Markets',
+        'Jobs',
+        'Plans',
+        'Rates',
+        'Brand',
+        'Audit',
+      ],
+    ],
+    ['operations', ['Overview', 'Fields', 'Imports', 'Jobs']],
+    ['finance', ['Overview', 'Customers', 'Plans', 'Rates']],
+    ['compliance', ['Overview', 'Suppression', 'Markets', 'Audit']],
+    ['support', ['Overview', 'Customers', 'Suppression', 'Markets']],
   ] as const)('of %s has only its own pages', (role, labels) => {
     expect(areasOf(role).map(({ label }) => label)).toEqual([
       ...labels,
@@ -306,4 +328,69 @@ describe('the rates', () => {
       expect(plan.next?.id).toBe(1);
     });
   });
+});
+
+describe('the plans', () => {
+  const plan = (key: string, usd: number) => ({
+    key,
+    name: key,
+    monthly_credits: 100,
+    month: { inr: usd * 80, usd },
+    year: { inr: usd * 800, usd: usd * 10 },
+    for_sale: true,
+  });
+  const pack = {
+    key: 'small',
+    name: 'Small',
+    credits: 500,
+    price: { inr: 99_950, usd: 1999 },
+  };
+  const catalog = {
+    plans: [plan('free', 0), plan('pro', 4950)],
+    packs: [pack],
+  };
+
+  it('stay the same through the form', () => {
+    const { catalog: same, errors } = catalogOf(formOfCatalog(catalog));
+    expect(errors).toEqual({});
+    expect(same).toEqual(catalog);
+    expect(changesOfCatalogs(catalog, same)).toEqual([]);
+  });
+
+  it('refuse wrong numbers, keys and prices', () => {
+    const form = formOfCatalog(catalog);
+    const [free, pro] = form.plans;
+    free.monthUsd = '1';
+    pro.monthUsd = '49.999';
+    pro.yearUsd = '0';
+    pro.credits = '1.5';
+    const twin = { ...newItem(), key: 'pro', name: ' ' };
+    const { errors } = catalogOf({ plans: [free, pro, twin], packs: [] });
+    expect(Object.keys(errors)).toEqual(
+      expect.arrayContaining([
+        `${free.id}.monthUsd`,
+        `${pro.id}.monthUsd`,
+        `${pro.id}.yearUsd`,
+        `${pro.id}.credits`,
+        `${twin.id}.key`,
+        `${twin.id}.name`,
+      ])
+    );
+  });
+
+  it('show each change before the save', () => {
+    const next = {
+      plans: [catalog.plans[0], plan('pro', 5950)],
+      packs: [],
+    };
+    const text = changesOfCatalogs(catalog, next).join('\n');
+    expect(text).toContain('plan pro, price for a month');
+    expect(text).toContain('Removed pack small');
+  });
+});
+
+it('shows the smallest unit of a currency as an amount', () => {
+  expect(showMoney(4900, 'usd')).toBe('$49');
+  expect(showMoney(1999, 'usd')).toBe('$19.99');
+  expect(showMoney(99_950, 'inr')).toBe('₹999.50');
 });

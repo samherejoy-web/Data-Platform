@@ -8,6 +8,8 @@ import { mintCoreToken } from './token';
 
 // The proxy must answer in less than 10 seconds.
 const TIMEOUT_MS = 8000;
+// A large file goes on in parts, and a slow line needs more time.
+const FILE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
 
 export class CoreError extends ApiError {
@@ -29,7 +31,12 @@ export type Caller = {
   role: Role | null;
   staff: StaffRole | null;
   mfa: boolean;
+  // True for staff who look at the pages of a team that is not theirs.
+  view?: boolean;
 };
+
+// The core service has the same list. It also needs an open view of this person and this team.
+const VIEW_ROLES: StaffRole[] = ['superadmin', 'support'];
 
 // `fetch` reads the path in the same way, so ".." cannot change the result after this check.
 const isAdminPath = (path: string) =>
@@ -64,7 +71,22 @@ export const authorizeCore = async (
     select: { role: true },
   });
   if (!member) {
-    throw new CoreError(403, 'forbidden', 'You are not in this team.');
+    const staff = await findStaff(prisma, session.id);
+    if (
+      staff?.secondFactor !== 'active' ||
+      !VIEW_ROLES.includes(staff.role) ||
+      isAdminPath(path)
+    )
+      throw new CoreError(403, 'forbidden', 'You are not in this team.');
+    // The token has the role of the owner, so all pages show. It has no staff rights.
+    return {
+      userId,
+      accountId,
+      role: 'OWNER',
+      staff: null,
+      mfa: true,
+      view: true,
+    };
   }
   const rights = await staffRights(session.id, path);
   return { userId, accountId, role: member.role, ...rights };
@@ -89,16 +111,13 @@ const readAnswer = async (response: Response) => {
   return Buffer.concat(chunks);
 };
 
-// Calls the core service for this caller. The body is complete when this returns.
-export const callCore = async (
-  caller: Caller,
+const request = async <T>(
   path: string,
-  init: RequestInit = {}
-): Promise<{ response: Response; body: Buffer }> => {
-  const headers = new Headers(init.headers);
-  headers.delete('x-account-id');
-  const token = await mintCoreToken(caller);
-  headers.set('authorization', `Bearer ${token}`);
+  headers: Headers,
+  init: RequestInit,
+  timeout: number,
+  read: (response: Response) => Promise<T>
+): Promise<T> => {
   try {
     const response = await fetch(`${process.env.PL_CORE_URL}${path}`, {
       ...init,
@@ -106,9 +125,9 @@ export const callCore = async (
       cache: 'no-store',
       // A redirect could send the token to a different server.
       redirect: 'error',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
-    return { response, body: await readAnswer(response) };
+    return await read(response);
   } catch (error) {
     if (error instanceof CoreError) throw error;
     throw new CoreError(
@@ -118,6 +137,85 @@ export const callCore = async (
     );
   }
 };
+
+// The body is complete when this returns.
+const send = (path: string, headers: Headers, init: RequestInit) =>
+  request(path, headers, init, TIMEOUT_MS, async (response) => ({
+    response,
+    body: await readAnswer(response),
+  }));
+
+const callerHeaders = async (caller: Caller, first?: HeadersInit) => {
+  const headers = new Headers(first);
+  headers.delete('x-account-id');
+  headers.set('authorization', `Bearer ${await mintCoreToken(caller)}`);
+  return headers;
+};
+
+// Calls the core service for this caller.
+export const callCore = async (
+  caller: Caller,
+  path: string,
+  init: RequestInit = {}
+) => {
+  return send(path, await callerHeaders(caller, init.headers), init);
+};
+
+// Gives a file. The body is a stream, so its size has no limit here.
+export const callFile = async (caller: Caller, path: string) =>
+  request(
+    path,
+    await callerHeaders(caller),
+    { method: 'GET' },
+    FILE_TIMEOUT_MS,
+    async (response) => response
+  );
+
+// The core service does not know the users and the accounts, so it cannot refuse a wrong ID.
+const ACCOUNT_PATH = /^\/v1\/admin\/accounts\/([^/]+)/;
+const LIMIT_PATH = /^\/v1\/credits\/limits\/([^/]+)/;
+
+const decoded = (pathname: string) => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    throw new CoreError(400, 'bad_path', 'This address is not valid.');
+  }
+};
+
+export const checkTarget = async (
+  { accountId, staff }: Caller,
+  path: string
+) => {
+  // The core service decodes the path, so "%61ccounts" is also "accounts" there.
+  const pathname = decoded(new URL(path, 'http://core').pathname);
+  const account = ACCOUNT_PATH.exec(pathname)?.[1];
+  const user = LIMIT_PATH.exec(pathname)?.[1];
+  let known = true;
+  // For all other persons, the core service refuses the request.
+  if (account && staff)
+    known = !!(await prisma.team.findUnique({
+      where: { id: account },
+      select: { id: true },
+    }));
+  if (user && accountId)
+    known = !!(await prisma.teamMember.findUnique({
+      where: {
+        teamId_userId: { teamId: accountId, userId: user },
+      },
+      select: { id: true },
+    }));
+  if (!known)
+    throw new CoreError(
+      404,
+      'not_found',
+      account ? 'This team does not exist.' : 'This person is not in the team.'
+    );
+};
+
+// Sends a signed event of a payment provider. It has no token, because it is for no user.
+export const callWebhook = (path: string, headers: Headers, body?: Buffer) =>
+  send(path, headers, { method: 'POST', body: body as BodyInit | undefined });
 
 // For server code. The account comes from the header x-account-id of `init`, or of `req`.
 export const coreFetch = async <T>(

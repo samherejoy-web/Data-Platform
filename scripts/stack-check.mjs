@@ -1,4 +1,7 @@
 // Usage: node stack-check.mjs [WEB_URL] [MAIL_URL]. Signs up, confirms, signs in and calls the core service.
+// With STAFF_COMMAND, it also gives the new person a staff role, and imports, finds and undoes a file.
+import { execSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 const web = process.argv[2] ?? 'http://localhost:3000';
 const mail = process.argv[3] ?? 'http://127.0.0.1:18025';
 let failed = 0;
@@ -38,4 +41,69 @@ r = await call('/api/core/v1/admin/fields', { headers: { 'x-account-id': team?.i
 for (const page of ['', '/fields', '/audit']) { r = await call(`/admin${page}`); check(`admin page ${page || '/'} hidden`, r.status === 404, r.status); }
 r = await call('/api/brand'); check('brand from the core service', r.json?.data?.product_name === 'ProofLead', r.text);
 r = await call(`/teams/${team?.slug}/settings`); check('team page', r.status === 200, r.status);
+
+// Codes of an authenticator app: RFC 6238 with SHA-1, 6 digits and 30 seconds.
+const codeOf = (key) => {
+  const bits = [...key].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const secret = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const digest = createHmac('sha1', secret).update(counter).digest();
+  return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
+};
+const importFile = async () => {
+  execSync(`${process.env.STAFF_COMMAND} ${email} operations`, { stdio: ['ignore', 'ignore', 'inherit'] });
+  cookie = '';
+  r = await call('/api/auth/login', { method: 'POST', body: { email, password } });
+  cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  r = await call('/api/staff/second-factor/start', { method: 'POST', body: { password } });
+  const key = r.json?.data?.secret;
+  check('second factor starts', !!key, r.status);
+  if (!key) return;
+  r = await call('/api/staff/second-factor/confirm', { method: 'POST', body: { code: codeOf(key) } });
+  check('second factor confirmed', r.status === 200, `${r.status} ${r.text}`);
+  // The confirmation can change the session.
+  const changed = r.headers.getSetCookie().map((c) => c.split(';')[0]); if (changed.length) cookie = changed.join('; ');
+  const imports = '/api/core/v1/admin/imports';
+  const text = `First Name,Last Name,Company,Email,Country\nAsha,Rao,Acme,asha-${id}@acme.example,India\nRavi,Shah,Acme,ravi-${id}@acme.example,India\nAsha,Rao,Acme,asha-${id}@acme.example,India\n`;
+  r = await call(imports, { method: 'POST', body: { filename: 'check.csv', size_bytes: text.length, source_name: 'Check' } });
+  const batch = `${imports}/${r.json?.id}`;
+  check('import made', r.status === 201, `${r.status} ${r.text}`);
+  const part = await fetch(`${web}${batch}/parts/1`, { method: 'PUT', body: text, headers: { origin: web, cookie, 'content-type': 'application/octet-stream' } });
+  check('import part', part.status === 204, part.status);
+  r = await call(`${batch}/complete`, { method: 'POST' });
+  const until = async (...states) => {
+    for (let i = 0; i < 60; i++) { r = await call(batch); if (states.includes(r.json?.status)) break; await new Promise((d) => setTimeout(d, 500)); }
+    return r.json;
+  };
+  const step = (path, more = {}) => call(`${batch}/${path}`, { method: 'POST', body: { version: r.json.version, ...more } });
+  let now = await until('mapping', 'failed');
+  check('the worker reads the file', now?.status === 'mapping' && now.columns.length === 5, r.text.slice(0, 200));
+  const keys = ['first_name', 'last_name', 'company_name', 'primary_email', 'country'];
+  r = await call(`${batch}/mapping`, { method: 'PUT', body: { version: now.version, mapping: keys.map((key, position) => ({ position, action: 'map', key })) } });
+  check('mapping without problems', r.status === 200 && !Object.keys(r.json.problems).length, r.text.slice(0, 200));
+  await step('dry-run'); await until('ready', 'failed');
+  await step('start'); now = await until('done', 'failed');
+  check('import counts', now?.status === 'done' && now.counts.created === 2 && now.counts.merged === 1, JSON.stringify(now?.counts));
+  // The worker copies the records to the search. An undo removes them there too.
+  const found = async (wanted) => {
+    const filters = { all: [{ field: 'import_batch', op: 'is', values: [r.json?.id ?? now.id] }] };
+    let answer;
+    for (let i = 0; i < 60; i++) {
+      answer = await call('/api/core/v1/search/person', { method: 'POST', headers: { 'x-account-id': team.id }, body: { filters, columns: ['full_name', 'primary_email'] } });
+      if (answer.json?.total === wanted) break; await new Promise((d) => setTimeout(d, 1000));
+    }
+    return answer;
+  };
+  // With closed markets, no customer can find a person. The worker first gets time for the copy.
+  const open = process.env.MARKETS !== 'closed';
+  if (!open) await new Promise((d) => setTimeout(d, 15000));
+  let search = await found(open ? 2 : 0);
+  check(open ? 'the search finds the records' : 'the search hides the closed markets', search.status === 200 && search.json?.rows?.length === (open ? 2 : 0), `${search.status} ${search.text.slice(0, 200)}`);
+  check('the search hides the emails', search.status === 200 && !search.text.includes(id), 'an email is visible');
+  await step('undo', { reason: 'The check is complete' }); now = await until('undone', 'failed');
+  check('import undone', now?.status === 'undone', now?.status);
+  search = await found(0);
+  check('the search does not find them after the undo', search.json?.total === 0, search.text.slice(0, 200));
+};
+if (process.env.STAFF_COMMAND) await importFile();
 process.exit(failed ? 1 : 0);

@@ -22,7 +22,7 @@ export const Checkbox = forwardRef<HTMLInputElement, ToggleProps>(
       <input
         ref={ref}
         type="checkbox"
-        className={cn('size-4 shrink-0 accent-act', className)}
+        className={cn('size-4 shrink-0 align-middle accent-act', className)}
         {...props}
       />
     </Row>

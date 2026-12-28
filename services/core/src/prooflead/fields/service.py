@@ -27,6 +27,7 @@ from prooflead.fields.models import (
     FieldUpdate,
     Storage,
 )
+from prooflead.plans.service import active_catalog
 
 FIELD_LIMIT = 500
 FILTERABLE_LIMIT = 200
@@ -47,6 +48,13 @@ def _check_contact(field_type: str, filterable: bool, sortable: bool) -> None:
     fields = {name: message for name, on in switches.items() if on}
     if fields:
         raise _invalid(fields)
+
+
+async def _check_plan(session: AsyncSession, plan: str | None) -> None:
+    # A field with an unknown plan would be hidden from all accounts.
+    plans = (await active_catalog(session)).plans
+    if plan is not None and plan not in [item.key for item in plans]:
+        raise _invalid({"min_plan": "This plan does not exist."})
 
 
 def _snapshot(field: FieldDef) -> dict[str, Any]:
@@ -71,6 +79,7 @@ class FieldService:
 
     async def create(self, data: FieldCreate) -> FieldDef:
         _check_contact(data.type, data.filterable, data.sortable)
+        await _check_plan(self._session, data.min_plan)
         await self._session.execute(LOCK)
         taken = await self._session.scalar(select(FieldDef.id).where(FieldDef.key == data.key))
         if taken:
@@ -109,6 +118,7 @@ class FieldService:
         changes = {name: value for name, value in changes.items() if value != getattr(field, name)}
         if not changes:
             return field
+        await _check_plan(self._session, changes.get("min_plan"))
         before = _snapshot(field)
         if changes.get("filterable"):
             await self._check_filterable_limit()

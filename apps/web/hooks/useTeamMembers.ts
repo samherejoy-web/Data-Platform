@@ -13,8 +13,9 @@ const useTeamMembers = (slug: string) => {
     fetcher
   );
 
-  // Ends when the new list is here.
-  const mutateTeamMembers = () => mutate(url);
+  // Ends when the new list is here. The own role can also be new.
+  const mutateTeamMembers = () =>
+    Promise.all([mutate(url), mutate(`/api/teams/${slug}/permissions`)]);
 
   return {
     isLoading,

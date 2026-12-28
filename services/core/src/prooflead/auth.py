@@ -5,6 +5,7 @@ So a route is closed by default, and the service does not read a body without a 
 Every failed check gives the same 401 answer. The code does not log the cause or the token.
 """
 
+import re
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any, Self
 
@@ -12,6 +13,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette._utils import get_route_path  # The router uses this function.
 from starlette.datastructures import Headers
@@ -24,8 +26,25 @@ ISSUER = "prooflead-web"
 AUDIENCE = "prooflead-core"
 MAX_LIFETIME_SECONDS = 60
 CLOCK_TOLERANCE_SECONDS = 5
-# These paths, and all paths below them, need no token.
-OPEN_PATHS = ("/health", "/v1/brand/public")
+# These paths, and all paths below them, need no token. A webhook has a signature of its provider.
+OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks")
+
+# All that a staff member can do in the view as a customer. A new route is closed for it. The
+# list has no route that gives a contact value or a file, spends credits, or changes something.
+_ENTITY = "(person|company)"
+_ONE = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+VIEW_READS = (
+    ("GET", re.compile(r"/v1/(fields|rates|plans|payments|views|suppression)")),
+    ("GET", re.compile(r"/v1/credits(/ledger|/limits)?")),
+    ("GET", re.compile(rf"/v1/exports(/{_ONE}(/receipt(/rows)?)?)?")),
+    ("GET", re.compile(rf"/v1/bounces/{_ONE}")),
+    ("GET", re.compile(rf"/v1/search/{_ENTITY}/fields")),
+    ("POST", re.compile(rf"/v1/search/{_ENTITY}(/total|/counts)?")),
+)
+_OPEN_VIEW = text(
+    "SELECT EXISTS (SELECT FROM core.view_sessions WHERE user_id = :user AND account_id = :account"
+    " AND ended_at IS NULL AND ends_at > now())"
+)
 
 # Visible ASCII only. PostgreSQL refuses some other characters.
 _Id = Annotated[str, StringConstraints(pattern=r"^[!-~]{1,200}$")]
@@ -41,6 +60,10 @@ class _Claims(BaseModel):
     iat: _Time
     exp: _Time
     mfa: bool
+    # True only if the web app knows that no other active superadmin exists.
+    sole: bool = False
+    # A staff member looks at the screens of the account `acc`.
+    view: bool = False
     acc: _Id | None = None
     # A JSON string is never an enum instance, so these two fields are not strict.
     role: Annotated[Role, Field(strict=False)] | None = None
@@ -52,6 +75,8 @@ class _Claims(BaseModel):
             raise ValueError("an account and a role go together")
         if self.exp - self.iat > MAX_LIFETIME_SECONDS:
             raise ValueError("the lifetime is too long")
+        if self.view and (self.acc is None or self.staff is not None or not self.mfa):
+            raise ValueError("a view has an account and two-factor login, and no staff rights")
         return self
 
 
@@ -83,12 +108,29 @@ def _authenticate(scope: Scope, key: Ed25519PublicKey | None) -> AccessContext |
     except Exception:
         # A bad token can also cause errors that are not from PyJWT. All of them refuse access.
         return None
-    return AccessContext(claims.sub, claims.acc, claims.role, claims.staff, claims.mfa)
+    return AccessContext(
+        claims.sub, claims.acc, claims.role, claims.staff, claims.mfa, claims.sole, claims.view
+    )
 
 
 def _is_open(path: str) -> bool:
     # A full segment must match. "/healthz" is not below "/health".
     return any(path == item or path.startswith(f"{item}/") for item in OPEN_PATHS)
+
+
+async def _view_fault(scope: Scope, ctx: AccessContext) -> ApiError | None:
+    """Why this request cannot go on in the view as a customer."""
+    method, path = scope.get("method"), get_route_path(scope)
+    if not any(method == name and pattern.fullmatch(path) for name, pattern in VIEW_READS):
+        return ApiError(403, "view_only", "You can only look at the pages of this customer.")
+    database: Database = scope["app"].state.database
+    # Read it for each request, so the end of a view works at once.
+    rights = AccessContext(ctx.user_id, None, None, StaffRole.support, True)
+    async with database.session(rights) as session:
+        values = {"user": ctx.user_id, "account": ctx.account_id}
+        if await session.scalar(_OPEN_VIEW, values):
+            return None
+    return ApiError(403, "view_ended", "The view of this customer has ended.")
 
 
 class TokenMiddleware:
@@ -111,6 +153,9 @@ class TokenMiddleware:
             error = _unauthorized()
             response = error_response(error.status, error.code, error.message)
             await response(scope, receive, send)
+            return
+        if ctx.view and (fault := await _view_fault(scope, ctx)) is not None:
+            await error_response(fault.status, fault.code, fault.message)(scope, receive, send)
             return
         scope.setdefault("state", {})["access"] = ctx
         await self.app(scope, receive, send)

@@ -19,22 +19,25 @@ const load = async (settings: Record<string, string> = {}) => {
   };
 };
 
-it.each(['/auth/login', '/auth/reset-password/x', '/invitations/x', '/api/x'])(
-  'sends the security headers on %s',
-  async (path) => {
-    const site = await load();
-    const { headers } = await site.get(path);
-    site.restore();
-    const policy = headers.get('content-security-policy');
-    expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).not.toContain('unsafe-eval');
-    expect(policy).not.toContain('google');
-    expect(policy).not.toContain('gstatic');
-    expect(headers.get('referrer-policy')).toBe(
-      'strict-origin-when-cross-origin'
-    );
-  }
-);
+it.each([
+  '/auth/login',
+  '/auth/reset-password/x',
+  '/invitations/x',
+  '/api/x',
+  '/opt-out',
+])('sends the security headers on %s', async (path) => {
+  const site = await load();
+  const { headers } = await site.get(path);
+  site.restore();
+  const policy = headers.get('content-security-policy');
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(policy).not.toContain('unsafe-eval');
+  expect(policy).not.toContain('google');
+  expect(policy).not.toContain('gstatic');
+  expect(headers.get('referrer-policy')).toBe(
+    'strict-origin-when-cross-origin'
+  );
+});
 
 it('permits only the script files of our own server', async () => {
   const site = await load();
@@ -44,6 +47,30 @@ it('permits only the script files of our own server', async () => {
   expect(policy).toContain("script-src 'self';");
   expect(policy).toContain("object-src 'none'");
   expect(policy).toContain("base-uri 'none'");
+});
+
+it('permits the hosts of Razorpay only on the pay page', async () => {
+  const site = await load();
+  // These pages need a session.
+  const session = jest
+    .spyOn(global, 'fetch')
+    .mockImplementation(async () => Response.json({ user: { id: 'a' } }));
+  const pay = (await site.get('/teams/a/pay')).headers;
+  const other = ['/teams/a/billing', '/teams/a/pay/x', '/pay'].map(
+    async (path) => (await site.get(path)).headers
+  );
+  const others = await Promise.all(other);
+  session.mockRestore();
+  site.restore();
+  expect(pay.get('content-security-policy')).toContain(
+    'https://checkout.razorpay.com'
+  );
+  expect(pay.get('cross-origin-embedder-policy')).toBe('unsafe-none');
+  for (const headers of others) {
+    expect(headers.get('content-security-policy')).toContain('script-src');
+    expect(headers.get('content-security-policy')).not.toContain('razorpay');
+    expect(headers.get('cross-origin-embedder-policy')).not.toBe('unsafe-none');
+  }
 });
 
 it('permits the Google hosts only with reCAPTCHA', async () => {

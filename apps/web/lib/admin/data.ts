@@ -1,10 +1,17 @@
 import useSWR, { mutate } from 'swr';
 import { type RequestError, core, staffData } from './request';
 
-/** Data of the core service. `path` is the part after /v1/admin. With null, there is no request. */
-export const useCore = <T>(path: string | null) =>
+/**
+ * Data of the core service. `path` is the part after /v1/admin. With null, there is no request.
+ * `every` gives the time in ms until the next request. With 0, there is none.
+ */
+export const useCore = <T>(
+  path: string | null,
+  every: (data?: T) => number = () => 0
+) =>
   useSWR<T, RequestError>(path, (url: string) => core<T>(url), {
     keepPreviousData: true,
+    refreshInterval: every,
   });
 
 /** Data of a staff route of the web app. */

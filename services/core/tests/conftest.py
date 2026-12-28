@@ -165,7 +165,7 @@ def alembic_config(owner_url: str) -> Config:
 
 
 @pytest.fixture(scope="session")
-def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
+def make_database() -> Iterator[Callable[..., DatabaseUrls]]:
     """Makes empty databases for the tests, and drops them after the run."""
     servers = [
         make_url(_server_url(name))
@@ -178,13 +178,15 @@ def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
     maintenance = servers[2].render_as_string(hide_password=False)
     names: list[str] = []
 
-    def make() -> DatabaseUrls:
+    def make(template: str = "template1") -> DatabaseUrls:
         name = f"prooflead_test_{uuid.uuid4().hex[:12]}"
         asyncio.run(
             run_as(
                 maintenance,
-                f"CREATE DATABASE {name}",
+                f"CREATE DATABASE {name} TEMPLATE {template}",
                 f"GRANT CREATE ON DATABASE {name} TO pl_owner",
+                # The run drops this database at the end, so a commit does not wait for the disk.
+                f"ALTER DATABASE {name} SET synchronous_commit = off",
             )
         )
         names.append(name)
@@ -198,10 +200,26 @@ def make_database() -> Iterator[Callable[[], DatabaseUrls]]:
 
 
 @pytest.fixture(scope="session")
-def migrated_database(make_database: Callable[[], DatabaseUrls]) -> DatabaseUrls:
+def migrated_database(
+    make_database: Callable[..., DatabaseUrls], migrated_template: str
+) -> DatabaseUrls:
+    return make_database(migrated_template)
+
+
+@pytest.fixture(scope="session")
+def migrated_template(make_database: Callable[..., DatabaseUrls]) -> str:
+    """The name of a migrated database that no test opens. A copy is faster than the migrations."""
     urls = make_database()
     command.upgrade(alembic_config(urls.owner), "head")
-    return urls
+    return str(make_url(urls.owner).database)
+
+
+@pytest.fixture
+def own_database(
+    make_database: Callable[..., DatabaseUrls], migrated_template: str
+) -> DatabaseUrls:
+    """A database that a test can change. The other tests do not see it."""
+    return make_database(migrated_template)
 
 
 async def remove_test_rows(urls: DatabaseUrls) -> None:
@@ -209,10 +227,35 @@ async def remove_test_rows(urls: DatabaseUrls) -> None:
     await run_as(
         urls.superuser,
         "SET session_replication_role = replica",  # The triggers that refuse changes stay off.
-        "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs",
+        "TRUNCATE core.account_settings, core.saved_views, core.audit_log, core.field_defs,"
+        " core.credit_ledger, core.credit_lots, core.credit_holds, core.credit_limits,"
+        " core.credit_changes, core.deliveries, core.delivery_companies, core.reveals,"
+        " core.exports, core.export_rows,"
+        " core.billing_accounts, core.payment_orders, core.payments,"
+        " core.payment_lots, core.payment_links, core.payment_reversals, core.payment_events,"
+        " core.provider_plans, core.bounce_items, core.bounce_reports,"
+        " core.email_checks, core.suppressions, core.suppression_reversals,"
+        " core.account_suppressions, core.opt_outs",
+        "DELETE FROM core.plan_versions WHERE created_by <> 'system'",
         "DELETE FROM core.rate_versions WHERE created_by <> 'system'",
+        "DELETE FROM core.gate_versions WHERE created_by <> 'system'",
         "DELETE FROM core.brand_versions WHERE version <> 1",
         "UPDATE core.brand_versions SET status = 'published'",
+    )
+
+
+async def clear_records(urls: DatabaseUrls) -> None:
+    """Empties the tables of the records. Only the tests that use them need this.
+
+    These tables have many partitions, so TRUNCATE is slow. A DELETE of few rows is fast.
+    """
+    await run_as(
+        urls.superuser,
+        "DELETE FROM core.company_closure",
+        "DELETE FROM core.record_keys",
+        "DELETE FROM core.record_hashes",
+        "DELETE FROM core.people",
+        "DELETE FROM core.companies",
     )
 
 
@@ -258,3 +301,8 @@ def bucket() -> Iterator[dict[str, str]]:
     for page in store.list():
         store.delete([item["path"] for item in page])
     change_bucket("DELETE")
+
+
+def search_url() -> str:
+    """The OpenSearch for the tests. Each test uses its own index names there."""
+    return os.environ.get("PL_TEST_OPENSEARCH_URL", "http://127.0.0.1:9200")

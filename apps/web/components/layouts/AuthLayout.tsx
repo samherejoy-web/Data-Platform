@@ -1,5 +1,6 @@
 import cn from 'classnames';
 import { useTranslation } from 'next-i18next';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import PageTitle from '../shared/PageTitle';
 import { BrandMark } from '../shell/AppShell';
@@ -38,6 +39,13 @@ export default function AuthLayout({
       )}
       {description && <p className="mt-1.5 text-mut">{t(description)}</p>}
       <div className={heading && 'mt-6'}>{children}</div>
+      {heading !== 'opt-out' && (
+        <footer className="mt-10 text-sm">
+          <Link href="/opt-out" className="ui-link">
+            {t('opt-out')}
+          </Link>
+        </footer>
+      )}
     </main>
   );
 }

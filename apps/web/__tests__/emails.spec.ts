@@ -1,5 +1,6 @@
 import { sendAccountExistsEmail } from '@/lib/email/sendAccountExistsEmail';
 import { sendMagicLink } from '@/lib/email/sendMagicLink';
+import { sendOptOutEmail } from '@/lib/email/sendOptOutEmail';
 import { sendPasswordResetEmail } from '@/lib/email/sendPasswordResetEmail';
 import { sendTeamInviteEmail } from '@/lib/email/sendTeamInviteEmail';
 import { sendConfirmation } from '@/lib/email/sendVerificationEmail';
@@ -56,6 +57,7 @@ const mails: [string, () => Promise<void>][] = [
       ),
   ],
   ['confirmation', () => sendConfirmation(user)],
+  ['opt-out', () => sendOptOutEmail(user.email, 'opt-out-token')],
 ];
 
 beforeEach(() => {

@@ -5,7 +5,9 @@ export class RequestError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly fields: Record<string, string> = {}
+    readonly fields: Record<string, string> = {},
+    /** The seconds to wait before the next request, or 0. */
+    readonly retryAfter = 0
   ) {
     super(message);
   }
@@ -13,7 +15,8 @@ export class RequestError extends Error {
 
 const FAILED = 'This did not work. Try again.';
 
-const send = async (url: string, init?: RequestInit) => {
+/** Sends a request and gives its answer. An error is always a RequestError. */
+export const send = async (url: string, init?: RequestInit) => {
   const response = await fetch(url, init).catch(() => {
     throw new RequestError(0, 'offline', FAILED);
   });
@@ -29,7 +32,9 @@ const send = async (url: string, init?: RequestInit) => {
   // The second factor or the login has ended. The page cannot do more.
   if (code === 'mfa_required') window.location.assign('/admin/security');
   if (response.status === 401) window.location.assign('/auth/login');
-  throw new RequestError(response.status, code, message, fields);
+  // The header can also have a date, and that gives 0.
+  const wait = Number(response.headers.get('retry-after')) || 0;
+  throw new RequestError(response.status, code, message, fields, wait);
 };
 
 const CORE = '/api/core/v1/admin';
@@ -54,6 +59,27 @@ export const uploadAsset = (file: File): Promise<{ key: string }> =>
     method: 'POST',
     headers: { 'content-type': 'application/octet-stream' },
     body: file,
+  });
+
+/** Sends one part of a file. The body is the part itself. */
+export const uploadPart = (
+  path: string,
+  part: Blob,
+  signal?: AbortSignal
+): Promise<undefined> =>
+  send(`${CORE}${path}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: part,
+    signal,
+  });
+
+/** Sends a part of a list. The body is text, and the core service does not store it. */
+export const sendLines = <T>(path: string, lines: string[]): Promise<T> =>
+  send(`${CORE}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: lines.join('\n'),
   });
 
 /** Calls a staff route of the web app. */

@@ -67,6 +67,8 @@ const visitorPages: [string, string, string][] = [
   ],
   ['sso', '/auth/sso', 'Sign in with SAML SSO'],
   ['magic-link', '/auth/magic-link', 'Welcome back'],
+  ['opt-out', '/opt-out', 'Remove my data'],
+  ['opt-out-button', '/opt-out?token=x', 'Remove my data'],
   ['not-found', '/auth/no-such-page', 'Page not found'],
 ];
 
@@ -383,59 +385,21 @@ test('the page for a new password asks for the name after two sign-ups', async (
   expect(blocked).toEqual([]);
 });
 
-test('the billing page is good', async ({ page }) => {
+// money.spec.ts tests this page with the core service. This group has no core service.
+test('the billing page is good when the core service does not answer', async ({
+  page,
+}) => {
   const blocked = watchPolicy(page);
-  const id = `billing-${stamp}`;
-  // With an id of a customer, the page does not call Stripe.
-  await prisma.team.update({ where: { slug }, data: { billingId: id } });
-  const price = {
-    billingScheme: 'per_unit',
-    currency: 'USD',
-    type: 'recurring',
-    created: new Date(),
-  };
-  await prisma.service.create({
-    data: {
-      id,
-      name: 'Growth',
-      description: 'For a growing team',
-      features: ['More searches'],
-      image: '',
-      created: new Date(),
-      Price: {
-        create: [
-          { ...price, id, amount: 49, metadata: { interval: 'month' } },
-          { ...price, amount: 490, metadata: { interval: 'year' } },
-        ],
-      },
-    },
-  });
-  await prisma.subscription.create({
-    data: {
-      id,
-      customerId: id,
-      priceId: id,
-      active: true,
-      startDate: new Date(),
-      endDate: new Date(Date.now() + 86_400_000),
-    },
-  });
-  await page.route('**/api/brand', (route) =>
-    route.fulfill({
-      json: { data: { support_email: 'help@prooflead.example' } },
-    })
-  );
   await signIn(page, people.owner);
   await page.goto(`/teams/${slug}/billing`);
-  await expect(page.getByRole('cell', { name: 'Growth' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '$490 / year' })).toBeVisible();
   await expect(
-    page.getByRole('link', { name: 'Contact Support' })
-  ).toHaveAttribute('href', 'mailto:help@prooflead.example');
-  await checkPage(page, 'billing');
+    page.getByText('The service is not available').first()
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Try again' }).first()
+  ).toBeVisible();
+  await checkPage(page, 'billing-no-core');
   expect(blocked).toEqual([]);
-  await prisma.subscription.delete({ where: { id } });
-  await prisma.service.delete({ where: { id } });
 });
 
 test('the dialog for a new API key is good', async ({ page }) => {

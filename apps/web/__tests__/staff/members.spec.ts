@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { decodeJwt } from 'jose';
+import { mintCoreToken } from '@/lib/core/token';
 import { prisma } from '@/lib/prisma';
 import { createTeam, createUser, sessionCookie } from '../core/support';
 import { handleEvents } from '@/lib/dsync-events';
@@ -138,6 +140,37 @@ it('needs a superadmin, a reason and one valid change', async () => {
   expect((await reset('nobody', { reason })).status).toBe(404);
   expect((await memberOf(id)).role).toBe('support');
   expect(await eventsOf(id)).toEqual([]);
+});
+
+describe('the claim `sole` of the core token', () => {
+  const soleOf = async (staff: 'superadmin' | 'finance' | null, mfa = true) =>
+    decodeJwt(
+      await mintCoreToken({
+        userId: boss.id,
+        accountId: null,
+        role: null,
+        staff,
+        mfa,
+      })
+    ).sole;
+
+  it('is true only for the one active superadmin', async () => {
+    expect(await soleOf('superadmin')).toBe(true);
+    expect(await soleOf('superadmin', false)).toBe(false);
+    expect(await soleOf('finance')).toBe(false);
+    expect(await soleOf(null)).toBe(false);
+  });
+
+  it('reads the count for each token', async () => {
+    // A person without a second factor counts, because this person can add one.
+    const { id } = await createStaff('superadmin');
+    expect(await soleOf('superadmin')).toBe(false);
+    await prisma.staffMember.update({
+      where: { userId: id },
+      data: { disabledAt: new Date() },
+    });
+    expect(await soleOf('superadmin')).toBe(true);
+  });
 });
 
 describe('the last active superadmin', () => {

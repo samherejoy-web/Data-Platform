@@ -151,10 +151,9 @@ async def test_every_account_table_has_forced_row_security(database: Database) -
 
 
 async def test_an_account_table_with_a_weak_policy_is_found(
-    make_database: Callable[[], DatabaseUrls],
+    own_database: DatabaseUrls,
 ) -> None:
-    urls = await asyncio.to_thread(make_database)
-    await asyncio.to_thread(command.upgrade, alembic_config(urls.owner), "head")
+    urls = own_database
     await run_as(
         urls.owner,
         "CREATE TABLE core.no_policy (account_id text)",
@@ -197,10 +196,9 @@ async def test_a_lost_connection_is_replaced(
 
 
 async def test_the_empty_database_keeps_only_the_first_rows(
-    make_database: Callable[[], DatabaseUrls],
+    own_database: DatabaseUrls,
 ) -> None:
-    urls = await asyncio.to_thread(make_database)
-    await asyncio.to_thread(command.upgrade, alembic_config(urls.owner), "head")
+    urls = own_database
     await run_as(
         urls.superuser,
         "INSERT INTO core.rate_versions (card, created_by, reason)"
@@ -222,8 +220,9 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
     urls = make_database()
     config = alembic_config(urls.owner)
     tables = text(
-        "SELECT tablename FROM pg_tables WHERE schemaname = 'core'"
-        " AND tablename <> 'alembic_version' ORDER BY tablename"
+        "SELECT relname FROM pg_class WHERE relnamespace = to_regnamespace('core')"
+        " AND relkind IN ('r', 'p') AND NOT relispartition"
+        " AND relname <> 'alembic_version' ORDER BY relname"
     )
 
     command.upgrade(config, "head")
@@ -233,9 +232,54 @@ def test_migrations_go_up_down_and_up(make_database: Callable[[], DatabaseUrls])
 
     assert asyncio.run(scalars(urls.superuser, tables)) == [
         "account_settings",
+        "account_suppressions",
         "audit_log",
+        "billing_accounts",
+        "bounce_items",
+        "bounce_reports",
         "brand_versions",
+        "check_service",
+        "companies",
+        "company_closure",
+        "credit_changes",
+        "credit_holds",
+        "credit_ledger",
+        "credit_limits",
+        "credit_lots",
+        "deliveries",
+        "delivery_companies",
+        "email_checks",
+        "export_rows",
+        "exports",
         "field_defs",
+        "gate_versions",
+        "import_batches",
+        "import_parts",
+        "import_rejects",
+        "import_templates",
+        "index_queue",
+        "jobs",
+        "mail_domains",
+        "mail_slots",
+        "opt_outs",
+        "payment_events",
+        "payment_links",
+        "payment_lots",
+        "payment_orders",
+        "payment_reversals",
+        "payments",
+        "people",
+        "plan_versions",
+        "provider_plans",
         "rate_versions",
+        "record_hashes",
+        "record_keys",
+        "record_merges",
+        "record_sources",
+        "reveals",
+        "review_pairs",
         "saved_views",
+        "suppression_reversals",
+        "suppressions",
+        "view_sessions",
     ]

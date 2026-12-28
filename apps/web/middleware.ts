@@ -19,22 +19,44 @@ const RECAPTCHA_HOSTS = usesRecaptcha
   ? ['https://www.google.com', 'https://www.gstatic.com']
   : [];
 
+// Only the pay page loads the checkout of Razorpay. A normal link keeps the policy of the first
+// page, so the browser must load the pay page as a new document.
+const PAY_PATH = /^\/teams\/[^/]+\/pay$/;
+const PAY_HOSTS = [
+  'https://checkout.razorpay.com',
+  'https://api.razorpay.com',
+  'https://cdn.razorpay.com',
+];
+const PAY_HEADERS = {
+  // The script of Razorpay does not have the header that this policy needs.
+  'Cross-Origin-Embedder-Policy': 'unsafe-none',
+  // A bank can open its own window.
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+};
+
 // Generate CSP
-const generateCSP = (): string => {
+const generateCSP = (pays: boolean): string => {
+  const payHosts = pays ? PAY_HOSTS : [];
   const policies = {
     'default-src': ["'self'"],
-    'img-src': ["'self'", 'data:'],
+    'img-src': ["'self'", 'data:', ...payHosts],
     // Next.js puts no inline script in these pages, so a nonce or a hash is not necessary.
     'script-src': [
       "'self'",
       // Only the development server of Next.js needs this.
       ...(process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []),
       ...RECAPTCHA_HOSTS,
+      ...payHosts,
     ],
     // The brand colours are in a style attribute. The messages and dialogs add a style element.
     'style-src': ["'self'", "'unsafe-inline'"],
-    'connect-src': ["'self'", ...RECAPTCHA_HOSTS],
-    'frame-src': ["'self'", ...RECAPTCHA_HOSTS],
+    'connect-src': [
+      "'self'",
+      ...RECAPTCHA_HOSTS,
+      ...payHosts,
+      ...(pays ? ['https://lumberjack.razorpay.com'] : []),
+    ],
+    'frame-src': ["'self'", ...RECAPTCHA_HOSTS, ...payHosts],
     'font-src': ["'self'"],
     'object-src': ["'none'"],
     'base-uri': ["'none'"],
@@ -57,6 +79,7 @@ const PUBLIC_PATHS = [
   '/invitations',
   '/.well-known',
   '/design-preview',
+  '/opt-out',
 ];
 
 const isBelow = (pathname: string, path: string) =>
@@ -96,7 +119,8 @@ export default async function middleware(req: NextRequest) {
   }
 
   const requestHeaders = new Headers(req.headers);
-  const csp = generateCSP();
+  const pays = PAY_PATH.test(pathname);
+  const csp = generateCSP(pays);
 
   requestHeaders.set('Content-Security-Policy', csp);
 
@@ -107,7 +131,10 @@ export default async function middleware(req: NextRequest) {
   if (env.securityHeadersEnabled) {
     // Set security headers
     response.headers.set('Content-Security-Policy', csp);
-    Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
+    Object.entries({
+      ...SECURITY_HEADERS,
+      ...(pays && PAY_HEADERS),
+    }).forEach(([key, value]) => {
       response.headers.set(key, value);
     });
   }

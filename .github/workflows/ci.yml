@@ -58,6 +58,12 @@ jobs:
             chrislusf/seaweedfs:4.59 server -dir=/data -s3 -s3.port=8333 -ip.bind=0.0.0.0 \
             -volume.max=200 -master.volumeSizeLimitMB=64
           timeout 60 sh -c 'until curl -fsS http://127.0.0.1:8333/healthz; do sleep 1; done'
+      - run: |
+          docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node \
+            -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true \
+            -e action.auto_create_index=false \
+            -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" opensearchproject/opensearch:3.10.1
+          timeout 120 sh -c 'until curl -fsS http://127.0.0.1:9200/_cluster/health; do sleep 1; done'
       - run: uv run --locked pytest -q
         working-directory: services/core
 
@@ -84,6 +90,21 @@ jobs:
       - run: cd apps/web && npx playwright install-deps chromium
       # The Compose file starts PostgreSQL, Valkey and the mail catcher, with new local secrets.
       - run: make test-web
+
+  connector-test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/connector
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: mvn --batch-mode --no-transfer-progress package
+      # The tests use the classes. This step makes sure that the one jar starts too.
+      - run: java -jar target/connector.jar --help
 
   # Builds the real images, and starts them with the production files.
   production-check:

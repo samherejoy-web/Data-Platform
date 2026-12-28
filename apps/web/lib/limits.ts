@@ -39,6 +39,11 @@ export const LIMITS = {
   },
   reset: { address: { max: 30, seconds: 15 * MINUTE } },
   confirm: { address: { max: 30, seconds: 15 * MINUTE } },
+  // The page for a person without an account who wants no data here.
+  optOut: {
+    address: { max: 30, seconds: HOUR },
+    account: { max: 5, seconds: HOUR },
+  },
   password: { account: { max: 10, seconds: 15 * MINUTE } },
   sso: {
     // No limit for the account. Else a stranger can use it up and block the person.
@@ -61,6 +66,7 @@ type LimitName =
   | 'magic'
   | 'reset'
   | 'confirm'
+  | 'optOut'
   | 'password'
   | 'sso'
   | 'invite'

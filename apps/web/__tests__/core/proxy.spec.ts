@@ -227,6 +227,58 @@ describe('staff rights', () => {
   });
 });
 
+describe('the view as a customer', () => {
+  const VIEWS = '/api/core/v1/views';
+  const ask = async (cookie: string, path = VIEWS) => {
+    seen = [];
+    return send(port, path, { headers: { cookie, 'x-account-id': teamB } });
+  };
+
+  it('gives a read-only token without staff rights', async () => {
+    for (const role of ['superadmin', 'support'] as const) {
+      const { id } = await createStaffWithFactor(role);
+      expect((await ask(await activeCookie(id))).status).toBe(200);
+      expect(tokenOf(seen[0])).toMatchObject({
+        sub: id,
+        acc: teamB,
+        role: 'owner',
+        staff: null,
+        mfa: true,
+        view: true,
+      });
+    }
+  });
+
+  it('is not for a different role, or without the second factor', async () => {
+    const finance = await createStaffWithFactor('finance');
+    const support = await createStaffWithFactor('support');
+    for (const cookie of [
+      await activeCookie(finance.id),
+      await sessionCookie(support.id),
+      await activeCookie(support.id, new Date(Date.now() - 1)),
+    ]) {
+      expect((await ask(cookie)).status).toBe(403);
+      expect(seen).toHaveLength(0);
+    }
+    // The staff paths need no account.
+    const good = await activeCookie(support.id);
+    expect((await ask(good, '/api/core/v1/admin/fields')).status).toBe(403);
+    await prisma.staffMember.update({
+      where: { userId: support.id },
+      data: { disabledAt: new Date() },
+    });
+    expect((await ask(good)).status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('does not replace the rights of a member', async () => {
+    const { id } = await createStaffWithFactor('support');
+    await addMember(teamB, id, Role.MEMBER);
+    expect((await ask(await activeCookie(id))).status).toBe(200);
+    expect(tokenOf(seen[0])).toMatchObject({ role: 'member', view: false });
+  });
+});
+
 it('refuses a request without a session before it reads the body', async () => {
   const status = await new Promise((resolve, reject) => {
     const request = http.request(
@@ -506,4 +558,80 @@ it('installs the path guard one time only', () => {
   } finally {
     http.Server.prototype.emit = emit;
   }
+});
+
+describe('the file of an export', () => {
+  const FILE = `/api/core/v1/exports/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}/file`;
+
+  it('can be larger than another answer', async () => {
+    const size = 6 * 1024 * 1024;
+    answer = (res) => {
+      res.setHeader('content-type', 'text/csv');
+      res.setHeader('content-disposition', 'attachment; filename="a.csv"');
+      res.end('x'.repeat(size));
+    };
+    const reply = await send(port, FILE, {
+      headers: { cookie, 'x-account-id': teamA },
+    });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toHaveLength(size);
+    expect(reply.headers['content-disposition']).toContain('a.csv');
+    expect(tokenOf(seen[0])).toMatchObject({ acc: teamA });
+  });
+
+  it('keeps the rules of the proxy', async () => {
+    expect((await send(port, FILE)).status).toBe(401);
+    const headers = { cookie, 'x-account-id': teamB };
+    expect((await send(port, FILE, { headers })).status).toBe(403);
+    expect(seen).toHaveLength(0);
+    answer = (res) => {
+      res.statusCode = 404;
+      res.setHeader('content-type', 'application/json');
+      res.end('{"error":{"code":"not_found","message":"No.","fields":{}}}');
+    };
+    const reply = await send(port, FILE, {
+      headers: { cookie, 'x-account-id': teamA },
+    });
+    expect([reply.status, code(reply.body)]).toEqual([404, 'not_found']);
+  });
+});
+
+describe('an ID that only the web app knows', () => {
+  const change = (method: string, path: string, headers: object) =>
+    send(port, `/api/core/v1/${path}`, {
+      method,
+      headers: {
+        origin: ORIGIN,
+        'content-type': 'application/json',
+        ...headers,
+      },
+      body: '{}',
+    });
+
+  it('must be a team', async () => {
+    const { id } = await createStaffWithFactor('finance');
+    const staff = { cookie: await activeCookie(id) };
+    for (const path of ['admin/accounts/none', 'admin/accounts/none/credits'])
+      expect((await change('POST', path, staff)).status).toBe(404);
+    expect(seen).toHaveLength(0);
+    const path = `admin/accounts/${teamA}/credits`;
+    expect((await change('POST', path, staff)).status).toBe(200);
+  });
+
+  it('cannot hide in an encoded path', async () => {
+    const { id } = await createStaffWithFactor('finance');
+    const staff = { cookie: await activeCookie(id) };
+    const path = 'admin/%61ccounts/none/credits';
+    expect((await change('POST', path, staff)).status).toBe(404);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('must be a member of the team', async () => {
+    const team = { cookie, 'x-account-id': teamA };
+    const stranger = (await createUser()).id;
+    const path = 'credits/limits/';
+    expect((await change('PUT', path + stranger, team)).status).toBe(404);
+    expect(seen).toHaveLength(0);
+    expect((await change('PUT', path + userId, team)).status).toBe(200);
+  });
 });

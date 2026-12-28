@@ -1,88 +1,19 @@
 /* The staff pages with the real core service. */
-import type { ChildProcess } from 'node:child_process';
-import { createPublicKey, randomBytes } from 'node:crypto';
-import {
-  type Locator,
-  type Page,
-  expect,
-  test as base,
-} from '@playwright/test';
-import type { StaffRole } from '@prisma/client';
+import { type Locator, type Page, expect } from '@playwright/test';
 import { prisma } from '@/lib/prisma';
-import { hashToken } from '@/lib/session-adapter';
-import { startCore, stopCore } from '../../support/real-core';
-import { checkPage, seriousIssues, watchPolicy } from '../support/page-checks';
+import { checkPage, seriousIssues } from '../support/page-checks';
+import {
+  core,
+  ids,
+  names,
+  origin,
+  rowsOf,
+  signIn,
+  staffTest as test,
+  startAdmin,
+} from '../support/staff';
 
-const core = '/api/core/v1/admin';
-const origin = process.env.APP_URL as string;
-const names: Record<StaffRole, string> = {
-  superadmin: 'Sara Super',
-  operations: 'Omar Operations',
-  finance: 'Fay Finance',
-  compliance: 'Cora Compliance',
-  support: 'Sven Support',
-};
-const ids = {} as Record<StaffRole, string>;
-let service: ChildProcess;
-
-// The rows of one table, without the header.
-const rowsOf = (page: Page, table: string) =>
-  page.getByRole('table', { name: table }).locator('tbody tr');
-
-const signIn = async (page: Page, role: StaffRole) => {
-  const token = randomBytes(32).toString('hex');
-  const later = new Date(Date.now() + 60 * 60 * 1000);
-  await prisma.session.create({
-    data: {
-      userId: ids[role],
-      sessionToken: hashToken(token),
-      expires: later,
-      staffSession: { create: { expiresAt: later } },
-    },
-  });
-  await page
-    .context()
-    .addCookies([
-      { name: 'next-auth.session-token', value: token, url: origin },
-    ]);
-};
-
-const test = base.extend<{ blocked: string[] }>({
-  // Each test fails if the policy of the page blocks something.
-  blocked: [
-    async ({ page }, use) => {
-      const blocked = watchPolicy(page);
-      await use(blocked);
-      expect(blocked).toEqual([]);
-    },
-    { auto: true },
-  ],
-});
-
-test.beforeAll(async () => {
-  test.setTimeout(120_000);
-  for (const role of Object.keys(names) as StaffRole[]) {
-    const user = await prisma.user.create({
-      data: {
-        name: names[role],
-        email: `${role}-${Date.now()}@staff.example`,
-        emailVerified: new Date(),
-        staffMember: { create: { role, totpConfirmedAt: new Date() } },
-      },
-    });
-    ids[role] = user.id;
-  }
-  const publicKey = createPublicKey(process.env.E2E_TOKEN_KEY as string).export(
-    { type: 'spki', format: 'pem' }
-  ) as string;
-  service = await startCore(
-    Number(process.env.E2E_CORE_PORT),
-    publicKey.trim().replace(/\n/g, '\\n'),
-    { full: true }
-  );
-});
-
-test.afterAll(() => stopCore(service));
+startAdmin();
 
 test('the overview shows the present state', async ({ page }) => {
   await signIn(page, 'superadmin');
@@ -97,6 +28,12 @@ test('the overview shows the present state', async ({ page }) => {
   await expect(nav.getByRole('link')).toHaveText([
     'Overview',
     'Fields',
+    'Imports',
+    'Customers',
+    'Suppression',
+    'Markets',
+    'Jobs',
+    'Plans',
     'Rates',
     'Brand',
     'Audit',
@@ -104,17 +41,32 @@ test('the overview shows the present state', async ({ page }) => {
   ]);
   await nav.getByRole('link', { name: 'Security' }).click();
   await expect(page.getByText('The second factor is active')).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(6);
+  await expect(nav.getByRole('link')).toHaveCount(12);
   await checkPage(page, 'security');
 });
 
-test('a support user has no other page and no rights', async ({ page }) => {
+test('a support user has only the pages of support', async ({ page }) => {
   await signIn(page, 'support');
   await page.goto('/admin');
   const nav = page.getByRole('navigation', { name: 'Main' });
-  await expect(nav.getByRole('link')).toHaveText(['Overview', 'Security']);
+  await expect(nav.getByRole('link')).toHaveText([
+    'Overview',
+    'Customers',
+    'Suppression',
+    'Markets',
+    'Security',
+  ]);
   await checkPage(page, 'overview-support');
-  for (const name of ['fields', 'rates', 'brand', 'audit']) {
+  const areas = [
+    'jobs',
+    'fields',
+    'imports',
+    'plans',
+    'rates',
+    'brand',
+    'audit',
+  ];
+  for (const name of areas) {
     expect((await page.request.get(`/admin/${name}`)).status()).toBe(404);
     const reply = await page.request.get(`${core}/${name}`);
     expect(reply.status()).toBe(403);
@@ -610,7 +562,10 @@ test.describe('audit', () => {
     await signIn(page, 'superadmin');
     for (const label of ['Audit test one', 'Audit test two']) {
       const reply = await page.request.get(`${core}/fields?entity=person`);
-      const [field] = await reply.json();
+      // The import tests need the labels of the common fields.
+      const field = (await reply.json()).find(
+        (item: { key: string }) => item.key === 'linkedin_connections'
+      );
       const change = await page.request.patch(`${core}/fields/${field.id}`, {
         headers: { origin },
         data: { version: field.version, label },
