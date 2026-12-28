@@ -9,27 +9,26 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 ## Current state
 
 - The user approved the design: `docs/superpowers/specs/2026-12-24-prooflead-design.md`. Section 13 has the release order. The launch point is release 7.
-- Release 1 (base) is complete and merged into the local branch `release-1-base`. Nobody deployed it.
-- Release 2 (import) is built on `r2-data`, and release 3 (search) on `r3-search`. Their gates passed. Release 3 answers in 395 ms (p95) with 200,000 people and 5 searches at a time.
-- Release 4 (money) is built. `r4-fix` has the corrections of its 15 review findings.
-- Release 5 (control) is built. The branch `r5-fix` contains releases 2 to 5. It corrects the critical finding and the 3 important findings of `r5-review-1.md`. Minors 2, 3, 4 and 7 to 11 are open.
-- The full core and web gates run on `r5-fix` at `d3db565` since 2026-12-28. Their results are not known yet.
+- Releases 1 to 5 are complete and merged into `release-1-base`. They are ready for the review of the user. Nobody deployed them.
+- `make check-production` passed on 2026-12-28 at `294fa2d`, with real images, HTTPS, import, search, closed markets, backup and restore. The merge has the same code.
+- All test groups of releases 1 to 5 passed, but not in one run. Each group that failed ran again after its correction.
+- Release 3 answers in 395 ms (p95) with 200,000 people and 5 searches at a time.
+- An import now shows how many rows have people without a country that we can read. The market gate hides these people.
+- Open minor findings of release 5: 2, 3, 4, 7 to 11 in `r5-review-1.md` (Task 25).
+- A members browser test failed one time on 2026-12-28 and then passed. High load is a probable cause, but it is not proved.
 - Release 6 (intelligence) is in work on `r6-intelligence` (company tree) and `r6-list-audit` (list audit). Their tests did not run to the end. The query `_CHANGES` in `companies/tree.py` was too slow. The last commit has an untested correction.
 - Release 7 has a plan and no code.
-- Plans for releases 5, 6 and 7 are on the branch `r5-control`.
-- None of releases 2 to 5 is merged into `release-1-base`. Merge only `r5-fix`, because it contains the others. A test merge had no conflict.
 - The worktrees are in `/tmp/claude-1000/prooflead-wt/`. A stop of the codespace removes them. Then run `git worktree prune`, and make them again from the branches.
 - `autosave.sh loop` in the ledger folder saves uncommitted worktree files in `refs/autosave/BRANCH` every 2 minutes. Start it after each restart.
-- This codespace still has an idle timeout of 30 minutes (checked on 2026-12-28). The user setting of 200 minutes changes only new codespaces. To use it, make a new codespace from the pushed branches.
+- This codespace has an idle timeout of 30 minutes (checked on 2026-12-28). The user setting of 200 minutes changes only new codespaces.
 - The production files are for one server: `compose.production.yaml`, `deploy/Caddyfile` and `scripts/`. The guide is `docs/DEPLOY.md`.
-- Checks on 2026-12-26: 915 core tests, 510 Jest tests and 120 browser tests passed. The web tests ran at `79cef14`, before the mail change.
-- After the mail change, the mail tests, types, lint and format passed. `make check-production` also passed with the real images, HTTPS, backup and restore.
 - The CI has a new job, `production-check`. It did not run on GitHub yet.
 - The mail client now needs TLS when `SMTP_USER` is set. No test used a real external mail server.
 - No independent agent reviewed the production files.
 - The progress ledger is `.superpowers/sdd/2026-12-24-release-1-base/progress.md`. Git does not track it. `web-gate.sh` and `core-test.sh` in that folder run the checks in groups.
-- To start the local test services, run `docker start prooflead-postgres-1 prooflead-valkey-1 prooflead-storage-1 prooflead-web-mail`.
-- A web image build needs about 2 GB of the main disk. Remove the build cache after it.
+- Before the tests, run `docker start prooflead-storage-1 prooflead-web-mail`, `test-db.sh` and `test-search.sh`. Without them, many tests fail.
+- An image build needs about 3 GB of the main disk. Build one image at a time, and run `docker builder prune -af` after each. `slot.sh` stops with less than 2 GB free.
+- The local app uses the tested images with the tag `0.1.0`. A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
 - An old `.env` needs `make secrets` for the new keys.
 
 ## Decisions from the user
@@ -51,6 +50,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 ## Failed attempts
 
 - Open SaaS does not fit, because it needs the Wasp framework.
+- The production check failed when its people had no country, because the market gate hid them. Test people need a country.
 - The first production check failed. The core container could not read the migrations, because the host had strict file modes. The Dockerfile now sets the owner.
 
 ## Known limits
@@ -63,9 +63,8 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 ## Next steps
 
-1. Read the gate results of `r5-fix` in `/tmp/claude-1000/prooflead-wt/cache/`. If they are lost, run `core-gate.sh` and `web-gate.sh` again. Correct each failure.
-2. Run `make check-production` in the worktree. Then merge `r5-fix` into `release-1-base`, and set tasks 15 to 19 to `done`.
-3. Tell the user that releases 1 to 5 are ready for review.
-4. Merge `r5-fix` into the `r6-` branches. Correct the tree query, and complete releases 6 and 7 (Tasks 20 and 21).
-5. Push the branches again after each merge. Scan new commits for secrets first.
-6. Ask the user for: header rows from real source files, prices and GST data, and a server with a domain and a mail server.
+1. Get the review of releases 1 to 5 from the user.
+2. Merge `release-1-base` into the `r6-` branches. Correct the tree query, and complete releases 6 and 7 (Tasks 20 and 21).
+3. Correct the open minor findings of release 5 (Task 25).
+4. Push the branches again after each merge. Scan new commits for secrets first.
+5. Ask the user for: header rows from real source files, prices and GST data, and a server with a domain and a mail server.

@@ -177,11 +177,11 @@
         "description": "Spec section 4. One source column goes to one field. The screen and the server refuse conflicts. Use HEADER_NAMES and normal() in fields/header_names.py. SQL Server uses a read-only login in the connector. Test each of the four sources from the file to the stored record.",
         "details": "",
         "testStrategy": "",
-        "status": "in-progress",
+        "status": "done",
         "dependencies": [],
         "priority": "high",
         "subtasks": [],
-        "updatedAt": "2026-12-26T01:26:55.882Z"
+        "updatedAt": "2026-12-28T06:56:59.632Z"
       },
       {
         "id": "16",
@@ -189,11 +189,11 @@
         "description": "Spec section 5.2. Raw title to normalised title, department, job function, seniority rank. Use different rules for India and the US.",
         "details": "",
         "testStrategy": "",
-        "status": "in-progress",
+        "status": "done",
         "dependencies": [],
         "priority": "high",
         "subtasks": [],
-        "updatedAt": "2026-12-26T01:27:00.077Z"
+        "updatedAt": "2026-12-28T06:56:59.758Z"
       },
       {
         "id": "17",
@@ -201,11 +201,11 @@
         "description": "Index, all filters, results table, saved views, plain-language search. See section 13 of the design. Needs release 2.",
         "details": "",
         "testStrategy": "",
-        "status": "in-progress",
+        "status": "done",
         "dependencies": [],
         "priority": "high",
         "subtasks": [],
-        "updatedAt": "2026-12-26T13:40:14.451Z"
+        "updatedAt": "2026-12-28T06:56:59.762Z"
       },
       {
         "id": "18",
@@ -213,11 +213,11 @@
         "description": "Credit ledger, plans, Stripe, Razorpay, exports, receipts, email and phone checks, bounce credits. See section 13 of the design.",
         "details": "",
         "testStrategy": "",
-        "status": "in-progress",
+        "status": "done",
         "dependencies": [],
         "priority": "high",
         "subtasks": [],
-        "updatedAt": "2026-12-26T13:40:39.959Z"
+        "updatedAt": "2026-12-28T06:56:59.766Z"
       },
       {
         "id": "19",
@@ -225,10 +225,11 @@
         "description": "Customer controls, account and global suppression, market gates. See section 13 of the design.",
         "details": "",
         "testStrategy": "",
-        "status": "pending",
+        "status": "done",
         "dependencies": [],
         "priority": "high",
-        "subtasks": []
+        "subtasks": [],
+        "updatedAt": "2026-12-28T06:56:59.770Z"
       },
       {
         "id": "20",
@@ -288,13 +289,24 @@
         ],
         "priority": "low",
         "subtasks": []
+      },
+      {
+        "id": "25",
+        "title": "R5: open minor review findings",
+        "description": "Findings 2, 3, 4 and 7 to 11 of r5-review-1.md: audit row at the end of a staff view, no ledger writes in a view, no reveal buttons in a view, opt-out limits, line type of a closed phone, country of all merged sources, 24-hour reversal, and new hashes after an import.",
+        "status": "pending",
+        "dependencies": [
+          "19"
+        ],
+        "priority": "medium",
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-26T13:40:39.973Z",
-      "taskCount": 22,
-      "completedCount": 14,
+      "lastModified": "2026-12-28T06:56:59.771Z",
+      "taskCount": 24,
+      "completedCount": 19,
       "tags": [
         "master"
       ]
