@@ -43,6 +43,7 @@ const HEADER = [
     'primary_email',
     'primary_email_status',
     'primary_email_last_checked_date',
+    'country', // The market gates hide a person without a country.
   ],
 ];
 const today = new Date().toISOString().slice(0, 10);
@@ -52,7 +53,7 @@ const people = Array.from({ length: 6 }, (_, i) => {
   const status = i === 5 ? 'Undeliverable' : 'Deliverable';
   return [
     ...[name, 'Tester', 'CTO', 'Acme', 'acme.example'],
-    ...[`${name.toLowerCase()}@acme.example`, status, today],
+    ...[`${name.toLowerCase()}@acme.example`, status, today, 'India'],
   ].join(',');
 });
 const rows = (page: Page) => rowsOf(page, 'People');
@@ -61,7 +62,9 @@ const credits = (page: Page, number: number) =>
     page.getByRole('main').getByText(`${number} credits available`)
   ).toBeVisible();
 const saveCountry = async (page: Page, name: string) => {
-  await page.getByLabel('Billing country').selectOption(name);
+  await page
+    .getByRole('combobox', { name: 'Billing country' })
+    .selectOption(name);
   await page.getByRole('button', { name: 'Save the country' }).click();
   await expect(page.getByText('The billing country is saved.')).toBeVisible();
 };
@@ -106,6 +109,8 @@ test('a member shows the contacts of a record for one credit', async ({
   const show = dialog.getByRole('button', { name: 'Show contacts' });
   await show.press('Enter');
   await expect(dialog).toContainText('select the billing country');
+  // The open dialog hides the page from the roles.
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
   await credits(page, 25);
   await page.goto(at('billing'));
   await expect(
