@@ -33,6 +33,8 @@ const core = http.createServer(async (req, res) => {
 });
 
 beforeAll(async () => {
+  // The tests of the other files use the same address.
+  LIMITS.confirm.address!.max = 1000;
   process.env.PL_CORE_URL = `http://127.0.0.1:${await listen(core)}`;
 });
 afterAll(async () => {

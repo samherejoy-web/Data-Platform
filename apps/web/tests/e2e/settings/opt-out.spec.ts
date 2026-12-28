@@ -1,6 +1,9 @@
 /* A person without an account removes their data with a link in an email. */
-import { expect, test } from '@playwright/test';
-import { linkFromMail } from './support/mail';
+import { expect } from '@playwright/test';
+import { linkFromMail } from '../support/mail';
+import { startAdmin, staffTest as test } from '../support/staff';
+
+startAdmin();
 
 test('a person removes their data with only the keyboard', async ({ page }) => {
   const email = `opt-out-${Date.now()}@person.example`;
