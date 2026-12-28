@@ -382,3 +382,17 @@ async def test_a_new_index_gets_the_shards_of_the_settings(index: Index) -> None
         [settings] = [one["settings"]["index"] for one in answer.values()]
         found[name] = (settings["number_of_shards"], settings["number_of_replicas"])
     assert found == {"people": ("20", "1"), "companies": ("2", "1")}
+
+
+async def test_a_contact_field_from_the_archive_is_in_the_known_filter(
+    index: Index, database_urls: DatabaseUrls
+) -> None:
+    status = "UPDATE core.field_defs SET status = '{}', archived_at = {} WHERE key = 'mobile_phone'"
+    await index.kit.load(RAVI)  # An import ignores a field of the archive, so it comes first.
+    await run_as(database_urls.superuser, status.format("archived", "now()"))
+    try:
+        await index.copy()
+    finally:
+        await run_as(database_urls.superuser, status.format("active", "NULL"))
+    await index.copy()
+    assert "mobile_phone" in (await index.all())["Ravi Nair"]["known"]

@@ -215,9 +215,25 @@ class Snapshots:
             del self._found[entity]
 
 
+# Latin letters that Unicode does not split into a letter and a mark.
+_LETTERS = str.maketrans(
+    {"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "đ": "d", "ð": "d", "ł": "l", "þ": "th",
+     "\u0131": "i", "ħ": "h", "ŧ": "t", "ŋ": "n"}
+)  # fmt: skip
+
+
 def _folded(value: str) -> str:
-    marks = unicodedata.normalize("NFKD", value)
-    return "".join(char for char in marks if not unicodedata.combining(char)).lower()
+    """The same change that the filters `lowercase` and `asciifolding` make in the index.
+
+    Only Latin letters lose their marks. In Hindi and Tamil, the marks are a part of the word.
+    """
+    result = []
+    for char in unicodedata.normalize("NFC", value).lower().translate(_LETTERS):
+        base = "".join(
+            one for one in unicodedata.normalize("NFKD", char) if not unicodedata.combining(one)
+        )
+        result.append(base if base.isascii() and base else char)
+    return "".join(result)
 
 
 def _literal(value: str) -> str:
@@ -500,7 +516,7 @@ class Search:
         if faults:
             raise _invalid(faults)
         markets = await self._open_markets()
-        parts = {item.field: self._count_query(item, body.filters, markets) for item in body.fields}
+        parts = self._count_parts(body, markets)
         index = alias(self._client, self._entity)
         answer = await self._client.request(
             "POST", f"/{index}/_search", {"size": 0, "track_total_hits": False, "aggs": parts}
@@ -512,14 +528,25 @@ class Search:
                     count=_rounded(bucket["doc_count"]),
                     exact=bucket["doc_count"] <= RESULT_LIMIT,
                 )
-                for bucket in found["values"]["buckets"]
+                for bucket in found["buckets"]
             ]
-            for name, found in answer["aggregations"].items()
+            for part in answer["aggregations"].values()
+            for name, found in part.items()
+            if isinstance(found, dict)
         }
 
-    def _count_query(
-        self, item: CountField, filters: Group, markets: list[dict[str, Any]]
-    ) -> dict[str, Any]:
+    def _count_parts(self, body: CountsBody, markets: list[dict[str, Any]]) -> dict[str, Any]:
+        """Fields with the same filter share one part, so a long filter is there only one time."""
+        parts: dict[str, Any] = {}
+        names: dict[str, str] = {}
+        for item in body.fields:
+            query = self._query(_without(body.filters, item.field), markets)
+            name = names.setdefault(json.dumps(query, sort_keys=True), f"part{len(names)}")
+            part = parts.setdefault(name, {"filter": query, "aggs": {}})
+            part["aggs"][item.field] = self._count_values(item)
+        return parts
+
+    def _count_values(self, item: CountField) -> dict[str, Any]:
         terms: dict[str, Any] = {"field": item.field, "size": COUNT_VALUES}
         values: dict[str, Any] = {"terms": terms}
         kind = self._keys[item.field].type
@@ -528,10 +555,7 @@ class Search:
             values["aggs"] = {"label": {"terms": {"field": f"{item.field}.raw", "size": 5}}}
             if item.starts_with:
                 terms["include"] = _literal(_folded(item.starts_with)) + ".*"
-        return {
-            "filter": self._query(_without(filters, item.field), markets),
-            "aggs": {"values": values},
-        }
+        return values
 
     def _label(self, bucket: dict[str, Any]) -> str:
         if "key_as_string" in bucket:

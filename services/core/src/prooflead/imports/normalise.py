@@ -33,6 +33,7 @@ FLAG_CODES = frozenset(
         "not_a_company",  # for example "Self-employed"
         "no_identity",  # the values of this entity were removed, because nothing identifies it
         "unknown_field",
+        "address_in_text",  # an email address was removed from a free text
     }
 )
 
@@ -377,6 +378,8 @@ _LINKEDIN = re.compile(
 _LINKEDIN_CODE = re.compile(r"AC[a-zA-Z]AA[\w-]{20,}", re.ASCII)
 _SLUG = re.compile(r"[\w\u0900-\u0dff.'\u2019&-]*[^\W_][\w\u0900-\u0dff.'\u2019&-]*")
 _HOST = re.compile(r"(?:https?://+)?([^/?#:\s@]+)(?::[0-9]+)?(?:[/?#]\S*)?", re.IGNORECASE)
+_ADDRESS = re.compile(r"[\w.+'-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+")
+HIDDEN_ADDRESS = "[address removed]"
 _HAS_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 # Many companies have a page on these sites.
 _SHARED_SITES = _FREE_DOMAINS | frozenset(
@@ -493,6 +496,8 @@ class _Cleaner:
             self.saw_junk = True
             self.flag("junk", key)
             return None
+        if field_type in (FieldType.keyword, FieldType.text, FieldType.keyword_list):
+            text = self._without_addresses(key, text)
         if field_type in (FieldType.keyword, FieldType.text):
             return self._cut(key, text, _MAX_LENGTH[FieldType(field_type)])
         if field_type == FieldType.email:
@@ -513,6 +518,15 @@ class _Cleaner:
         if result.error:
             self.flag("invalid", key)
         return result.value
+
+    def _without_addresses(self, key: str, text: str) -> str:
+        """An email in a free text is a contact value that nobody paid for."""
+        if "@" not in text:
+            return text
+        found = _ADDRESS.sub(HIDDEN_ADDRESS, text)
+        if found != text:
+            self.flag("address_in_text", key)
+        return found
 
     def _cut(self, key: str, text: str, limit: int) -> str:
         if len(text) <= limit:

@@ -285,6 +285,42 @@ async def test_counts(index: Index, api: Api) -> None:
         assert await api.faults({"fields": [{"field": key}]}, f"{URL}/counts") == ["fields.0.field"]
 
 
+@pytest.mark.parametrize(
+    ("word", "folded"),
+    [("Łódź", "lodz"), ("Straße", "strasse"), ("Malmø", "malmo"), ("São Paulo", "sao paulo"),
+     ("Æther", "aether"), ("चेन्नई", "चेन्नई"), ("சென்னை", "சென்னை"), ("Москва", "москва")],
+)  # fmt: skip
+async def test_a_word_folds_as_in_the_index(index: Index, word: str, folded: str) -> None:
+    assert service._folded(word) == folded
+    name = f"/{index.client.prefix}people/_analyze"
+    answer = await index.client.request("POST", name, {"normalizer": "folded", "text": word})
+    assert answer["tokens"][0]["token"] == folded
+
+
+async def test_a_long_filter_is_one_time_in_the_request(
+    index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+    client = api.app.state.search
+    request = client.request
+
+    async def look(method: str, path: str, body: Any = None) -> Any:
+        sent.append(json.dumps(body))
+        return await request(method, path, body)
+
+    await load(index, ASHA, RAVI)
+    monkeypatch.setattr(client, "request", look)
+    keys = ("title", "company_name", "industry", "state")
+    body = {
+        "filters": {"all": [rule("city", "is", "Pune", "Rare Place")]},
+        "fields": [{"field": key} for key in keys],
+    }
+    found = (await api.call("POST", f"{URL}/counts", body)).json()
+    assert found.keys() == set(keys)
+    assert [item["value"] for item in found["company_name"]] == ["Acme Pvt Ltd"]
+    assert sum(one.count("rare place") + one.count("Rare Place") for one in sent) == 1
+
+
 def test_a_large_count_is_round() -> None:
     assert [service._rounded(n) for n in (9_999, 10_000, 10_999, 1_234_567)] == [
         9_999, 10_000, 10_000, 1_200_000,

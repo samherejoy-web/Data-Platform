@@ -150,6 +150,7 @@ def document(
         known.add(field.key)
         if (field.filterable or field.sortable) and not is_hidden(field.key, field.type):
             result[field.key] = value
-    active = {field.key for field in fields}
-    result["known"] = sorted(known & active)
+    # A contact field of the archive also stays, because its return from there changes no record.
+    # No customer can ask for it before that.
+    result["known"] = sorted(known)
     return result

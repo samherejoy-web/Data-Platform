@@ -576,3 +576,16 @@ def test_the_small_functions_never_raise(text: str, country: str | None) -> None
     parse_phone(text, country)
     canonical_linkedin(text)
     company_match_name(text)
+
+
+def test_a_free_text_keeps_no_email_address() -> None:
+    """Else the index and the table show a contact value without a payment."""
+    record = clean(
+        full_name="Asha Rao",
+        headline="Sales lead, write to asha.rao+x@acme.co.in or call",
+        title="CTO @ Acme",
+    )
+    assert record.person["headline"] == "Sales lead, write to [address removed] or call"
+    assert record.person["title"] == "CTO @ Acme"
+    assert record.flags == ["address_in_text:headline"]
+    assert "address_in_text" in FLAG_CODES
