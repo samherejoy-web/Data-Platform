@@ -13,6 +13,7 @@ import type {
   InferGetServerSidePropsType,
 } from 'next';
 import { useTranslation } from 'next-i18next';
+import Link from 'next/link';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 import { type FormEvent, type ReactElement, useRef, useState } from 'react';
 import type ReCAPTCHA from 'react-google-recaptcha';
@@ -87,6 +88,9 @@ const Confirm = ({ token, onDone }: { token: string; onDone: () => void }) => {
     <form onSubmit={confirm} className="space-y-4">
       <p className="text-mut">{t('opt-out-click')}</p>
       <SubmitButton busy={busy}>{t('opt-out-confirm')}</SubmitButton>
+      <Link href="/opt-out" className="ui-link">
+        {t('opt-out-again')}
+      </Link>
     </form>
   );
 };

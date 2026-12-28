@@ -60,6 +60,11 @@ const credits = (page: Page, number: number) =>
   expect(
     page.getByRole('main').getByText(`${number} credits available`)
   ).toBeVisible();
+const saveCountry = async (page: Page, name: string) => {
+  await page.getByLabel('Billing country').selectOption(name);
+  await page.getByRole('button', { name: 'Save the country' }).click();
+  await expect(page.getByText('The billing country is saved.')).toBeVisible();
+};
 const select = (page: Page, name: string) =>
   page.getByLabel(`Select ${name} Tester`).check();
 
@@ -98,7 +103,19 @@ test('a member shows the contacts of a record for one credit', async ({
   });
   await expect(dialog.getByRole('status')).toHaveText('1 credit');
   expect(await seriousIssues(page)).toEqual([]);
-  await dialog.getByRole('button', { name: 'Show contacts' }).press('Enter');
+  const show = dialog.getByRole('button', { name: 'Show contacts' });
+  await show.press('Enter');
+  await expect(dialog).toContainText('select the billing country');
+  await credits(page, 25);
+  await page.goto(at('billing'));
+  await expect(
+    page.getByRole('button', { name: /^Buy/ }).first()
+  ).toBeDisabled();
+  await saveCountry(page, 'United States');
+  await page.goto(at('search'));
+  await page.getByLabel('Select Buyera Tester').press('Space');
+  await open.click();
+  await show.press('Enter');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('main')).toContainText('buyera@acme.example');
   await credits(page, 24);
@@ -189,7 +206,7 @@ test('an owner buys credits, and closes a different payment', async ({
   await page.getByRole('button', { name: 'Close message' }).click();
   await expect(page).toHaveURL(at('billing'));
 
-  await page.getByLabel('Billing country').selectOption('IN');
+  await saveCountry(page, 'India');
   await expect(page.getByText(/₹/).first()).toBeVisible();
   answer = {
     order: 'two',
