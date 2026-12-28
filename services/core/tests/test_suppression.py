@@ -167,6 +167,14 @@ async def test_a_company_with_a_suppressed_value(index: Index, api: Api) -> None
             ),
             {"digest": index.kit.cipher.digest("phone", "+912226543210"), "id": company["id"]},
         )
+        # The import writes each hash in both tables.
+        await session.execute(
+            text(
+                "INSERT INTO core.record_hashes (digest, record_id, entity)"
+                " VALUES (CAST(:digest AS bytea), :id, 'company')"
+            ),
+            {"digest": index.kit.cipher.digest("phone", "+912226543210"), "id": company["id"]},
+        )
     await suppress(index.kit, "+91 22 2654 3210", kind="phone")
     await settle(index)
     assert await names(api, "/v1/search/company") == []
@@ -181,6 +189,7 @@ async def test_an_error_of_the_check_gives_no_records(
     index: Index, api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await load(index, GOOD)
+    await test_delivery.bill(index.kit)
     asha = str((await index.kit.people())[0]["id"])
 
     async def broken(*args: Any) -> Any:
@@ -351,6 +360,7 @@ async def test_a_name_at_a_different_company_is_not_suppressed(
 async def test_the_list_of_an_account_stops_its_reveal(paid_api: test_delivery.Api) -> None:
     kit = paid_api.kit
     await kit.load(GOOD)
+    await test_delivery.bill(kit, account="b")
     asha = await paid_api.one()
     keys = hash_keys(kit.cipher, [Key(kind=Kind.email, value=ASHA_EMAIL)], ACCOUNT_KINDS).good
     owner = AccessContext("user-1", "b", None, None, False)

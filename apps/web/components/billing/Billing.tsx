@@ -267,7 +267,7 @@ const Shop = ({
       <Card title={t('plans')}>
         {!canBuy && (
           <p className="mb-3 text-mut">
-            {t(country ? 'billing-country-no-pay' : 'billing-country-first')}
+            {country ? t('billing-country-no-pay') : t('billing-country-first')}
           </p>
         )}
         <div className="mb-3 sm:max-w-xs">
