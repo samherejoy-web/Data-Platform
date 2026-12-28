@@ -51,7 +51,7 @@ def _unavailable() -> ApiError:
     return ApiError(503, "search_unavailable", "The search does not answer. Try again.")
 
 
-async def _search(entity: Entity, request: Request, ctx: Context) -> Search:
+async def open_search(entity: Entity, request: Request, ctx: Context) -> Search:
     state = request.app.state
     if state.search is None or state.cipher is None:
         raise _unavailable()
@@ -61,11 +61,11 @@ async def _search(entity: Entity, request: Request, ctx: Context) -> Search:
     return Search(state.database, state.search, state.snapshots, state.cipher, ctx, entity, fields)
 
 
-Found = Annotated[Search, Depends(_search)]
+Found = Annotated[Search, Depends(open_search)]
 
 
 @asynccontextmanager
-async def _measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
+async def measured(kind: str, filters: Group) -> AsyncIterator[dict[str, int]]:
     """Logs the time and the numbers. The filters can hold names, so they are not in the log."""
     start = time.monotonic()
     result: dict[str, int] = {}
@@ -115,7 +115,7 @@ async def read_sentence(
 
 @router.post("")
 async def find(body: SearchBody, search: Found) -> SearchResult:
-    async with _measured("rows", body.filters) as size:
+    async with measured("rows", body.filters) as size:
         result = await search.rows(body)
         size["found"] = result.total
     return result
@@ -123,14 +123,14 @@ async def find(body: SearchBody, search: Found) -> SearchResult:
 
 @router.post("/total")
 async def total(body: TotalBody, search: Found) -> dict[str, int]:
-    async with _measured("total", body.filters) as size:
+    async with measured("total", body.filters) as size:
         size["found"] = await search.total(body)
     return {"total": size["found"]}
 
 
 @router.post("/counts")
 async def counts(body: CountsBody, search: Found) -> dict[str, list[ValueCount]]:
-    async with _measured("counts", body.filters) as size:
+    async with measured("counts", body.filters) as size:
         result = await search.counts(body)
         size["found"] = len(result)
     return result

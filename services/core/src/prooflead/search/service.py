@@ -26,7 +26,7 @@ from prooflead.jobs import WORKER
 from prooflead.plans.service import active_catalog, active_plan, plan_at_least
 from prooflead.search.client import SearchClient, SearchRefused
 from prooflead.search.copy import active_fields, alias
-from prooflead.search.filters import Group, Op, Rule, can_filter, operators, problems
+from prooflead.search.filters import CENTRE, Group, Op, Rule, can_filter, operators, problems
 from prooflead.search.mapping import HIDDEN_FOR, MARKET, MARKET_SIZE
 from prooflead.search.query import MATCHED, to_query
 
@@ -75,6 +75,8 @@ class SearchRow(BaseModel):
     values: dict[str, Any]
     # The fields in which a word search found the words.
     matched: list[str]
+    # The company is a global centre: `in_house` or `service_company`.
+    centre: str | None = None
 
 
 class SearchResult(BaseModel):
@@ -270,6 +272,7 @@ class Search:
             "size": body.size,
             "track_total_hits": RESULT_LIMIT,
             "_source": False,
+            "fields": [CENTRE],
         }
         try:
             found = await self._hits(query, snapshot)
@@ -344,6 +347,15 @@ class Search:
             query["search_after"] = hits[-1]["sort"]
         return found
 
+    async def read(self, ids: Sequence[uuid.UUID], columns: Sequence[str]) -> list[SearchRow]:
+        """These records with masks. A record that the account cannot get is not in the result."""
+        return await self._values([{"_id": str(one)} for one in ids], columns)
+
+    @property
+    def columns(self) -> list[str]:
+        """All fields of the entity that can be a column."""
+        return [f.key for f in self._fields if f.visible and f.entity == self._entity]
+
     async def _hits(self, query: dict[str, Any], snapshot: Snapshot) -> dict[str, Any]:
         body = query | {"pit": {"id": snapshot.name, "keep_alive": SNAPSHOT_LIFE}}
         found: dict[str, Any] = (await self._client.request("POST", "/_search", body))["hits"]
@@ -398,6 +410,7 @@ class Search:
                     id=key,
                     company_id=company["id"] if company else None,
                     values=self._columns(columns, record, company),
+                    centre=(hit.get("fields", {}).get(CENTRE) or [None])[0],
                     matched=sorted(
                         {
                             name.removeprefix(MATCHED)

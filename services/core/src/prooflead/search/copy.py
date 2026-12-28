@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.companies import centres
 from prooflead.control import gates
 from prooflead.control.check import hidden_for
 from prooflead.crypto import ContactCipher
@@ -110,6 +111,7 @@ async def documents_of(
         closed = await hidden_for(session, Entity.company, firms)
         companies = {key: row for key, row in firms.items() if None not in closed[key]}
     trees: dict[uuid.UUID, set[str]] = defaultdict(set)
+    marks: dict[uuid.UUID, str] = {}
     if companies:
         above = await session.execute(
             text(
@@ -120,6 +122,7 @@ async def documents_of(
         )
         for below, top in above:
             trees[below].add(str(top))
+        marks = await centres.marks(session, companies, trees)
     markets = {}
     if entity == Entity.person:
         markets = await gates.markets_of(session, cipher, records)
@@ -135,7 +138,16 @@ async def documents_of(
         used = [f for f in fields if f.entity == entity or entity == Entity.person]
         accounts = sorted(account for account in hidden[key] if account is not None)
         market = gates.codes(markets[key]) if key in markets else []
-        result[key] = document(used, row, company, contacts, tree, accounts, market)
+        result[key] = document(
+            used,
+            row,
+            company,
+            contacts,
+            tree,
+            accounts,
+            market,
+            marks.get(company["id"]) if company else None,
+        )
     return result
 
 

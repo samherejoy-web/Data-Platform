@@ -10,6 +10,7 @@ import dns.asyncresolver
 import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from prooflead.api import keys as api_keys
 from prooflead.bounces import service as bounces
 from prooflead.checks.email import EmailCheck, EmailChecks, NoEmailCheck, Reacher, email_check
 from prooflead.checks.mx import MailProviders
@@ -332,6 +333,7 @@ async def main() -> None:
         work(make_bounce_queue(database, cipher)),
         work(make_audit_queue(database, cipher, mail, list_checks)),
         list_audits.tidy(database),
+        api_keys.tidy(database),
         find_providers(mail),
         keep_suppression(database, cipher),
         settle_credits(database),

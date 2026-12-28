@@ -7,5 +7,8 @@
 		max_size 5MB
 	}
 	# Caddy replaces X-Forwarded-For from the visitor with the real address.
+	# The public API and the MCP server take only their own keys, so they do not use the web app.
+	@api path /api/v1/* /mcp /mcp/*
+	reverse_proxy @api core:8000
 	reverse_proxy web:3000
 }

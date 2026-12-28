@@ -19,6 +19,7 @@ from starlette._utils import get_route_path  # The router uses this function.
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from prooflead.api import keys
 from prooflead.db import AccessContext, Database, Role, StaffRole
 from prooflead.errors import ApiError, error_response
 
@@ -27,7 +28,9 @@ AUDIENCE = "prooflead-core"
 MAX_LIFETIME_SECONDS = 60
 CLOCK_TOLERANCE_SECONDS = 5
 # These paths, and all paths below them, need no token. A webhook has a signature of its provider.
-OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks")
+OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks", "/api/v1/openapi.json")
+# Only a key of the public API opens these paths, and it opens no other path.
+KEY_PATHS = ("/api/v1", "/mcp")
 
 # All that a staff member can do in the view as a customer. A new route is closed for it. The
 # list has no route that gives a contact value or a file, spends credits, or changes something.
@@ -114,9 +117,19 @@ def _authenticate(scope: Scope, key: Ed25519PublicKey | None) -> AccessContext |
     )
 
 
-def _is_open(path: str) -> bool:
+def _below(path: str, items: tuple[str, ...]) -> bool:
     # A full segment must match. "/healthz" is not below "/health".
-    return any(path == item or path.startswith(f"{item}/") for item in OPEN_PATHS)
+    return any(path == item or path.startswith(f"{item}/") for item in items)
+
+
+async def _find_key(scope: Scope) -> keys.ApiKey:
+    scheme, _, token = Headers(scope=scope).get("authorization", "").partition(" ")
+    key = None
+    if scheme.lower() == "bearer":
+        key = await keys.find(scope["app"].state.database, token.strip())
+    if key is None:
+        raise ApiError(401, "unauthorized", "This key does not work. Make a key in the settings.")
+    return key
 
 
 async def _view_fault(scope: Scope, ctx: AccessContext) -> ApiError | None:
@@ -143,7 +156,19 @@ class TokenMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # "lifespan" is the start and stop of the server. All other types are requests.
-        if scope["type"] == "lifespan" or _is_open(get_route_path(scope)):
+        if scope["type"] == "lifespan" or _below(get_route_path(scope), OPEN_PATHS):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and _below(get_route_path(scope), KEY_PATHS):
+            try:
+                key = await _find_key(scope)
+            except ApiError as error:
+                refusal = error_response(error.status, error.code, error.message)
+                if error.status == 401:
+                    refusal.headers["WWW-Authenticate"] = "Bearer"
+                await refusal(scope, receive, send)
+                return
+            scope.setdefault("state", {})["api_key"] = key
             await self.app(scope, receive, send)
             return
         ctx = _authenticate(scope, self.key)
@@ -151,8 +176,8 @@ class TokenMiddleware:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})  # Policy violation.
                 return
-            error = _unauthorized()
-            response = error_response(error.status, error.code, error.message)
+            closed = _unauthorized()
+            response = error_response(closed.status, closed.code, closed.message)
             await response(scope, receive, send)
             return
         if ctx.view and (fault := await _view_fault(scope, ctx)) is not None:

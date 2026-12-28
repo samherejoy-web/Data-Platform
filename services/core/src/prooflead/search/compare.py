@@ -19,6 +19,7 @@ from prooflead.fields.models import Entity
 from prooflead.jobs import WORKER, enqueue
 from prooflead.search.client import SearchClient
 from prooflead.search.copy import active_fields, alias, documents_of
+from prooflead.search.filters import CENTRE
 from prooflead.search.mapping import HIDDEN_FOR, MARKET
 
 log = logging.getLogger("prooflead.search")
@@ -26,7 +27,7 @@ log = logging.getLogger("prooflead.search")
 CHECK = "search_check"
 SAMPLE = 5000
 _NAMED = 20
-_COMPARED = (HIDDEN_FOR, MARKET)
+_COMPARED = (HIDDEN_FOR, MARKET, CENTRE)
 
 _WAITS = text(
     "SELECT record_id FROM core.index_queue WHERE entity = :entity"

@@ -17,6 +17,7 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.fields = fields or {}
+        self.headers: dict[str, str] = {}
 
 
 def error_response(
@@ -28,7 +29,9 @@ def error_response(
 
 async def _api_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, ApiError)  # noqa: S101 - narrows the type for mypy
-    return error_response(error.status, error.code, error.message, error.fields)
+    response = error_response(error.status, error.code, error.message, error.fields)
+    response.headers.update(error.headers)
+    return response
 
 
 async def _validation_error(request: Request, error: Exception) -> JSONResponse:

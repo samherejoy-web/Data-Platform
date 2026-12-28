@@ -11,8 +11,11 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from starlette.routing import Route
 
 from prooflead import audit_routes
+from prooflead.api import routes as api
+from prooflead.api.mcp import make_manager
 from prooflead.auth import TokenMiddleware
 from prooflead.bounces import routes as bounces
 from prooflead.brand import routes as brand
@@ -96,7 +99,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
+        # A manager can run one time only, so each start makes a new one.
+        app.state.mcp = make_manager()
+        async with app.state.mcp.run():
+            yield
         if client is not None:
             await client.close()
         if model_http is not None:
@@ -139,6 +145,10 @@ def create_app(
     app.include_router(companies.router)
     app.include_router(signals.router)
     app.include_router(list_audits.router)
+    app.include_router(api.key_router)
+    app.include_router(api.router)
+    app.include_router(api.document_router)
+    app.router.routes.append(Route("/mcp", api.McpDoor()))
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

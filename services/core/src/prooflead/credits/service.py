@@ -37,6 +37,8 @@ log = logging.getLogger("prooflead.credits")
 RETURN_DAYS = 30
 # An export does not need this time, so staff can close an older hold.
 OLD_HOLD_HOURS = 24
+# The user ID of a key of the public API starts with this.
+KEY_USER = "key:"
 
 _LOCK = text("SELECT core.wait_for_lock(:name, :key)")
 _LOCK_TIMEOUT = "55P03"  # The PostgreSQL code of a lock that needs too much time.
@@ -99,6 +101,9 @@ _RETURNED = text(
 _LIMIT = text(
     "SELECT credits FROM core.credit_limits WHERE account_id = :account AND user_id = :user"
 )
+_KEY_LIMIT = text(
+    "SELECT daily_credits FROM core.api_keys WHERE account_id = :account AND id::text = :key"
+)
 _LIMITS = text(
     "SELECT user_id, credits FROM core.credit_limits"
     " WHERE account_id = :account AND credits IS NOT NULL ORDER BY user_id"
@@ -109,12 +114,12 @@ _SET_LIMIT = text(
     " ON CONFLICT (account_id, user_id) DO UPDATE"
     " SET credits = excluded.credits, updated_by = excluded.updated_by, updated_at = now()"
 )
-# The charges since the start of the month without their returns, and the open holds.
+# The charges since a time without their returns, and the open holds.
 _USED = text(
     "SELECT (SELECT coalesce(sum(-c.credits - (SELECT coalesce(sum(r.credits), 0)"
     "     FROM core.credit_ledger r WHERE r.charge_id = c.id)), 0)"
     "   FROM core.credit_ledger c WHERE c.account_id = :account AND c.user_id = :user"
-    "   AND c.kind = 'charge' AND c.created_at >= :month)"
+    "   AND c.kind = 'charge' AND c.created_at >= :since)"
     " + (SELECT coalesce(sum(credits - used), 0) FROM core.credit_holds"
     "   WHERE account_id = :account AND user_id = :user AND released_at IS NULL)"
 )
@@ -146,6 +151,11 @@ class NotEnough(ApiError):
 class MemberLimit(ApiError):
     def __init__(self) -> None:
         super().__init__(403, "member_limit", "This is more than your monthly credit limit.")
+
+
+class KeyLimit(ApiError):
+    def __init__(self) -> None:
+        super().__init__(403, "key_limit", "This is more than the daily credit limit of the key.")
 
 
 class Busy(ApiError):
@@ -292,11 +302,19 @@ async def take_away(session: AsyncSession, account: str, credits: int, key: str)
 async def member_use(
     session: AsyncSession, account: str, user: str, now: datetime
 ) -> tuple[int | None, int]:
-    """The monthly limit of the user, and the credits used and held of it."""
+    """The monthly limit of the user, and the credits used and held of it.
+
+    A key of the public API has a limit for each day. Without one, it cannot spend credits.
+    """
     values = {"account": account, "user": user}
-    limit = await session.scalar(_LIMIT, values)
-    month = now.astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    used = (await session.execute(_USED, values | {"month": month})).scalar_one()
+    since = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    if user.startswith(KEY_USER):
+        key = {"account": account, "key": user.removeprefix(KEY_USER)}
+        limit = await session.scalar(_KEY_LIMIT, key) or 0
+    else:
+        limit = await session.scalar(_LIMIT, values)
+        since = since.replace(day=1)
+    used = (await session.execute(_USED, values | {"since": since})).scalar_one()
     return limit, int(used)
 
 
@@ -305,7 +323,7 @@ async def _check_free_use(
 ) -> None:
     limit, used = await member_use(session, account, user, now)
     if limit is not None and used + credits > limit:
-        raise MemberLimit
+        raise KeyLimit if user.startswith(KEY_USER) else MemberLimit
     if credits > await _available(session, account):
         raise NotEnough
 

@@ -8,9 +8,10 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from prooflead.fields.models import Entity, FieldDef, FieldType, Storage, is_hidden
+from prooflead.search.filters import CENTRE
 
 # Increase this number after a change of this file. The worker then makes new indexes.
-FORMAT = 4
+FORMAT = 5
 ALIASES = {Entity.person: "people", Entity.company: "companies"}
 
 HIDDEN_FOR = "hidden_for"
@@ -92,6 +93,7 @@ def index_body(
                 "known": {"type": "keyword"},
                 # The company and all companies above it.
                 "company_tree": {"type": "keyword"},
+                CENTRE: {"type": "keyword"},
                 # The accounts whose own suppression list names the record.
                 HIDDEN_FOR: {"type": "keyword"},
                 MARKET: {"type": "keyword"},
@@ -124,12 +126,15 @@ def document(
     tree: Sequence[str],
     hidden_for: Sequence[str] = (),
     market: Sequence[str] = (),
+    centre: str | None = None,
 ) -> dict[str, Any]:
     """`fields` are the active fields. `contacts` has the keys of the contact fields with a value.
 
     For a company, `record` and `company` are the same row, and it has no `market`.
     """
     result: dict[str, Any] = {"id": str(record["id"]), "company_tree": list(tree)}
+    if centre:
+        result[CENTRE] = centre
     if hidden_for:
         result[HIDDEN_FOR] = list(hidden_for)
     if market:

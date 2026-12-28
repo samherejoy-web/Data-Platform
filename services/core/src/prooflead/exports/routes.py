@@ -36,7 +36,7 @@ Member = Annotated[AccessContext, Depends(_need_member)]
 Reader = Annotated[AccessContext, Depends(_need_reader)]
 
 
-def _exports(request: Request, ctx: AccessContext) -> Exports:
+def exports_of(request: Request, ctx: AccessContext) -> Exports:
     state = request.app.state
     if state.cipher is None:
         raise ApiError(503, "keys_missing", "The server has no keys for contact values.")
@@ -45,14 +45,16 @@ def _exports(request: Request, ctx: AccessContext) -> Exports:
 
 
 def _of_member(request: Request, ctx: Member) -> Exports:
-    return _exports(request, ctx)
+    return exports_of(request, ctx)
 
 
 def _of_reader(request: Request, ctx: Reader) -> Exports:
-    return _exports(request, ctx)
+    return exports_of(request, ctx)
 
 
-def _select(request: Request, ctx: Member) -> Callable[[ExportPriceIn], Awaitable[list[uuid.UUID]]]:
+def selector(
+    request: Request, ctx: Member
+) -> Callable[[ExportPriceIn], Awaitable[list[uuid.UUID]]]:
     state = request.app.state
     unavailable = ApiError(503, "search_unavailable", "The search does not answer. Try again.")
 
@@ -76,7 +78,7 @@ def _select(request: Request, ctx: Member) -> Callable[[ExportPriceIn], Awaitabl
 
 Work = Annotated[Exports, Depends(_of_member)]
 Read = Annotated[Exports, Depends(_of_reader)]
-Select = Annotated[Callable[[ExportPriceIn], Awaitable[list[uuid.UUID]]], Depends(_select)]
+Select = Annotated[Callable[[ExportPriceIn], Awaitable[list[uuid.UUID]]], Depends(selector)]
 
 
 @router.post("/price")
