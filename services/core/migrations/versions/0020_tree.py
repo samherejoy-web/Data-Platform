@@ -54,7 +54,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(
-        "DROP INDEX core.companies_name, core.companies_parent_name,"
-        " core.companies_parent_domain"
+        "DROP INDEX core.companies_name, core.companies_parent_name, core.companies_parent_domain"
     )
     op.execute("DROP TABLE core.company_moves")
