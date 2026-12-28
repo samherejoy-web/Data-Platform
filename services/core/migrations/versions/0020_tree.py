@@ -37,10 +37,7 @@ def upgrade() -> None:
         "GRANT SELECT, INSERT (company_id, decided, parent_id, relation, reason, created_by)"
         " ON core.company_moves TO pl_app"
     )
-    op.execute(
-        "CREATE INDEX companies_domain ON core.companies (domain)"
-        " WHERE status = 'active' AND domain IS NOT NULL"
-    )
+    # The search for a domain uses the index of migration 0012.
     op.execute(
         "CREATE INDEX companies_parent_domain ON core.companies (parent_domain)"
         " WHERE parent_domain IS NOT NULL"
@@ -58,6 +55,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(
         "DROP INDEX core.companies_name, core.companies_parent_name,"
-        " core.companies_parent_domain, core.companies_domain"
+        " core.companies_parent_domain"
     )
     op.execute("DROP TABLE core.company_moves")
