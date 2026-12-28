@@ -120,6 +120,8 @@ test('a member shows the contacts of a record for one credit', async ({
   await page.goto(at('search'));
   await page.getByLabel('Select Buyera Tester').press('Space');
   await open.click();
+  // The button is off until the price is known, and a key press does not wait for it.
+  await expect(show).toBeEnabled();
   await show.press('Enter');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('main')).toContainText('buyera@acme.example');
