@@ -46,12 +46,14 @@ class Link:
 
 
 # Two companies with the same domain give no link, because we do not know which one is correct.
+# MATERIALIZED gives each part its own plan. One plan for all these joins of 64 partitions needs
+# minutes and more than 700 MB, also if the tables are empty.
 _WANTED = """
-    WITH decision AS (
+    WITH decision AS MATERIALIZED (
         SELECT DISTINCT ON (company_id) company_id, decided, parent_id, relation
         FROM core.company_moves WHERE CAST(:one AS uuid) IS NULL OR company_id = :one
         ORDER BY company_id, id DESC
-    ), wanted AS (
+    ), wanted AS MATERIALIZED (
         SELECT c.id, coalesce(m.merged_into, d.parent_id) AS parent_id, d.relation,
                'staff' AS source, 100 AS confidence
         FROM decision d JOIN core.companies c ON c.id = d.company_id
@@ -72,7 +74,7 @@ _WANTED = """
         WHERE c.parent_domain IS NOT NULL AND c.parent_domain IS DISTINCT FROM c.domain
           AND (CAST(:one AS uuid) IS NULL OR c.id = :one)
           AND NOT EXISTS (SELECT FROM decision d WHERE d.company_id = c.id AND d.decided)
-    ), good AS (
+    ), good AS MATERIALIZED (
         SELECT w.* FROM wanted w JOIN core.companies c ON c.id = w.id AND c.status = 'active'
         JOIN core.companies p ON p.id = w.parent_id AND p.status = 'active' AND p.id <> w.id
     )
