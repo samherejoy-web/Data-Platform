@@ -20,6 +20,7 @@ from prooflead.exports.models import (
     Format,
     ReceiptRow,
 )
+from prooflead.exports.run import current_file
 from prooflead.exports.service import Exports
 from prooflead.search.client import SearchDown, SearchRefused
 from prooflead.search.service import Search, usable_fields
@@ -109,10 +110,7 @@ async def cancel(one: uuid.UUID, exports: Work) -> ExportOut:
 
 @router.get("/{one}/file")
 async def read_file(one: uuid.UUID, exports: Work, request: Request) -> Response:
-    row = await exports.file(one)
-    data = await request.app.state.storage.get(row.file_key)
-    if data is None:
-        raise ApiError(410, "file_expired", "This file is not available.")
+    row, data = await current_file(exports, request.app.state.storage, one)
     name = f"export-{row.finished_at:%Y-%m-%d}-{str(row.id)[:8]}.{row.format}"
     return Response(
         data,

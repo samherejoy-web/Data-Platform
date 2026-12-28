@@ -104,12 +104,15 @@ def upgrade() -> None:
             -- the encrypted values.
             root_id uuid,
             credits integer NOT NULL DEFAULT 0 CHECK (credits >= 0),
+            -- The charge of these credits, for their return.
+            charge_id bigint REFERENCES core.credit_ledger (id),
             content_hash bytea,
             content bytea,
             PRIMARY KEY (export_id, position),
             CHECK ((state = 'delivered') = (root_id IS NOT NULL)),
             CHECK ((state = 'delivered') = (content_hash IS NOT NULL)),
-            CHECK (state = 'delivered' OR credits = 0)
+            CHECK (state = 'delivered' OR credits = 0),
+            CHECK (credits = 0 OR charge_id IS NOT NULL)
         )
     """)
     # The database refuses a second delivery of one record in one export.
@@ -123,7 +126,8 @@ def upgrade() -> None:
     )
     _secure_account(
         "export_rows",
-        "SELECT, INSERT, UPDATE (state, retry_at, root_id, credits, content_hash, content)",
+        "SELECT, INSERT, UPDATE (state, retry_at, root_id, credits, charge_id, content_hash,"
+        " content)",
     )
 
 

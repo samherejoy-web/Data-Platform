@@ -8,6 +8,7 @@ from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
+from prooflead.control.models import Country
 from prooflead.credits.models import Key
 from prooflead.errors import ApiError
 from prooflead.plans.models import PlanKey
@@ -24,6 +25,12 @@ class ProviderName(StrEnum):
 class Period(StrEnum):
     month = "month"
     year = "year"
+
+
+class CountryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    country: Country
 
 
 class CheckoutIn(BaseModel):

@@ -253,6 +253,7 @@ async def clear_records(urls: DatabaseUrls) -> None:
         urls.superuser,
         "DELETE FROM core.company_closure",
         "DELETE FROM core.record_keys",
+        "DELETE FROM core.record_hashes",
         "DELETE FROM core.people",
         "DELETE FROM core.companies",
     )

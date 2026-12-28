@@ -30,7 +30,8 @@ from prooflead.delivery.service import EmailState, Priced, Record, staff_rights
 from prooflead.errors import ApiError
 from prooflead.exports.files import make_file
 from prooflead.exports.models import Format
-from prooflead.exports.service import DELIVERED, FILE_DAYS, RUN, close, read_export
+from prooflead.exports.recheck import DO_NOT_CALL, EXTENSION, Row, check_rows
+from prooflead.exports.service import DELIVERED, FILE_DAYS, RUN, Exports, close, read_export
 from prooflead.fields.models import CONTACT_TYPES, Entity, FieldDef, FieldType
 from prooflead.jobs import WORKER, enqueue
 from prooflead.plans.service import check_not_suspended
@@ -46,7 +47,6 @@ CHECK_DAYS = 30
 WAIT_HOURS = 24
 FAULT_WAIT = timedelta(minutes=30)
 _EXTENSION = "_extension"
-_DO_NOT_CALL = "_do_not_call"
 # A larger file needs more than some milliseconds, so a different process makes it.
 _CELLS_HERE = 5_000
 # These faults end the export. The account keeps what it got.
@@ -84,11 +84,29 @@ _REFUSED = text(
 )
 _DELIVERED = text(
     "UPDATE core.export_rows SET state = 'delivered', root_id = :root, credits = :credits,"
-    " content_hash = :hash, content = :content WHERE export_id = :id AND position = :position"
+    " charge_id = :charge, content_hash = :hash, content = :content"
+    " WHERE export_id = :id AND position = :position"
 )
-_CONTENT = text(
-    "SELECT content FROM core.export_rows WHERE export_id = :id AND state = 'delivered'"
-    " ORDER BY position"
+# Before the file: the row is like a row that never went out.
+_WITHDRAW = text(
+    "UPDATE core.export_rows SET state = :state, root_id = NULL, credits = 0, charge_id = NULL,"
+    " content_hash = NULL, content = NULL WHERE export_id = :id AND position = :position"
+)
+_CHANGE = text(
+    "UPDATE core.export_rows SET credits = 0, charge_id = NULL, content_hash = :hash,"
+    " content = :content WHERE export_id = :id AND position = :position"
+)
+_PAID = text(
+    "SELECT charge_id, sum(credits) AS credits, min(position) AS position FROM core.export_rows"
+    " WHERE export_id = :id AND credits > 0 AND position = ANY(CAST(:positions AS integer[]))"
+    " GROUP BY charge_id ORDER BY charge_id"
+)
+_ALL = text(
+    "SELECT array_agg(position) FROM core.export_rows WHERE export_id = :id AND state = 'delivered'"
+)
+# After the file: the receipt keeps the row, and only its values go away.
+_REPLACE = text(
+    "UPDATE core.export_rows SET content = :content WHERE export_id = :id AND position = :position"
 )
 _COUNTS = text(
     "SELECT state, count(*) AS rows, sum(credits) AS credits FROM core.export_rows"
@@ -150,11 +168,11 @@ def _values(record: Record, fields: Sequence[FieldDef], priced: Priced) -> dict[
         owner = record.owner(item)
         if value is not None and owner is not None and item.key in owner.contacts:
             if extra := owner.row["attributes"].get(f"{item.key}{_EXTENSION}"):
-                value = f"{value} ext. {extra}"
+                value = f"{value}{EXTENSION}{extra}"
             if item.type == FieldType.phone:
                 # Also without this column in the order, because the customer must know it.
                 flag = delivery.do_not_call(owner, owner.contacts[item.key])
-                values[f"{item.key}{_DO_NOT_CALL}"] = flag
+                values[f"{item.key}{DO_NOT_CALL}"] = flag
         if value is not None:
             values[item.key] = value
     return values
@@ -174,11 +192,11 @@ def _with_flags(
 ) -> list[dict[str, str]]:
     """Each phone column gets its do-not-call column, if the order does not have it."""
     there = {item["key"] for item in columns}
-    flags = {key for row in rows for key in row if key.endswith(_DO_NOT_CALL)} - there
+    flags = {key for row in rows for key in row if key.endswith(DO_NOT_CALL)} - there
     result = []
     for item in columns:
         result.append(dict(item))
-        flag = f"{item['key']}{_DO_NOT_CALL}"
+        flag = f"{item['key']}{DO_NOT_CALL}"
         if flag in flags:
             result.append({"key": flag, "label": f"{item['label']} do not call"})
     return result
@@ -399,6 +417,7 @@ class ExportWork:
                         "position": position,
                         "root": result.record_id,
                         "credits": result.credits,
+                        "charge": charge if result.credits else None,
                         "hash": hashlib.sha256(content.encode()).digest(),
                         "content": self.cipher.seal(content),
                     }
@@ -417,14 +436,13 @@ class ExportWork:
 
     async def _finish(self, row: Any) -> None:
         """Makes the file and the receipt. It gives the same file each time."""
+        rows = await self._last_check(row)
         async with self.database.session(WORKER) as session:
-            sealed = list(await session.scalars(_CONTENT, {"id": row.id}))
             counts = {item.state: item for item in await session.execute(_COUNTS, {"id": row.id})}
-        rows = [json.loads(self.cipher.open(item)) for item in sealed]
         columns = _with_flags(row.columns, rows)
         file_key = digest = None
         size = 0
-        if sealed:
+        if rows:
             names = [(item["key"], item["label"]) for item in columns]
             data = await file_of(Format(row.format), names, rows)
             file_key = f"exports/{row.id}.{row.format}"
@@ -458,6 +476,43 @@ class ExportWork:
             values = {"id": row.id, "now": now, "file": file_key, "receipt": json.dumps(receipt)}
             await session.execute(_DONE, values)
 
+    async def _last_check(self, row: Any) -> list[dict[str, Any]]:
+        """The rows that can go out now. The account gets the credits of the others back.
+
+        A row that loses a part of its values stays in the file, and it costs nothing.
+        """
+        refused = "removed"
+        try:
+            async with self.database.session(WORKER) as session:
+                rows = await check_rows(session, self.cipher, row)
+        except ApiError as error:
+            if error.code != "country_refused":
+                raise
+            refused = error.code
+            async with self.database.session(WORKER) as session:
+                positions = await session.scalar(_ALL, {"id": row.id})
+            rows = [Row(one, None, True) for one in positions or ()]
+        if changed := [item for item in rows if item.changed]:
+            async with self.database.session(WORKER) as session:
+                await credits.lock_account(session, row.account_id)
+                values = {"id": row.id, "positions": [item.position for item in changed]}
+                for paid in (await session.execute(_PAID, values)).all():
+                    key = f"export:{row.id}:back:{paid.position}"
+                    await credits.give_back(session, paid.charge_id, int(paid.credits), key)
+                for item in changed:
+                    place = {"id": row.id, "position": item.position}
+                    if item.values is None:
+                        await session.execute(_WITHDRAW, place | {"state": refused})
+                        continue
+                    content = json.dumps(item.values, default=str, sort_keys=True)
+                    place |= {
+                        "hash": hashlib.sha256(content.encode()).digest(),
+                        "content": self.cipher.seal(content),
+                    }
+                    await session.execute(_CHANGE, place)
+            log.info("export rows withdrawn", extra={"records": len(changed)})
+        return [item.values for item in rows if item.values is not None]
+
     async def gave_up(self, one: uuid.UUID) -> None:
         """The last attempt failed. The held credits must not stay held for all time."""
         async with self.database.session(WORKER) as session:
@@ -472,6 +527,37 @@ class ExportWork:
             # The next sweep starts the work for the file. The account paid for these records.
             wake = {"id": one, "at": self.now() + FAULT_WAIT, "status": "closing"}
             await session.execute(_WAKE, wake)
+
+
+async def current_file(exports: Exports, storage: Storage, one: uuid.UUID) -> tuple[Any, bytes]:
+    """The export and its file, without the records that closed after the file was made.
+
+    The customer could read the first file before, so a later change gives no credits back.
+    """
+    row = await exports.file(one)
+    async with exports.database.session(exports.ctx) as session:
+        rows = await check_rows(session, exports.cipher, row)
+    if changed := [item for item in rows if item.changed]:
+        names = [(item["key"], item["label"]) for item in row.receipt["columns"]]
+        left = [item.values for item in rows if item.values is not None]
+        # The file comes first. After a stop, the next download finds the same rows again.
+        await storage.put(row.file_key, await file_of(Format(row.format), names, left))
+        values = [
+            {
+                "id": row.id,
+                "position": item.position,
+                "content": item.values
+                and exports.cipher.seal(json.dumps(item.values, default=str, sort_keys=True)),
+            }
+            for item in changed
+        ]
+        async with exports.database.session(WORKER) as session:
+            await session.execute(_REPLACE, values)
+        log.info("export file made again", extra={"records": len(changed)})
+    data = await storage.get(row.file_key)
+    if data is None:
+        raise ApiError(410, "file_expired", "This file is not available.")
+    return row, data
 
 
 async def queue_due(database: Database) -> int:

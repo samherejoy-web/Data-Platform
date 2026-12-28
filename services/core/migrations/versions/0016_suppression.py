@@ -32,11 +32,29 @@ def _secure(table: str, rights: str, *policies: str) -> None:
 
 def upgrade() -> None:
     op.execute("ALTER TABLE core.record_sources ADD COLUMN hashes bytea[]")
-    # Without fastupdate, a search never reads a long list of new rows.
-    op.execute(
-        "CREATE INDEX record_sources_hashes ON core.record_sources"
-        " USING gin (hashes) WITH (fastupdate = off)"
-    )
+    # The records of each hash. With row security, PostgreSQL uses no index for a search in an
+    # array, so the hashes need their own rows. The import writes them.
+    op.execute("""
+        CREATE TABLE core.record_hashes (
+            digest bytea NOT NULL,
+            record_id uuid NOT NULL,
+            entity text NOT NULL CHECK (entity IN ('person', 'company')),
+            PRIMARY KEY (digest, record_id)
+        ) PARTITION BY HASH (digest)
+    """)
+    op.execute("""
+        DO $$ BEGIN
+            FOR n IN 0..15 LOOP
+                EXECUTE format('CREATE TABLE core.%I PARTITION OF core.record_hashes
+                    FOR VALUES WITH (MODULUS 16, REMAINDER %s)',
+                    'record_hashes_' || lpad(n::text, 2, '0'), n);
+            END LOOP;
+        END $$
+    """)
+    op.execute("ALTER TABLE core.record_hashes ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE core.record_hashes FORCE ROW LEVEL SECURITY")
+    op.execute(f"CREATE POLICY staff_all ON core.record_hashes USING ({_STAFF})")
+    op.execute("GRANT SELECT, INSERT, DELETE ON core.record_hashes TO pl_app")
     op.execute(
         "CREATE INDEX record_sources_no_hashes ON core.record_sources (record_id)"
         " WHERE hashes IS NULL"
@@ -192,4 +210,5 @@ def downgrade() -> None:
         "DROP TABLE core.account_suppressions, core.suppression_reversals, core.suppressions"
     )
     op.execute("DROP FUNCTION core.check_entry(), core.check_reversal()")
+    op.execute("DROP TABLE core.record_hashes")
     op.execute("ALTER TABLE core.record_sources DROP COLUMN hashes")

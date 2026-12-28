@@ -110,9 +110,20 @@ async def api(
         )
     )
     found = Api(app, kit)
+    await bill(kit)
     yield found
     await found.http.aclose()
     await app.state.database.dispose()
+
+
+async def bill(kit: Kit, country: str = "US", account: str = "a") -> None:
+    """The billing country. Without it, an account gets no contact values."""
+    await run_as(
+        kit.urls.superuser,
+        "INSERT INTO core.billing_accounts (account_id, country)"  # noqa: S608
+        f" VALUES ('{account}', '{country}')"
+        " ON CONFLICT (account_id) DO UPDATE SET country = excluded.country",
+    )
 
 
 async def set_plan(kit: Kit, plan: str = "starter", status: str = "approved") -> None:

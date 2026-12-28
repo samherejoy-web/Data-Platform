@@ -175,8 +175,25 @@ async def for_account(session: AsyncSession, account: str) -> tuple[Gates, str]:
     """
     gates = await active(session)
     if await session.scalar(_BILLING, {"account": account}) in gates.refused_buyers:
-        raise ApiError(403, "country_refused", "We cannot sell data to your billing country.")
+        raise refused_buyer()
     return gates, (await active_plan(session, account)).key
+
+
+def refused_buyer() -> ApiError:
+    return ApiError(403, "country_refused", "We cannot sell data to your billing country.")
+
+
+async def need_country(session: AsyncSession, account: str) -> None:
+    """Stops an account without a billing country before its first contact value.
+
+    Without the country, nobody knows if we can sell to this account.
+    """
+    if await session.scalar(_BILLING, {"account": account}) is None:
+        raise ApiError(
+            409,
+            "country_missing",
+            "First, the owner must select the billing country on the Billing page.",
+        )
 
 
 def without_closed(

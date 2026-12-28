@@ -887,6 +887,35 @@ async def test_no_payment_data_is_stored_or_logged(
         assert private not in audit + logs
 
 
+def test_an_account_gives_its_billing_country(shop: Shop, database_urls: DatabaseUrls) -> None:
+    """The country comes before the first contact value, also without a payment."""
+
+    def put(country: str, **who: Any) -> Any:
+        body = {"country": country}
+        return shop.client.put("/v1/billing-country", json=body, headers=shop.headers(**who))
+
+    assert put("FR", role="member").status_code == 403
+    assert put("fr").status_code == put("ZZ").status_code == 422
+    assert put("CA").json()["country"] == "CA"
+    assert code(shop.checkout(pack="pack_1000", country=None)) == (422, "country_not_supported")
+    assert put("FR", role="billing").json()["country"] == "FR"
+    # A person cannot leave a refused country with one more click.
+    assert code(put("US")) == (403, "country_refused")
+    assert code(shop.checkout(pack="pack_1000", country="US")) == (403, "country_refused")
+    assert put("FR").status_code == 200
+    assert put("US", acc="b").status_code == 200
+    query = "SELECT target || ' ' || (after ->> 'country') FROM core.audit_log ORDER BY id"
+    rows = asyncio.run(scalars(database_urls.superuser, text(query)))
+    assert rows == ["account:a CA", "account:a FR", "account:b US"]
+
+
+def test_the_country_stays_after_a_payment(shop: Shop) -> None:
+    shop.pack()
+    body = {"country": "IN"}
+    answer = shop.client.put("/v1/billing-country", json=body, headers=shop.headers())
+    assert code(answer) == (409, "currency_fixed")
+
+
 async def test_a_customer_session_only_reads(shop: Shop, database: Database) -> None:
     """An order gives credits, so a customer must not write its price or its end."""
     shop.pack()
