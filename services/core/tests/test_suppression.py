@@ -706,6 +706,7 @@ def test_no_other_code_reads_the_records() -> None:
         "control/suppression.py",  # Only the hashes.
         "imports/load.py",
         "listaudit/service.py",  # Only IDs. The check examines them before a count.
+        "reseal.py",  # Only the encrypted bytes. It gives back only counts.
         "search/copy.py",
         "signals/service.py",  # Only the domains of the companies.
     }

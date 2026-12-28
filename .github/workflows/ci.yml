@@ -64,8 +64,12 @@ jobs:
             -e action.auto_create_index=false \
             -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" opensearchproject/opensearch:3.10.1
           timeout 120 sh -c 'until curl -fsS http://127.0.0.1:9200/_cluster/health; do sleep 1; done'
-      - run: uv run --locked pytest -q
+      # The storage tests use this copy of Azure Blob Storage.
+      - run: docker run -d --name azurite -p 127.0.0.1:10000:10000 mcr.microsoft.com/azure-storage/azurite:3.35.0 azurite-blob --blobHost 0.0.0.0 --inMemoryPersistence --skipApiVersionCheck
+      - run: uv run --locked --all-extras pytest -q
         working-directory: services/core
+        env:
+          PL_TEST_AZURE_URL: http://127.0.0.1:10000
 
   web-lint:
     runs-on: ubuntu-24.04
@@ -106,6 +110,19 @@ jobs:
       # The tests use the classes. This step makes sure that the one jar starts too.
       - run: java -jar target/connector.jar --help
 
+  cloud-files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: |
+          for cloud in aws azure; do
+            helm lint --strict deploy/helm/prooflead -f "deploy/helm/prooflead/values-$cloud.yaml" \
+              --set domain=a.example,web.smtp.host=m.example,web.smtp.from=x@a.example
+            docker run --rm -v "$PWD/deploy/terraform/$cloud:/tf" -w /tf --entrypoint sh \
+              hashicorp/terraform:1.14 -c \
+              'terraform fmt -check && terraform init -backend=false -input=false && terraform validate'
+          done
+
   # Builds the real images, and starts them with the production files.
   production-check:
     runs-on: ubuntu-24.04
@@ -136,7 +153,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
-      - run: uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+      - run: uv export --locked --all-extras --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
       # Pillow has no corrected version for CVE-2026-137940. The fault is in ImageMath with a TIFF
       # image. We do not use ImageMath, and brand/images.py opens only PNG, JPEG and WebP.
       # Remove this exception when a new Pillow version is available.

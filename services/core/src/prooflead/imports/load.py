@@ -503,29 +503,33 @@ async def _save_sources(
         contacts = {name: fields.pop(name) for name in list(fields) if name in schema.contacts}
         values.append(
             {
-                "record": record,
-                "batch": batch.id,
-                "entity": str(entity),
-                "date": batch.source_date,
-                "priority": batch.priority,
-                "fields": json.dumps(fields),
-                "contacts": _seal(cipher, contacts),
-                "keys": json.dumps([[kind, digest.hex()] for kind, digest in sorted(source.keys)]),
-                "company": company,
-                "hashes": sorted(source.hashes),
+                "record_id": str(record),
+                "fields": fields,
+                "contacts": _hex(_seal(cipher, contacts)),
+                "keys": [[kind, digest.hex()] for kind, digest in sorted(source.keys)],
+                "company_id": company and str(company),
+                "hashes": [_hex(digest) for digest in sorted(source.hashes)],
             }
         )
     await session.execute(
         text(
             "INSERT INTO core.record_sources (record_id, batch_id, entity, source_date, priority,"
-            " fields, contacts, keys, company_id, hashes) VALUES (:record, :batch, :entity, :date,"
-            " :priority, CAST(:fields AS jsonb), :contacts, CAST(:keys AS jsonb), :company,"
-            " CAST(:hashes AS bytea[]))"
+            " fields, contacts, keys, company_id, hashes)"
+            " SELECT record_id, :batch, :entity, :date, :priority, fields, contacts, keys,"
+            " company_id, hashes FROM jsonb_to_recordset(CAST(:rows AS jsonb))"
+            " AS n (record_id uuid, fields jsonb, contacts bytea, keys jsonb, company_id uuid,"
+            " hashes bytea[])"
             " ON CONFLICT (record_id, batch_id) DO UPDATE SET fields = excluded.fields,"
             " contacts = excluded.contacts, keys = excluded.keys, company_id = excluded.company_id,"
             " hashes = excluded.hashes"
         ),
-        values,
+        {
+            "batch": batch.id,
+            "entity": str(entity),
+            "date": batch.source_date,
+            "priority": batch.priority,
+            "rows": json.dumps(values),
+        },
     )
     await _add_hashes(
         session,
@@ -615,6 +619,11 @@ async def fill_hashes(database: Database, cipher: ContactCipher, limit: int = 10
             mine = [row.record_id for row, _ in found]
             await queue_records(session, entity, (await roots_of(session, mine)).values())
     return len(rows)
+
+
+def _hex(value: bytes | None) -> str | None:
+    """The text form of bytea, because the rows go to the database as JSON."""
+    return None if value is None else "\\x" + value.hex()
 
 
 def _seal(cipher: ContactCipher, contacts: dict[str, Any]) -> bytes | None:
@@ -727,8 +736,7 @@ async def _rebuild(
                     "status": "merged" if member != root else "removed" if empty else "active",
                     "merged_into": None if member == root else str(root),
                     "attributes": values,
-                    # The text form of bytea, because the row goes to the database as JSON.
-                    "contacts": None if sealed is None else "\\x" + sealed.hex(),
+                    "contacts": _hex(sealed),
                 }
             )
     await _write_records(session, schema, entity, records)

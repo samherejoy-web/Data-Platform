@@ -39,12 +39,12 @@ test-core: secrets
 	cd $(CORE) && PL_TEST_S3_ACCESS_KEY="$$access" PL_TEST_S3_SECRET_KEY="$$secret" \
 		PL_TEST_DATABASE_URL="$$app" PL_TEST_MIGRATION_DATABASE_URL="$$owner" \
 		PL_TEST_SUPERUSER_DATABASE_URL="postgresql+asyncpg://prooflead:$$password@127.0.0.1:5432/prooflead" \
-		uv run --locked pytest -q
+		uv run --locked --all-extras pytest -q
 
 lint-core:
-	cd $(CORE) && uv run --locked ruff check . \
-		&& uv run --locked ruff format --check . \
-		&& uv run --locked mypy --strict src
+	cd $(CORE) && uv run --locked --all-extras ruff check . \
+		&& uv run --locked --all-extras ruff format --check . \
+		&& uv run --locked --all-extras mypy --strict src
 
 # Installs the packages again when the lock file changes. No package runs its install script.
 $(WEB_MODULES): $(WEB)/package-lock.json

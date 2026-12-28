@@ -28,5 +28,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("REVOKE UPDATE (filters) ON core.exports FROM pl_app")
+    op.execute("REVOKE UPDATE (content) ON core.export_rows FROM pl_app")
     for table in _TABLES:
         _trigger(table, "")
