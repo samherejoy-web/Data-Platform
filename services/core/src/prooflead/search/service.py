@@ -215,6 +215,9 @@ class Snapshots:
             del self._found[entity]
 
 
+# OpenSearch puts its own names, such as `doc_count` and sometimes `meta`, next to our fields.
+_COUNT = "field:"
+
 # Latin letters that Unicode does not split into a letter and a mark.
 _LETTERS = str.maketrans(
     {"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "đ": "d", "ð": "d", "ł": "l", "þ": "th",
@@ -522,7 +525,7 @@ class Search:
             "POST", f"/{index}/_search", {"size": 0, "track_total_hits": False, "aggs": parts}
         )
         return {
-            name: [
+            name.removeprefix(_COUNT): [
                 ValueCount(
                     value=self._label(bucket),
                     count=_rounded(bucket["doc_count"]),
@@ -532,7 +535,7 @@ class Search:
             ]
             for part in answer["aggregations"].values()
             for name, found in part.items()
-            if isinstance(found, dict)
+            if name.startswith(_COUNT)
         }
 
     def _count_parts(self, body: CountsBody, markets: list[dict[str, Any]]) -> dict[str, Any]:
@@ -543,7 +546,7 @@ class Search:
             query = self._query(_without(body.filters, item.field), markets)
             name = names.setdefault(json.dumps(query, sort_keys=True), f"part{len(names)}")
             part = parts.setdefault(name, {"filter": query, "aggs": {}})
-            part["aggs"][item.field] = self._count_values(item)
+            part["aggs"][_COUNT + item.field] = self._count_values(item)
         return parts
 
     def _count_values(self, item: CountField) -> dict[str, Any]:

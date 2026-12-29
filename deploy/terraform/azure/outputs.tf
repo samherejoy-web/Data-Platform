@@ -4,7 +4,7 @@ output "values" {
     PL_AZURE_ACCOUNT = azurerm_storage_account.files.name
     PL_KEY_ID        = azurerm_key_vault_key.data.id
     client_id        = azurerm_user_assigned_identity.app.client_id
-    cidr             = azurerm_virtual_network.main.address_space[0]
+    cidr             = one(azurerm_virtual_network.main.address_space)
   }
 }
 

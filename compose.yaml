@@ -160,8 +160,7 @@ services:
       postgres: {condition: service_healthy}
       storage: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
-    healthcheck:
-      disable: true
+    # No health check. Do not write "disable: true", because "up --wait" then fails in Compose 2.
     restart: unless-stopped
     # It gives an open job back before it stops.
     stop_grace_period: 30s

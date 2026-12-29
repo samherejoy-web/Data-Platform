@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 
 // Each test file gets a new key pair. No key is in the repository.
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -15,6 +15,8 @@ process.env.NEXTAUTH_SECRET = 'a-secret-for-tests-only';
 process.env.NEXTAUTH_URL = 'http://web.example';
 process.env.APP_URL = 'http://web.example';
 process.env.PL_REDIS_URL ??= 'redis://127.0.0.1:6379/0';
+// All test files use one address. Each file counts its own attempts, else they use up one limit.
+process.env.PL_LIMIT_PREFIX = `${process.env.PL_LIMIT_PREFIX ?? ''}${randomUUID()}:`;
 process.env.AUTH_PROVIDERS = 'credentials,saml,idp-initiated';
 process.env.FEATURE_TEAM_DSYNC = 'true';
 
