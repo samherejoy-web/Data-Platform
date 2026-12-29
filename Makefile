@@ -55,8 +55,9 @@ $(WEB_MODULES): $(WEB)/package-lock.json
 web-packages: $(WEB_MODULES)
 	cd $(WEB) && npm run generate
 
-# Two groups: Jest (it also starts the real core service), then the browser tests.
-# Each group makes its own database and drops it.
+# Jest (it also starts the real core service), then the browser tests in groups.
+# Each group makes its own database and drops it. PART is unit, flow, settings or rest. Without it, all run.
+PART ?= all
 test-web: secrets web-packages
 	docker compose up -d --wait postgres valkey mail storage opensearch
 	app="$(call env,PL_DATABASE_URL)"; owner="$(call env,PL_MIGRATION_DATABASE_URL)"; \
@@ -65,10 +66,10 @@ test-web: secrets web-packages
 	container="$$(docker compose ps -q postgres)"; \
 	cd $(WEB) && export PL_TEST_POSTGRES_CONTAINER="$$container" PL_TEST_DATABASE_URL="$$app" PL_TEST_MIGRATION_DATABASE_URL="$$owner" \
 		PL_TEST_SUPERUSER_DATABASE_URL="postgresql+asyncpg://prooflead:$$password@127.0.0.1:5432/prooflead" \
-		&& node scripts/with-test-db.mjs npm test \
-		&& npm run build \
-		&& npx playwright install chromium \
-		&& node scripts/with-test-db.mjs npm run test:e2e
+		&& case "$(PART)" in unit|all) node scripts/with-test-db.mjs npm test ;; esac \
+		&& case "$(PART)" in unit) ;; *) npm run build \
+			&& npx playwright install chromium \
+			&& sh scripts/e2e.sh "$(PART)" ;; esac
 
 lint-web: web-packages
 	cd $(WEB) && npm run check-types && npm run check-lint && npm run check-format \

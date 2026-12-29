@@ -17,7 +17,7 @@
     "team:domain": "node scripts/team-domain.mjs",
     "test": "jest",
     "test:design": "playwright test -c playwright.design.config.ts",
-    "test:e2e": "npm run test:design && playwright test"
+    "test:e2e": "sh scripts/e2e.sh"
   },
   "dependencies": {
     "@boxyhq/react-ui": "3.6.0",
