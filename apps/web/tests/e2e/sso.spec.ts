@@ -139,6 +139,8 @@ test('sign in with single sign-on', async ({ page }) => {
 
 test('sign in from the identity provider', async ({ page }) => {
   await page.goto(startUrl);
+  // The page names the account and asks, because a stranger can send such a link.
+  await page.getByRole('button', { name: `Sign in as ${user.email}` }).click();
   await new LoginPage(page).loggedInCheck(team.slug);
 });
 

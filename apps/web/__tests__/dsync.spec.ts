@@ -91,6 +91,18 @@ it('adds, removes and adds again a user of the domain', async () => {
   expect((await memberOf(ours.id, email))?.role).toBe('MEMBER');
 });
 
+it('removes a user who got a new email in the directory', async () => {
+  const [before, after] = [`old@${ours.domain}`, `new@${ours.domain}`];
+  const { id } = (await provision(directory, 'POST', { email: before })).json;
+  await provision(directory, 'PUT', { email: after }, id);
+  // The person stays one member, and gets no second account.
+  expect(await memberOf(ours.id, before)).not.toBeNull();
+  expect(await memberOf(ours.id, after)).toBeNull();
+  await provision(directory, 'PUT', { email: after, active: false }, id);
+  expect(await memberOf(ours.id, before)).toBeNull();
+  expect(await prisma.teamMember.count({ where: { teamId: ours.id } })).toBe(1);
+});
+
 it('ignores a user of a domain that the team does not own', async () => {
   const victim = await createUser();
   const made = await provision(directory, 'POST', {

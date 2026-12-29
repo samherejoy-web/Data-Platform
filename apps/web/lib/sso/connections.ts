@@ -96,6 +96,14 @@ const call = async <T>(work: Promise<T>) => {
   try {
     return await work;
   } catch (error: any) {
+    // The library gives this fault the status 500.
+    if (error?.message === 'EntityID already exists for different tenant') {
+      throw new ApiError(
+        409,
+        'A different team uses this identity provider. Ask our support team.',
+        'provider_in_use'
+      );
+    }
     if (error?.name === 'JacksonError' && error.statusCode < 500) {
       throw new ApiError(error.statusCode, error.message);
     }

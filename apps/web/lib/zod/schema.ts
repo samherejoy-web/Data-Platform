@@ -140,7 +140,11 @@ export const updateDirectorySchema = z.object({
   deactivated: z.boolean().optional(),
 });
 
-export const idpLoginSchema = z.object({ code: z.string().min(1).max(200) });
+// First the code of the identity provider, then the ticket after the person agreed.
+export const idpLoginSchema = z.union([
+  z.object({ code: z.string().min(1).max(200) }),
+  z.object({ ticket: z.string().min(1).max(300) }),
+]);
 
 export const staffSetupSchema = z.object({
   password: z

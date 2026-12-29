@@ -154,17 +154,20 @@ model TeamDomain {
 }
 
 model TeamMember {
-  id        String   @id @default(uuid())
-  teamId    String
-  userId    String
-  role      Role     @default(MEMBER)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now())
+  id              String   @id @default(uuid())
+  teamId          String
+  userId          String
+  role            Role     @default(MEMBER)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now())
+  // The directory and its ID of the person. It stays the same when the email changes.
+  directoryUserId String?
 
   team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([teamId, userId])
+  @@unique([teamId, directoryUserId])
   @@index([userId])
 }
 

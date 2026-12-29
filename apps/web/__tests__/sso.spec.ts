@@ -324,6 +324,24 @@ describe('the SSO connections of a team', () => {
     expect(await count(other.id)).toBe(1);
   });
 
+  it('refuses an identity provider that a different team uses', async () => {
+    const rawMetadata = samlMetadata(`https://idp.example/${randomUUID()}`);
+    await (
+      await jackson()
+    ).apiController.createSAMLConnection({
+      tenant: other.id,
+      product,
+      defaultRedirectUrl: 'http://web.example/auth/idp-login',
+      redirectUrl: 'http://web.example',
+      rawMetadata,
+    });
+    const reply = await request('POST', {}, { rawMetadata });
+    expect(reply.status).toBe(409);
+    expect(reply.json.error.code).toBe('provider_in_use');
+    expect(await count(team.id)).toBe(0);
+    expect(await count(other.id)).toBe(2);
+  });
+
   it('refuses a connection when the team has no confirmed domain', async () => {
     await prisma.teamDomain.deleteMany({ where: { teamId: team.id } });
     const reply = await request(

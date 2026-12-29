@@ -1,4 +1,5 @@
 import dns from 'node:dns';
+import type http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type { LookupFunction } from 'node:net';
@@ -88,6 +89,43 @@ export const fetchPublic = (value: string) =>
     request.on('error', fail);
   });
 
+// Stops each request of this agent that takes too long or gets too many bytes. The SSO library has
+// no limits, so a provider can else fill the memory with one answer that has no end.
+export const limitAgent = (
+  agent: http.Agent,
+  { bytes = MAX_BYTES, milliseconds = TIMEOUT_MS } = {},
+  isFree: (host?: string | null) => boolean = () => false
+) => {
+  // Node.js calls this method for each request, but the types do not have it.
+  const target = agent as unknown as {
+    addRequest: (req: http.ClientRequest, options: http.RequestOptions) => void;
+  };
+  const addRequest = target.addRequest.bind(agent);
+  target.addRequest = (req, options) => {
+    addRequest(req, options);
+    if (isFree(options.host)) return;
+    const start = Date.now();
+    let before: number | undefined;
+    const timer = setInterval(() => {
+      // A connection can have more than one request, so this counts from the start of this one.
+      const read = req.socket?.bytesRead ?? 0;
+      before ??= req.reusedSocket ? read : 0;
+      const isLate = Date.now() - start > milliseconds;
+      if (!isLate && read - before <= bytes) return;
+      clearInterval(timer);
+      const error = new Error(
+        isLate ? 'The provider is too slow.' : 'The provider sends too much.'
+      );
+      const { res } = req as unknown as { res?: http.IncomingMessage };
+      req.destroy(error);
+      // After the start of the answer, Node.js gives this error to the answer only.
+      if (res && req.listenerCount('error')) req.emit('error', error);
+    }, 50);
+    timer.unref();
+    req.once('close', () => clearInterval(timer));
+  };
+};
+
 // The SSO library calls an OIDC provider with the default agent of Node.js, at each sign-in.
 // This makes the same check for those connections. NextAuth calls our own address in that way.
 export const protectDefaultAgent = () => {
@@ -99,4 +137,5 @@ export const protectDefaultAgent = () => {
     hostname === ownHost
       ? dns.lookup(hostname, settings, callback)
       : publicLookup(hostname, settings, callback);
+  limitAgent(https.globalAgent, {}, (host) => host === ownHost);
 };
