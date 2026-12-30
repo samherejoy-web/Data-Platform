@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 2026-12-29
+Updated: 2026-12-30
 
 ## Goal
 
@@ -9,31 +9,24 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 ## Current state
 
 - The user approved the design: `docs/superpowers/specs/2026-12-24-prooflead-design.md`. Section 13 has the release order. The launch point is release 7.
-- Releases 1 to 5 are complete and merged into `release-1-base`. They are ready for the review of the user. Nobody deployed them.
-- `make check-production` passed on 2026-12-28 at `294fa2d`, with real images, HTTPS, import, search, closed markets, backup and restore. The merge has the same code.
-- All test groups of releases 1 to 5 passed, but not in one run. Each group that failed ran again after its correction.
-- Release 3 answers in 395 ms (p95) with 200,000 people and 5 searches at a time.
-- An import now shows how many rows have people without a country that we can read. The market gate hides these people.
-- The code on `r6` corrects the minor findings of releases 3 and 5 (Tasks 24 and 25), and has the search screen of Task 23.
-- A members browser test failed one time on 2026-12-28 and then passed. High load is a probable cause, but it is not proved.
-- The code of releases 6 and 7 is on the branch `r6`, which contains `r6-intelligence`, `r6-list-audit` and `release-1-base`. It is on GitHub at `928bda5`. It is not merged.
-- On 2026-12-29 all 581 jest tests, types and lint passed on the code of `928bda5`. Core group 2 passed (1,284 tests). Core group 1 (1,283 tests), the build and the browser tests still ran at this update. `make check-production` did not run.
-- `928bda5` corrects the single sign-on findings M6, M8, M9 and M11 (Task 22). It adds the migration `20261229010000_directory_user_id`.
+- Releases 1 to 6 are complete and merged into `release-1-base`. Nobody deployed them.
+- The code of release 7 is also merged: the Helm chart, the Terraform files, the key service and `docs/LAUNCH.md`. The cloud files never ran in a real cloud.
+- CI run 52662850506 passed all 12 jobs at `97013e9` on 2026-12-30. This is the merged code. Only this handoff and the task list are newer.
+- The code is ready for a private test server. It is not ready for a public launch. `docs/LAUNCH.md` has the open gates.
+- On 2026-12-30 the public API and the MCP server gave error 502 in the production setup, because the proxy could not find `core`. `581e0c5` corrects it, and the production check now calls both.
+- `.env.production.example` had wrong names for the Stripe keys. An `.env.production` from before `581e0c5` needs the names that start with `PL_`.
+- Release 3 answers in 395 ms (p95) with 200,000 people and 5 searches at a time. A test with 100 million records did not run.
 - If a person gets a new email in the directory, the person keeps the old account. Single sign-on with the new email is refused.
-- `docs/LAUNCH.md` on `r6` has the launch gates. It says that the project is not ready for a public launch.
-- The AWS and Azure files in `deploy/` on `r6` never ran in a real cloud.
-- A test with 100 million records did not run.
-- The worktrees are in `/tmp/claude-1000/prooflead-wt/`. A stop of the codespace removes them. Then run `git worktree prune`, and make them again from the branches.
-- `autosave.sh loop` in the ledger folder saves uncommitted worktree files in `refs/autosave/BRANCH` every 2 minutes. Start it after each restart.
-- This codespace has an idle timeout of 30 minutes (checked on 2026-12-28). The user setting of 200 minutes changes only new codespaces.
 - The production files are for one server: `compose.production.yaml`, `deploy/Caddyfile` and `scripts/`. The guide is `docs/DEPLOY.md`.
-- The first CI run on `r6` (52281527279) had four failed jobs. `fad4070` corrects them. Read the result of run 52425680913 before you merge.
-- The mail client now needs TLS when `SMTP_USER` is set. No test used a real external mail server.
-- No independent agent reviewed the production files.
+- The mail client needs TLS when `SMTP_USER` is set. No test used a real external mail server.
+- No independent agent reviewed the production files. The controller examined them on 2026-12-30.
+- The worktree of `r6` is in `/tmp/claude-1000/prooflead-wt/`. A stop of the codespace removes it. Then run `git worktree prune`.
+- `autosave.sh loop` in the ledger folder saves uncommitted worktree files in `refs/autosave/BRANCH` every 2 minutes. Start it after each restart.
+- This codespace has an idle timeout of 30 minutes (checked on 2026-12-28).
 - The progress ledger is `.superpowers/sdd/2026-12-24-release-1-base/progress.md`. Git does not track it. `web-gate.sh` and `core-test.sh` in that folder run the checks in groups.
 - Before the tests, run `docker start prooflead-storage-1 prooflead-web-mail`, `test-db.sh` and `test-search.sh`. Without them, many tests fail.
-- An image build needs about 3 GB of the main disk. Build one image at a time, and run `docker builder prune -af` after each. `slot.sh` stops with less than 2 GB free.
-- The local app uses the tested images with the tag `0.1.0`. A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
+- An image build needs about 3 GB of the main disk. Build one image at a time, and run `docker builder prune -af` after each.
+- The local app uses old images (release 5) with the tag `0.1.0`. A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
 - An old `.env` needs `make secrets` for the new keys.
 
 ## Decisions from the user
@@ -58,6 +51,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The production check failed when its people had no country, because the market gate hid them. Test people need a country.
 - The first production check failed. The core container could not read the migrations, because the host had strict file modes. The Dockerfile now sets the owner.
 
+- The local production check failed on 2026-12-30, because the disk was 92% full. OpenSearch refuses a new index above 90%. The check now stops early. Use CI for it, or free some disk first.
 - `core-shards.sh` runs no test when a test name has special characters. Split the core tests by file, and read the exit code of pytest.
 - Uncommitted corrections of 2026-12-28 were lost in a restart. Commit early.
 
@@ -65,14 +59,13 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 - `pillow` 13.0.0 has CVE-2026-137940 and no corrected version. The app does not use the faulty part. The CI has an exception. Remove it when a new version is available.
 - `npm audit` shows 16 moderate findings and no high finding.
-- `storage.py` has the fixed S3 region `us-east-1` (Task 21).
-- Single sign-on: the browser test of the new question page has no result yet (Task 22).
+- Single sign-on: no test used a real identity provider.
 - The file `a.py` is not in Git, and its owner is not known. Ask the user before you remove it.
 
 ## Next steps
 
-1. Read the results of core group 1, the browser tests and CI run 52425680913 on `r6`.
-2. Run `make check-production` on `r6`. If all checks pass, merge it into `release-1-base` (Tasks 20 to 25).
-3. Ask the user to select a private test server. The user decided on 2026-12-28 to test after the whole codebase is complete.
-4. Push the branches again after each merge. Scan new commits for secrets first.
-5. Ask the user for: header rows from real source files, prices and GST data, and a server with a domain and a mail server.
+1. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
+2. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
+3. On a larger server, run the load test and the test with 100 million records (Task 21).
+4. Go through the open gates of `docs/LAUNCH.md`. The legal review and the penetration test need external persons.
+5. Scan new commits for secrets before each push.

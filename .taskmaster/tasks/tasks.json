@@ -237,11 +237,11 @@
         "description": "Provider adapters, signals, GCC view, list audit, public API and MCP server. See section 13 of the design.",
         "details": "",
         "testStrategy": "",
-        "status": "in-progress",
+        "status": "done",
         "dependencies": [],
         "priority": "medium",
         "subtasks": [],
-        "updatedAt": "2026-12-28T07:02:46.578Z"
+        "updatedAt": "2026-12-30T02:46:55.980Z"
       },
       {
         "id": "21",
@@ -249,10 +249,11 @@
         "description": "Cloud setup, test with 100 million records, security test, restore test. Make the S3 region a setting, because storage.py has a fixed region.",
         "details": "",
         "testStrategy": "",
-        "status": "pending",
+        "status": "in-progress",
         "dependencies": [],
         "priority": "high",
-        "subtasks": []
+        "subtasks": [],
+        "updatedAt": "2026-12-30T02:47:16.460Z"
       },
       {
         "id": "22",
@@ -260,11 +261,11 @@
         "description": "Items M6, M8, M9 and M11 of the task 7 review. Do this before single sign-on or directory sync is on.",
         "details": "",
         "testStrategy": "",
-        "status": "review",
+        "status": "done",
         "dependencies": [],
         "priority": "medium",
         "subtasks": [],
-        "updatedAt": "2026-12-29T01:32:09.802Z"
+        "updatedAt": "2026-12-30T02:47:00.042Z"
       },
       {
         "id": "23",
@@ -272,13 +273,13 @@
         "description": "Design sections 6 and 6.1. Nested AND/OR filter groups on the screen (core permits 3 levels), company logo upload and safe copy, and the details panel of the mockup. The user agreed on 2026-12-26 to do this after release 4 and before the launch.",
         "details": "",
         "testStrategy": "",
-        "status": "review",
+        "status": "done",
         "dependencies": [
           "18"
         ],
         "priority": "medium",
         "subtasks": [],
-        "updatedAt": "2026-12-29T01:32:28.974Z"
+        "updatedAt": "2026-12-30T02:47:04.303Z"
       },
       {
         "id": "24",
@@ -286,32 +287,32 @@
         "description": "r3-core-review-1.md: M3, M4, M9, M12 and M13. M12: the code that fills company_closure must queue the companies for the index.",
         "details": "",
         "testStrategy": "",
-        "status": "review",
+        "status": "done",
         "dependencies": [
           "17"
         ],
         "priority": "low",
         "subtasks": [],
-        "updatedAt": "2026-12-29T01:32:42.736Z"
+        "updatedAt": "2026-12-30T02:47:08.448Z"
       },
       {
         "id": "25",
         "title": "R5: open minor review findings",
         "description": "Findings 2, 3, 4 and 7 to 11 of r5-review-1.md: audit row at the end of a staff view, no ledger writes in a view, no reveal buttons in a view, opt-out limits, line type of a closed phone, country of all merged sources, 24-hour reversal, and new hashes after an import.",
-        "status": "review",
+        "status": "done",
         "dependencies": [
           "19"
         ],
         "priority": "medium",
         "subtasks": [],
-        "updatedAt": "2026-12-29T01:32:56.098Z"
+        "updatedAt": "2026-12-30T02:47:12.437Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-29T01:32:56.113Z",
+      "lastModified": "2026-12-30T02:47:16.460Z",
       "taskCount": 25,
-      "completedCount": 19,
+      "completedCount": 24,
       "tags": [
         "master"
       ]
