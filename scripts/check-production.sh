@@ -20,6 +20,13 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
+# A name that Compose does not read has no effect, and nobody sees a warning.
+for name in $(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' .env.production.example); do
+  grep -q "\${$name[}:]" compose.yaml compose.production.yaml ||
+    { echo "FAIL Compose does not read $name of .env.production.example"; exit 1; }
+done
+echo "PASS Compose reads each name of .env.production.example"
+
 sh scripts/production-secrets.sh "$ENV_FILE" > /dev/null
 sed -i -e 's/^SITE_DOMAIN=.*/SITE_DOMAIN=localhost/' -e "s/^SMTP_HOST=.*/SMTP_HOST=$mail/" \
   -e 's/^SMTP_PORT=.*/SMTP_PORT=1025/' -e 's/^SMTP_FROM=.*/SMTP_FROM=no-reply@company.example/' "$ENV_FILE"

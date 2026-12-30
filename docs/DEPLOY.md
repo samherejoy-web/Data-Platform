@@ -30,6 +30,10 @@ Open only these ports in the firewall: 80 and 443 for all addresses, and 22 for 
 
 The proxy gets a TLS certificate at the first start. This fails if the DNS record is not correct or if the firewall stops port 80.
 
+The optional values are for payments, email checks and the search in plain language. Set them in `.env.production`, and run `make prod-up` again. `.env.example` has the webhook addresses of Stripe and Razorpay.
+
+The public API is at `https://YOUR_DOMAIN/api/v1`, and the MCP server is at `https://YOUR_DOMAIN/mcp`. They take only the keys that a customer makes in the settings of a team.
+
 ## 3. Make the first superadmin
 
 1. Sign up on the site with a password, and confirm the email.
@@ -136,4 +140,4 @@ Do not change `PL_HASH_KEY`. After a change, an import cannot find duplicates, a
 - One server is one point of failure. If it stops, the app stops.
 - `/api/health` does not examine the core service. Use `sh scripts/prod.sh ps` for that.
 - The file storage runs on the same server.
-- Single sign-on and directory sync are off. Correct the open review items M6, M8, M9 and M11 of task 7 before you turn them on.
+- Single sign-on and directory sync are off. No test used a real identity provider. Do a test with yours before you turn them on.

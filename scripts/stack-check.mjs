@@ -42,6 +42,20 @@ for (const page of ['', '/fields', '/audit']) { r = await call(`/admin${page}`);
 r = await call('/api/brand'); check('brand from the core service', r.json?.data?.product_name === 'ProofLead', r.text);
 r = await call(`/teams/${team?.slug}/settings`); check('team page', r.status === 200, r.status);
 
+// The public API and the MCP server. A proxy sends their paths to the core service, so a server without a proxy has none.
+const publicApi = async () => {
+  r = await call('/api/v1/openapi.json'); check('the public API answers', r.status === 200 && !!r.json?.openapi, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await call('/api/v1/fields'); check('the public API needs a key', r.status === 401 && r.headers.get('www-authenticate') === 'Bearer', r.status);
+  r = await call('/api/core/v1/api-keys', { method: 'POST', headers: { 'x-account-id': team.id }, body: { name: 'Check', scopes: ['search'] } });
+  check('key made', r.status === 201, r.status);
+  const headers = { cookie: '', authorization: `Bearer ${r.json?.token}`, accept: 'application/json, text/event-stream' };
+  r = await call('/api/v1/fields', { headers }); check('the public API takes the key', r.status === 200 && Array.isArray(r.json), `${r.status} ${r.text.slice(0, 200)}`);
+  const body = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '1' } } };
+  r = await call('/mcp', { method: 'POST', body }); check('the MCP server needs a key', r.status === 401, r.status);
+  r = await call('/mcp', { method: 'POST', body, headers }); check('the MCP server takes the key', r.status === 200 && r.text.includes('serverInfo'), `${r.status} ${r.text.slice(0, 200)}`);
+};
+if (web.startsWith('https:') && team) await publicApi();
+
 // Codes of an authenticator app: RFC 6238 with SHA-1, 6 digits and 30 seconds.
 const codeOf = (key) => {
   const bits = [...key].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
