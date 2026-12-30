@@ -99,6 +99,8 @@ To go back, get the old version with Git, and restore the backup. Do not start o
 
 `make check-production` tests the images, the backup and the restore on a computer that is not the production server. It uses ports 80 and 443.
 
+Keep the disk less than 85 percent full, and set an alarm for it. Above 90 percent, OpenSearch refuses a new index, so a restore or a rebuild of the search fails.
+
 ## 7. Import files
 
 1. Sign in as `superadmin` or `operations`, and open `/admin/imports`.
