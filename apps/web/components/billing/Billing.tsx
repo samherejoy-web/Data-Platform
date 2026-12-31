@@ -353,7 +353,7 @@ const PlanCard = ({
         ) : undefined
       }
     >
-      <p className="text-lg font-semibold">{nameOf(payments.plan)}</p>
+      <p className="text-lg font-semibold">{nameOf(payments.current_plan)}</p>
       {payments.plans.map((plan) => (
         <p key={plan.plan + plan.paid_until} className="text-mut">
           {`${nameOf(plan.plan)}: ${states[plan.status]} ${day(plan.paid_until)}`}

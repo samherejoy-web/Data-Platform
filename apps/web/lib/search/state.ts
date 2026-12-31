@@ -97,7 +97,7 @@ const START: Record<Entity, string[]> = {
     ...['employee_count', 'founded_year', 'website'],
   ],
 };
-const WIDE = ['title', 'industry'];
+const WIDE = ['title', 'industry', 'company_name'];
 /** The cells with a name also show these links. */
 const LINKS = ['person_linkedin_url', 'website', 'company_linkedin_url'];
 

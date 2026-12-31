@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 2026-12-30
+Updated: 2026-12-31
 
 ## Goal
 
@@ -9,7 +9,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 ## Current state
 
 - The user approved the design: `docs/superpowers/specs/2026-12-24-prooflead-design.md`. Section 13 has the release order. The launch point is release 7.
-- Releases 1 to 6 are complete and merged into `release-1-base`. Nobody deployed them.
+- Releases 1 to 6 are complete and merged into `release-1-base`. No external server has them.
 - The code of release 7 is also merged: the Helm chart, the Terraform files, the key service and `docs/LAUNCH.md`. The cloud files never ran in a real cloud.
 - CI run 52662850506 passed all 12 jobs at `97013e9` on 2026-12-30. This is the merged code. Only this handoff and the task list are newer.
 - The code is ready for a private test server. It is not ready for a public launch. `docs/LAUNCH.md` has the open gates.
@@ -26,7 +26,15 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The progress ledger is `.superpowers/sdd/2026-12-24-release-1-base/progress.md`. Git does not track it. `web-gate.sh` and `core-test.sh` in that folder run the checks in groups.
 - Before the tests, run `docker start prooflead-storage-1 prooflead-web-mail`, `test-db.sh` and `test-search.sh`. Without them, many tests fail.
 - An image build needs about 3 GB of the main disk. Build one image at a time, and run `docker builder prune -af` after each.
-- The local app uses old images (release 5) with the tag `0.1.0`. A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
+- The full app runs in this codespace with synthetic data, on the private forwarded port 3000. To start it after a restart, run `docker compose --profile search up -d`.
+- On 2026-12-31 at 07:40 UTC the stack started again after a restart, and all 78 checks passed. The images contain the two corrections of the demo.
+- For about 2 minutes after a start, the worker writes `SearchDown` errors. They stop when OpenSearch is ready.
+- `node scripts/demo/demo.mjs` has the commands `seed`, `accounts`, `code NAME` and `check`. The secrets of the demo are in `.demo/`, and Git ignores that folder.
+- The demo has 13 accounts, 307 companies and 3,432 people. All domains end with `.example`. `check` signs in as each account.
+- `APP_URL` in `.env` is the address of this codespace. Sign-in fails from a different address. Change it for a new codespace.
+- A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
+- The commit with the demo files corrects two defects. Nobody pushed it, and CI did not test it. Company names had no width next to the label "Global centre". The billing page ignored a plan that staff gave.
+- The browser test in `companies.spec.ts` has a new line for the company name. This test did not run on 2026-12-31. The payment tests ran and passed.
 - An old `.env` needs `make secrets` for the new keys.
 
 ## Decisions from the user
@@ -53,6 +61,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 - The local production check failed on 2026-12-30, because the disk was 92% full. OpenSearch refuses a new index above 90%. The check now stops early. Use CI for it, or free some disk first.
 - `core-shards.sh` runs no test when a test name has special characters. Split the core tests by file, and read the exit code of pytest.
+- After a restart, the folder `/tmp/claude-1000/prooflead-wt/locks` is gone, and `slot.sh` then waits forever. Docker can make the parent folder again as root. Correct the owner, and make `locks` and `cache`.
 - Uncommitted corrections of 2026-12-28 were lost in a restart. Commit early.
 
 ## Known limits
@@ -60,12 +69,15 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - `pillow` 13.0.0 has CVE-2026-137940 and no corrected version. The app does not use the faulty part. The CI has an exception. Remove it when a new version is available.
 - `npm audit` shows 16 moderate findings and no high finding.
 - Single sign-on: no test used a real identity provider.
+- The staff panel has no link in the customer menu. Staff must open `/admin`.
+- The demo shows no payments and no revenue, because there are no payment keys.
 - The file `a.py` is not in Git, and its owner is not known. Ask the user before you remove it.
 
 ## Next steps
 
-1. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
-2. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
-3. On a larger server, run the load test and the test with 100 million records (Task 21).
-4. Go through the open gates of `docs/LAUNCH.md`. The legal review and the penetration test need external persons.
-5. Scan new commits for secrets before each push.
+1. Ask the user to test the demo. Ask before a push of `release-1-base`, and then read the CI result.
+2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
+3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
+4. On a larger server, run the load test and the test with 100 million records (Task 21).
+5. Go through the open gates of `docs/LAUNCH.md`. The legal review and the penetration test need external persons.
+6. Scan new commits for secrets before each push.

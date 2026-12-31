@@ -99,6 +99,8 @@ class PaymentsOut(BaseModel):
     currency: str | None
     # The highest plan of `plans`, or free.
     plan: str
+    # The plan that the account can use now. Staff can give a plan without a payment.
+    current_plan: str
     plans: list[PlanRow]
     payments: list[PaymentRow]
 

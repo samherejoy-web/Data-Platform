@@ -189,13 +189,16 @@ export const ResultTable = ({
           {company && <Logo name={name} logo={row.logo} />}
           {/* The first name of a row opens it. */}
           {company && values.full_name !== undefined ? (
-            <span className="truncate">{name}</span>
+            <span title={name} className="min-w-16 truncate">
+              {name}
+            </span>
           ) : (
             <button
               type="button"
               onClick={() => onOpen(row)}
               aria-label={t('details-of', { name })}
-              className="truncate rounded !-outline-offset-2 font-semibold hover:underline"
+              title={name}
+              className="min-w-16 truncate rounded !-outline-offset-2 text-left font-semibold hover:underline"
             >
               {name}
             </button>

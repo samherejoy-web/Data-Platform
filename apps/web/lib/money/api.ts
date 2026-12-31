@@ -210,7 +210,10 @@ export const readPlans = (team: string) => call<Catalog>(team, '/plans');
 export type Payments = {
   country: string | null;
   currency: string | null;
+  /** The highest plan that the customer paid for, or free. */
   plan: string;
+  /** The plan that the team can use now. Staff can give it without a payment. */
+  current_plan: string;
   plans: {
     plan: string;
     period: 'month' | 'year';

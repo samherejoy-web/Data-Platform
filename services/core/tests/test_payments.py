@@ -714,9 +714,12 @@ async def test_a_plan_that_staff_gave_stays(
         database_urls.superuser,
         "INSERT INTO core.account_settings (account_id, plan) VALUES ('a', 'growth')",
     )
+    # The page shows the plan that the account can use, also without a payment.
+    assert (shop.state()["current_plan"], shop.plan()) == ("growth", "free")
     order = shop.buy(plan="starter")["order"]
     assert ok(shop.invoice(order, "in_1"))
     assert await account_plan(database_urls) == ["growth"]
+    assert (shop.state()["current_plan"], shop.plan()) == ("growth", "starter")
     clock.now = add_months(START, 2)
     await run_due(database)
     assert await account_plan(database_urls) == ["growth"]
@@ -940,7 +943,8 @@ async def test_an_account_sees_only_its_payments(shop: Shop, database: Database)
     shop.pack()
     empty = shop.state(acc="b")
     assert empty == {
-        "country": None, "currency": None, "plan": "free", "plans": [], "payments": [],
+        "country": None, "currency": None, "plan": "free", "current_plan": "free", "plans": [],
+        "payments": [],
     }  # fmt: skip
     paid = shop.state()["payments"]
     assert [(row["item"], row["amount"], row["status"]) for row in paid] == [

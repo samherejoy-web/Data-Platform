@@ -44,7 +44,7 @@ from prooflead.payments.models import (
 from prooflead.payments.provider import Opened, Order, unavailable
 from prooflead.payments.providers import Providers
 from prooflead.plans.models import FREE, Catalog, Price
-from prooflead.plans.service import active_catalog, active_version, plan_at_least
+from prooflead.plans.service import active_catalog, active_plan, active_version, plan_at_least
 from prooflead.rates.models import RateCard
 from prooflead.rates.service import active
 
@@ -804,10 +804,13 @@ async def overview(session: AsyncSession, account: str) -> PaymentsOut:
         )
         for order in await session.execute(_LIVE, values)
     ]
+    catalog = await active_catalog(session)
+    paid = _highest(catalog, [plan.plan for plan in plans])
     return PaymentsOut(
         country=billing.country if billing else None,
         currency=billing.currency if billing else None,
-        plan=_highest(await active_catalog(session), [plan.plan for plan in plans]),
+        plan=paid,
+        current_plan=_highest(catalog, [paid, (await active_plan(session, account)).key]),
         plans=plans,
         payments=[PaymentRow.model_validate(row) for row in await session.execute(_LIST, values)],
     )

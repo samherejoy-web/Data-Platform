@@ -183,6 +183,9 @@ test('the global centres hide service companies until a person asks', async ({
   const rows = rowsOf(page, 'Companies');
   await expect(rows.first()).toContainText('indiaunit Ltd');
   await expect(rows.first()).toContainText('Global centre');
+  // The label must not push the name out of the cell.
+  const name = rows.first().getByRole('button', { name: /indiaunit Ltd/ });
+  expect((await name.boundingBox())?.width).toBeGreaterThan(50);
   await expect(page.getByText(/parent company in a different/)).toBeVisible();
   await page.getByLabel(/^Show IT and staff/).check();
   await total(page, '2 companies');

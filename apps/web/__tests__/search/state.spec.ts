@@ -83,6 +83,16 @@ describe('columns', () => {
   });
 });
 
+// The cell of a company also has a logo, a label of a global centre and two links.
+it('gives the name of a company a wide column', () => {
+  for (const entity of ['person', 'company'] as const) {
+    const found = startState(entity).columns.find(
+      ({ key }) => key === 'company_name'
+    );
+    expect(found?.width).toBe('wide');
+  }
+});
+
 it('sorts up, then down, then in the normal order', () => {
   const up = nextSort([], 'city');
   const down = nextSort(up, 'city');
