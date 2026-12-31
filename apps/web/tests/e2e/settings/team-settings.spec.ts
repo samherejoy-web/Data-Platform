@@ -1,4 +1,4 @@
-import { test as base } from '@playwright/test';
+import { test as base, expect } from '@playwright/test';
 import { user, team } from '../support/helper';
 import { JoinPage, LoginPage, SettingsPage } from '../support/fixtures';
 import { prisma } from '@/lib/prisma';
@@ -50,6 +50,10 @@ test('Should be able to update team name', async ({
 
   await settingsPage.goto(team.slug);
   await settingsPage.updateTeamName(teamNewInfo.name);
+  // The page shows the new name without a reload.
+  await expect(settingsPage.page.getByRole('heading', { level: 1 })).toHaveText(
+    teamNewInfo.name
+  );
 
   await settingsPage.page.reload();
   await settingsPage.isSettingsPageVisible();

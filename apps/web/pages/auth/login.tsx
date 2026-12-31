@@ -20,6 +20,7 @@ import { maxLengthPolicies } from '@/lib/common';
 import env from '@/lib/env';
 import { send } from '@/lib/send';
 import { useFormik } from 'formik';
+import { ownPath } from '@/lib/own-path';
 import useSignedInRedirect from 'hooks/useSignedInRedirect';
 import type {
   GetServerSidePropsContext,
@@ -58,7 +59,7 @@ const Login: NextPageWithLayout<
 
   const redirectUrl = token
     ? `/invitations/${token}`
-    : env.redirectIfAuthenticated;
+    : (ownPath(router.query.callbackUrl) ?? env.redirectIfAuthenticated);
   const loading = useSignedInRedirect(redirectUrl);
 
   const formik = useFormik({

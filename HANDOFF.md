@@ -20,7 +20,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The production files are for one server: `compose.production.yaml`, `deploy/Caddyfile` and `scripts/`. The guide is `docs/DEPLOY.md`.
 - The mail client needs TLS when `SMTP_USER` is set. No test used a real external mail server.
 - No independent agent reviewed the production files. The controller examined them on 2026-12-30.
-- The worktree of `r6` is in `/tmp/claude-1000/prooflead-wt/`. A stop of the codespace removes it. Then run `git worktree prune`.
+- The test copy of the code is the worktree `/tmp/claude-1000/prooflead-wt/check`. A stop of the codespace removes it. Then run `git worktree prune`.
 - `autosave.sh loop` in the ledger folder saves uncommitted worktree files in `refs/autosave/BRANCH` every 2 minutes. Start it after each restart.
 - This codespace has an idle timeout of 30 minutes (checked on 2026-12-28).
 - The progress ledger is `.superpowers/sdd/2026-12-24-release-1-base/progress.md`. Git does not track it. `web-gate.sh` and `core-test.sh` in that folder run the checks in groups.
@@ -31,6 +31,17 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - For about 2 minutes after a start, the worker writes `SearchDown` errors. They stop when OpenSearch is ready.
 - `node scripts/demo/demo.mjs` has the commands `seed`, `accounts`, `code NAME` and `check`. The secrets of the demo are in `.demo/`, and Git ignores that folder.
 - The demo has 13 accounts, 307 companies and 3,432 people. All domains end with `.example`. `check` signs in as each account.
+- The GitHub proxy changes our `Origin` to `http://localhost:3000`, and the app then refused each sign-in. `compose.codespace.yaml` adds a Caddy proxy that restores it. `COMPOSE_FILE` in `.env` starts it.
+- On 2026-12-31 a browser test through the GitHub address found more defects. All of them are corrected, with tests:
+  - A file of exported people had no company values. `exports/run.py` read them from the person. Files from before the correction stay empty.
+  - The sign-in page ignored the link that the person opened, and showed the internal address `0.0.0.0`.
+  - The staff pages had no sign-out.
+  - The label "Global centre" was cut in the search table. A phone does not show this label.
+  - The public API and the MCP server gave error 404 at the GitHub address.
+  - After a team rename, the page showed the old name until a reload.
+- All core tests passed on 2026-12-31. Two files reached a time limit under load, and passed alone. The web gate passed with 171 browser tests, before the last changes to the label and the rename.
+- On 2026-12-31 a browser script used most functions of the customer pages and the staff pages on the live app, with clicks and the keyboard. It reversed its changes. One request to remove a test entry from the suppression list waits, and test imports stay in the list.
+- `demo.mjs check` sends its own `Origin` to `localhost`, so it cannot find a fault in the GitHub path.
 - `APP_URL` in `.env` is the address of this codespace. Sign-in fails from a different address. Change it for a new codespace.
 - A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
 - The commit with the demo files corrects two defects. Nobody pushed it, and CI did not test it. Company names had no width next to the label "Global centre". The billing page ignored a plan that staff gave.
@@ -64,12 +75,16 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - After a restart, the folder `/tmp/claude-1000/prooflead-wt/locks` is gone, and `slot.sh` then waits forever. Docker can make the parent folder again as root. Correct the owner, and make `locks` and `cache`.
 - Uncommitted corrections of 2026-12-28 were lost in a restart. Commit early.
 
+- Two OpenSearch servers and a web build together need more memory than this codespace has. `slot.sh` then stops with "no room". Stop `prooflead-test-search` before a build.
+- Run `search.spec.ts` and `companies.spec.ts` apart. In one run they share a database, and the counts are wrong.
+
 ## Known limits
 
 - `pillow` 13.0.0 has CVE-2026-137940 and no corrected version. The app does not use the faulty part. The CI has an exception. Remove it when a new version is available.
 - `npm audit` shows 16 moderate findings and no high finding.
 - Single sign-on: no test used a real identity provider.
 - The staff panel has no link in the customer menu. Staff must open `/admin`.
+- After a normal sign-in, a customer comes to the team settings and not to the search. A browser test expects this. Ask the user.
 - The demo shows no payments and no revenue, because there are no payment keys.
 - The file `a.py` is not in Git, and its owner is not known. Ask the user before you remove it.
 

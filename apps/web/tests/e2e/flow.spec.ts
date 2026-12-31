@@ -60,6 +60,17 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
   await signIn(page, owner);
   await page.waitForURL('/teams/first-team/settings');
 
+  // After the sign-in, a person sees the page of the link, and never another site.
+  await signOut(page, owner);
+  await page.goto('/teams/first-team/members?from=mail');
+  await page.waitForURL(/\/auth\/login\?/);
+  await signIn(page, owner);
+  await page.waitForURL('/teams/first-team/members?from=mail');
+  await signOut(page, owner);
+  await page.goto('/auth/login?callbackUrl=//evil.example/x');
+  await signIn(page, owner);
+  await page.waitForURL('/teams/first-team/settings');
+
   await page.goto('/teams?newTeam=true');
   await page.getByPlaceholder('Team Name').fill('Other Team');
   await page

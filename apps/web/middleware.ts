@@ -105,11 +105,12 @@ const hasSession = async (req: NextRequest) => {
 };
 
 export default async function middleware(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
 
   if (needsSession(pathname) && !(await hasSession(req))) {
     const redirectUrl = new URL('/auth/login', req.url);
-    redirectUrl.searchParams.set('callbackUrl', encodeURI(req.url));
+    // Only the path, because behind a proxy req.url has the internal address of the server.
+    redirectUrl.searchParams.set('callbackUrl', pathname + search);
     return NextResponse.redirect(redirectUrl);
   }
 

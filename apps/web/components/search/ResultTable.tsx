@@ -204,7 +204,8 @@ export const ResultTable = ({
             </button>
           )}
           {company && row.centre && (
-            <Badge className="shrink-0">
+            // A phone has no space for the label. There, the details show the parent company.
+            <Badge className="shrink-0 max-sm:hidden">
               {row.centre === 'in_house'
                 ? t('centre-in-house')
                 : t('centre-service')}

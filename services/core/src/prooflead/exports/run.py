@@ -164,8 +164,10 @@ def _values(record: Record, fields: Sequence[FieldDef], priced: Priced) -> dict[
         if item.type in CONTACT_TYPES and item.key not in given:
             continue
         known, value = _of_email(record, item.key)
-        value = value if known else record.value(item)
+        # In a file of people, the record of the company has the company fields.
         owner = record.owner(item)
+        if not known and owner is not None:
+            value = owner.value(item)
         if value is not None and owner is not None and item.key in owner.contacts:
             if extra := owner.row["attributes"].get(f"{item.key}{_EXTENSION}"):
                 value = f"{value}{EXTENSION}{extra}"

@@ -102,3 +102,17 @@ it('sends a visitor without a session to the login page', async () => {
   expect(`${asked.mock.calls[0][0]}`).toMatch(/^http:\/\/127\.0\.0\.1:/);
   asked.mockRestore();
 });
+
+it('sends a visitor without a session to the sign-in page, with the path to come back to', async () => {
+  const site = await load();
+  const session = jest
+    .spyOn(global, 'fetch')
+    .mockImplementation(async () => Response.json({}));
+  const { headers } = await site.get('/teams/a/search?view=1');
+  session.mockRestore();
+  site.restore();
+  const target = new URL(headers.get('location') as string);
+  expect(target.pathname).toBe('/auth/login');
+  // Without a host, because a server behind a proxy sees only its internal address.
+  expect(target.searchParams.get('callbackUrl')).toBe('/teams/a/search?view=1');
+});

@@ -46,6 +46,18 @@ test('the overview shows the present state', async ({ page }) => {
   await checkPage(page, 'security');
 });
 
+test('staff can sign out from the staff pages', async ({ page }) => {
+  await signIn(page, 'support');
+  await page.goto('/admin');
+  await expect(
+    page.getByRole('link', { name: 'Customer pages' })
+  ).toHaveAttribute('href', '/dashboard');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.waitForURL('/auth/login');
+  await page.goto('/admin');
+  await page.waitForURL(/\/auth\/login\?callbackUrl=%2Fadmin$/);
+});
+
 test('a support user has only the pages of support', async ({ page }) => {
   await signIn(page, 'support');
   await page.goto('/admin');

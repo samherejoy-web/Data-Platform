@@ -10,6 +10,7 @@ import useCanAccess from 'hooks/useCanAccess';
 import useTeams from 'hooks/useTeams';
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
+import { mutate } from 'swr';
 import { z } from 'zod';
 
 const TeamSettings = ({ team }: { team: Team }) => {
@@ -41,7 +42,8 @@ const TeamSettings = ({ team }: { team: Team }) => {
           values
         );
         toast.success(t('successfully-updated'));
-        mutateTeams();
+        // The heading and the forms read the team from its own address.
+        await Promise.all([mutateTeams(), mutate(`/api/teams/${slug}`)]);
         router.push(`/teams/${slug}/settings`);
       } catch (error) {
         toast.error((error as Error).message);

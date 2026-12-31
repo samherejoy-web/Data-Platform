@@ -165,6 +165,15 @@ async def test_an_export_delivers_the_file_and_takes_the_price(shop: Shop) -> No
     assert {list(row.values())[2] for row in rows} == {GOOD[EMAIL], RAVI[EMAIL]}
 
 
+async def test_a_file_of_people_has_the_values_of_the_company(shop: Shop) -> None:
+    firm = {"company_name": "Acme Ltd", "domain": "acme.example", "employee_count": "120"}
+    await shop.kit.load(GOOD | firm)
+    done = await shop.run(columns=["full_name", "company_name", "domain", "employee_count"])
+    (row,) = await shop.table(done["id"])
+    assert (row["Company name"], row["Employees"]) == ("Acme Ltd", "120")
+    assert "" not in row.values()
+
+
 async def test_only_good_emails_go_out_and_the_report_says_why(shop: Shop) -> None:
     """F3-E01, F3-E07."""
     await shop.kit.load(*people(5))

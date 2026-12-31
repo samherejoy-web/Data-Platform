@@ -1,4 +1,6 @@
 /* eslint-disable i18next/no-literal-string -- only staff see this, in English */
+import { useCustomSignOut } from 'hooks/useCustomSignout';
+import Link from 'next/link';
 import type { ReactElement, ReactNode } from 'react';
 import { Alert, PageTitle, SectionHeader } from '@/components/shared';
 import { AdminShell } from '@/components/shell/AdminShell';
@@ -6,6 +8,19 @@ import { Button } from '@/components/ui/button';
 import { PageState } from '@/components/ui/page-state';
 import { areasOf } from '@/lib/admin/areas';
 import type { StaffPageProps } from '@/lib/staff/guard';
+
+const StaffActions = () => {
+  const signOut = useCustomSignOut();
+  return (
+    <>
+      {/* A phone has no space for this link. */}
+      <Link href="/dashboard" className="ui-link max-sm:hidden">
+        Customer pages
+      </Link>
+      <Button onClick={signOut}>Sign out</Button>
+    </>
+  );
+};
 
 /** The getLayout of each staff page. The navigation has only the pages that this role can open. */
 export const adminLayout = (page: ReactElement<StaffPageProps>) => {
@@ -15,7 +30,7 @@ export const adminLayout = (page: ReactElement<StaffPageProps>) => {
     ({ href }) => secondFactor === 'active' || href === '/admin/security'
   );
   return (
-    <AdminShell nav={nav} homeHref="/admin">
+    <AdminShell nav={nav} homeHref="/admin" actions={<StaffActions />}>
       {page}
     </AdminShell>
   );

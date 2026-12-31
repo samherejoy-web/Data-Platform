@@ -1,0 +1,22 @@
+# Only for a GitHub codespace. The proxy of GitHub changes the Origin of our own pages
+# to http://localhost:3000, and the app then refuses each form. This file restores it.
+# GitHub does not change the Origin of a foreign site, so the app still refuses that site.
+{
+	auto_https off
+	admin off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:3000 {
+	@changed {
+		header Origin http://localhost:3000
+		header X-Forwarded-Host {$APP_HOST}
+	}
+	request_header @changed Origin https://{$APP_HOST}
+	# The public API and the MCP server, as in deploy/Caddyfile.
+	@api path /api/v1/* /mcp /mcp/*
+	reverse_proxy @api core:8000
+	reverse_proxy web:3000
+}
