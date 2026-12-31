@@ -58,7 +58,7 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
   await page.getByRole('button', { name: 'Confirm my email' }).click();
   await expect(page.getByText('Your email is confirmed.')).toBeVisible();
   await signIn(page, owner);
-  await page.waitForURL('/teams/first-team/settings');
+  await page.waitForURL('/teams/first-team/search');
 
   // After the sign-in, a person sees the page of the link, and never another site.
   await signOut(page, owner);
@@ -69,7 +69,7 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
   await signOut(page, owner);
   await page.goto('/auth/login?callbackUrl=//evil.example/x');
   await signIn(page, owner);
-  await page.waitForURL('/teams/first-team/settings');
+  await page.waitForURL('/teams/first-team/search');
 
   await page.goto('/teams?newTeam=true');
   await page.getByPlaceholder('Team Name').fill('Other Team');
@@ -97,7 +97,7 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
   await guestPage.waitForURL(/\/auth\/login/);
   await signIn(guestPage, guest);
   await guestPage.getByRole('button', { name: 'Join the Team' }).click();
-  await guestPage.waitForURL('/teams/other-team/settings');
+  await guestPage.waitForURL('/teams/other-team/search');
 
   await page.reload();
   const row = page.getByRole('row').filter({ hasText: guest.email });
@@ -105,7 +105,7 @@ test('sign up, confirm, make a team, invite, sign out and sign in', async ({
 
   await signOut(page, owner);
   await signIn(page, owner);
-  await page.waitForURL(/\/teams\/(first|other)-team\/settings/);
+  await page.waitForURL(/\/teams\/(first|other)-team\/search/);
 });
 
 test('reset the password', async ({ page }) => {
@@ -121,7 +121,7 @@ test('reset the password', async ({ page }) => {
   await page.locator('button[type="submit"]').click();
   await page.waitForURL(/\/auth\/login/);
   await signIn(page, owner);
-  await page.waitForURL(/\/teams\/.*\/settings/);
+  await page.waitForURL(/\/teams\/.*\/search/);
 });
 
 test.describe('the core proxy in Next.js', () => {
@@ -164,7 +164,7 @@ test.describe('the core proxy in Next.js', () => {
   test('gives 502 when the core service is down', async ({ page }) => {
     await page.goto('/auth/login');
     await signIn(page, owner);
-    await page.waitForURL(/\/teams\/.*\/settings/);
+    await page.waitForURL(/\/teams\/.*\/search/);
     const reply = await page.evaluate(async () => {
       const response = await fetch('/api/core/v1/views');
       return { status: response.status, body: await response.json() };
@@ -185,7 +185,7 @@ test.describe('the core proxy in Next.js', () => {
     try {
       await page.goto('/auth/login');
       await signIn(page, owner);
-      await page.waitForURL(/\/teams\/.*\/settings/);
+      await page.waitForURL(/\/teams\/.*\/search/);
       const url = await page.evaluate(async () =>
         (await fetch('/api/core/v1/views?path=x&a=%2F')).json()
       );

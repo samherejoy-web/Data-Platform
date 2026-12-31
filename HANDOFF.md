@@ -44,7 +44,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - `demo.mjs check` sends its own `Origin` to `localhost`, so it cannot find a fault in the GitHub path.
 - `APP_URL` in `.env` is the address of this codespace. Sign-in fails from a different address. Change it for a new codespace.
 - A copy of the old local database and `.env` is in `~/prooflead-local-backup-2026-12-28`.
-- The commit with the demo files corrects two defects. Nobody pushed it, and CI did not test it. Company names had no width next to the label "Global centre". The billing page ignored a plan that staff gave.
+- `0bc436f` corrects two defects. Company names had no width next to the label "Global centre". The billing page ignored a plan that staff gave.
 - The browser test in `companies.spec.ts` has a new line for the company name. This test did not run on 2026-12-31. The payment tests ran and passed.
 - An old `.env` needs `make secrets` for the new keys.
 
@@ -63,6 +63,8 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - GCC view: show each Indian unit with a parent in a different country, with a size filter. Mark IT service companies, so that a customer can hide them.
 - A person export without contact values costs 1 credit.
 - The user adds provider keys during testing. There is no commercial Reacher licence yet.
+
+- After a normal sign-in, a customer comes to the search page (decided on 2026-12-31).
 
 ## Failed attempts
 
@@ -84,13 +86,12 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - `npm audit` shows 16 moderate findings and no high finding.
 - Single sign-on: no test used a real identity provider.
 - The staff panel has no link in the customer menu. Staff must open `/admin`.
-- After a normal sign-in, a customer comes to the team settings and not to the search. A browser test expects this. Ask the user.
 - The demo shows no payments and no revenue, because there are no payment keys.
 - The file `a.py` is not in Git, and its owner is not known. Ask the user before you remove it.
 
 ## Next steps
 
-1. Ask the user to test the demo. Ask before a push of `release-1-base`, and then read the CI result.
+1. The commits from `0bc436f` are only local, and CI did not test them. Ask the user before a push of `release-1-base`. Then read the CI result.
 2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
 3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
 4. On a larger server, run the load test and the test with 100 million records (Task 21).

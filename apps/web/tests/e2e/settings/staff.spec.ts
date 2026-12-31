@@ -24,7 +24,7 @@ const signIn = async (
   const login = new LoginPage(page);
   await login.goto();
   await login.credentialLogin(person.email, person.password);
-  await page.waitForURL(/\/teams\/.*\/settings/);
+  await page.waitForURL(/\/teams\/.*\/search/);
 };
 
 const fromBase32 = (text: string) => {

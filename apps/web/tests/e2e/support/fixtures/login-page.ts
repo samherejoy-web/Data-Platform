@@ -1,7 +1,7 @@
 import type { Page, Locator } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { confirmEmail } from '../helper';
-import { pageHeading, loggedInPath } from './consts';
+import { loggedInPath } from './consts';
 
 export class LoginPage {
   private readonly emailBox: Locator;
@@ -16,7 +16,7 @@ export class LoginPage {
   private readonly successfullyCreatedText: Locator;
   private readonly logInUsingExistingButton: Locator;
   private readonly joinTeamButton: Locator;
-  private readonly pageHeading: Locator;
+  private readonly menu: Locator;
 
   constructor(public readonly page: Page) {
     this.emailBox = this.page.getByPlaceholder('Email');
@@ -43,9 +43,8 @@ export class LoginPage {
     this.joinTeamButton = this.page.getByRole('button', {
       name: 'Join the Team',
     });
-    this.pageHeading = this.page.getByRole('heading', {
-      name: pageHeading,
-    });
+    // The core service does not run in each test, so the search can be empty.
+    this.menu = this.page.getByRole('navigation', { name: 'Main' });
   }
 
   async goto() {
@@ -55,7 +54,7 @@ export class LoginPage {
 
   async loggedInCheck(teamSlug: string) {
     await this.page.waitForURL(`/teams/${teamSlug}/${loggedInPath}`);
-    await expect(this.pageHeading).toBeVisible();
+    await expect(this.menu).toBeVisible();
   }
 
   async credentialLogin(email: string, password: string) {
@@ -90,7 +89,7 @@ export class LoginPage {
 
   public async acceptInvitation() {
     await this.joinTeamButton.click();
-    await expect(this.pageHeading).toBeVisible();
+    await expect(this.menu).toBeVisible();
   }
 
   async createNewAccountViaInvite(name: string, password: string) {

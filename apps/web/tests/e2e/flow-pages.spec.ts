@@ -49,7 +49,7 @@ const signIn = async (page: Page, { email }: { email: string }) => {
   await page.getByPlaceholder('Email').fill(email);
   await page.getByPlaceholder('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL(`/teams/${slug}/settings`);
+  await page.waitForURL(`/teams/${slug}/search`);
 };
 
 const visitorPages: [string, string, string][] = [
