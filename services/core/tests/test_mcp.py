@@ -67,6 +67,7 @@ async def test_the_tools_and_their_text(door: Door, tools: Any) -> None:
         found = (await client.list_tools()).tools
     assert {one.name for one in found} == {
         "search_contacts", "get_contact", "check_contact", "find_centres", "estimate_cost",
+        "list_fields",
     }  # fmt: skip
     assert "verif" not in str([one.model_dump() for one in found]).lower()
     assert {one.name for one in found if not one.annotations.read_only_hint} == {"check_contact"}
@@ -92,6 +93,22 @@ async def test_a_search_is_the_same_as_in_the_api(door: Door, tools: Any) -> Non
     assert (found["status"], none["status"]) == ("several_candidates", "no_match")
     assert one["values"][EMAIL] == "p•••@acme.example"
     assert "retrieved_at" in one and "valid_until" in one
+
+
+async def test_a_model_can_find_the_fields(door: Door, tools: Any) -> None:
+    key = await door.make("search")
+    async with tools(key["token"]) as client:
+        found = await use(client, "list_fields")
+        wrong = {"all": [rule("company_size", "is", "50")]}
+        # The model cannot open a path of the API, so the error names the tool.
+        assert "list_fields" in await fault(client, "search_contacts", filters=wrong)
+        assert "list_fields" in await fault(client, "search_contacts", filters={})
+    assert found["columns"] == ["field", "label", "type", "operators"]
+    rows = {row[0]: row[1:] for row in found["rows"]}
+    assert rows["employee_count"] == [
+        "Employees", "integer", ["is", "between", "known", "unknown"]
+    ]  # fmt: skip
+    assert rows[EMAIL][2] == ["known", "unknown"]
 
 
 async def test_an_instruction_in_a_title_is_only_a_value(door: Door, tools: Any) -> None:

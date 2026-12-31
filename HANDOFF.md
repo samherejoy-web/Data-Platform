@@ -40,6 +40,8 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
   - The public API and the MCP server gave error 404 at the GitHub address.
   - After a team rename, the page showed the old name until a reload.
 - All core tests passed on 2026-12-31. Two files reached a time limit under load, and passed alone. The web gate passed with 171 browser tests, before the last changes to the label and the rename.
+- On 2026-12-31 a browser script tested each filter field and each condition: 178 fields for people and 85 for companies. All 1,130 counts agreed with the database. The demo has no values for 95 of the 178 fields, so a filter on them finds nobody.
+- The MCP server works with the official client and with Claude Code. The new tool `list_fields` gives the fields and operators. Before, an assistant guessed the field names.
 - On 2026-12-31 a browser script used most functions of the customer pages and the staff pages on the live app, with clicks and the keyboard. It reversed its changes. One request to remove a test entry from the suppression list waits, and test imports stay in the list.
 - `demo.mjs check` sends its own `Origin` to `localhost`, so it cannot find a fault in the GitHub path.
 - `APP_URL` in `.env` is the address of this codespace. Sign-in fails from a different address. Change it for a new codespace.
@@ -91,7 +93,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 ## Next steps
 
-1. The commits from `0bc436f` are only local, and CI did not test them. Ask the user before a push of `release-1-base`. Then read the CI result.
+1. The branch `release-1-base` went to GitHub on 2026-12-31. Read the CI result of its last commit, and correct each fault.
 2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
 3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
 4. On a larger server, run the load test and the test with 100 million records (Task 21).
