@@ -53,6 +53,11 @@ const publicApi = async () => {
   const body = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '1' } } };
   r = await call('/mcp', { method: 'POST', body }); check('the MCP server needs a key', r.status === 401, r.status);
   r = await call('/mcp', { method: 'POST', body, headers }); check('the MCP server takes the key', r.status === 200 && r.text.includes('serverInfo'), `${r.status} ${r.text.slice(0, 200)}`);
+  // A tool that reads the account, so this also tests the database rights of a key.
+  r = await call('/mcp', { method: 'POST', headers, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_fields', arguments: {} } } });
+  check('an MCP tool answers', r.status === 200 && r.json?.result?.isError !== true && r.text.includes('employee_count'), `${r.status} ${r.text.slice(0, 200)}`);
+  r = await call('/mcp', { method: 'POST', headers, body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_contacts', arguments: { filters: { all: [{ field: 'title', op: 'contains', values: ['Manager'] }] } } } } });
+  check('an MCP search answers', r.status === 200 && r.json?.result?.structuredContent?.total >= 0, `${r.status} ${r.text.slice(0, 200)}`);
 };
 if (web.startsWith('https:') && team) await publicApi();
 

@@ -18,6 +18,7 @@ import {
   removeKey,
   resumeKey,
 } from '@/lib/apiKeys';
+import { ConnectAssistant } from './ConnectAssistant';
 import { LimitDialog, NewAPIKey, useScopeNames } from './NewAPIKey';
 
 const Calls = ({ teamId, apiKey }: { teamId: string; apiKey: ApiKey }) => {
@@ -62,7 +63,7 @@ const Calls = ({ teamId, apiKey }: { teamId: string; apiKey: ApiKey }) => {
   );
 };
 
-const APIKeys = ({ team }: { team: Team }) => {
+const APIKeys = ({ team, mcpAddress }: { team: Team; mcpAddress: string }) => {
   const { t, i18n } = useTranslation('common');
   const scopeNames = useScopeNames();
   const isOwner = useOwnRole(team.slug) === 'OWNER';
@@ -224,6 +225,7 @@ const APIKeys = ({ team }: { team: Team }) => {
           {t('api-document')}
         </a>
       </p>
+      <ConnectAssistant address={mcpAddress} />
       <ConfirmAction
         open={removing !== null}
         onOpenChange={() => setRemoving(null)}

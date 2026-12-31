@@ -40,7 +40,13 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
   - The public API and the MCP server gave error 404 at the GitHub address.
   - After a team rename, the page showed the old name until a reload.
 - All core tests passed on 2026-12-31. Two files reached a time limit under load, and passed alone. The web gate passed with 171 browser tests, before the last changes to the label and the rename.
-- On 2026-12-31 a browser script tested each filter field and each condition: 178 fields for people and 85 for companies. All 1,130 counts agreed with the database. The demo has no values for 95 of the 178 fields, so a filter on them finds nobody.
+- The filters are in the page, not in popups (`FilterPanel.tsx`). A click on a value starts the search immediately, and more than one filter can be open. Groups also open in the page (`GroupEditor.tsx`).
+- On 2026-12-31 a browser script tested each field and condition in the new panel: 178 fields for people and 85 for companies. All 1,130 counts agreed with the database. The demo has no values for 95 of the 178 fields.
+- The API Keys page shows the MCP address and copy-ready examples (`ConnectAssistant.tsx`). `stack-check.mjs` now also uses two MCP tools. These lines passed on the demo, but the full production check did not run with them.
+- All 39 unit suites and all browser groups passed with the filter panel and the MCP examples.
+- On 2026-12-31 at 14:38 UTC the demo search server `prooflead-opensearch-1` got a stop signal. The cause is not known. `docker start prooflead-opensearch-1` corrects it.
+- On 2026-12-31 paid calls through MCP, the page and an export agreed with the credit ledger of each account. This included retries, parallel calls, limits and one refund.
+- MCP takes only a key in the `Authorization` header. It has no OAuth, so an assistant that needs OAuth cannot connect.
 - The MCP server works with the official client and with Claude Code. The new tool `list_fields` gives the fields and operators. Before, an assistant guessed the field names.
 - On 2026-12-31 a browser script used most functions of the customer pages and the staff pages on the live app, with clicks and the keyboard. It reversed its changes. One request to remove a test entry from the suppression list waits, and test imports stay in the list.
 - `demo.mjs check` sends its own `Origin` to `localhost`, so it cannot find a fault in the GitHub path.
@@ -67,6 +73,10 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The user adds provider keys during testing. There is no commercial Reacher licence yet.
 
 - After a normal sign-in, a customer comes to the search page (decided on 2026-12-31).
+- MCP must have OAuth before the launch. The user must approve the design before the build (decided on 2026-12-31).
+- The user has a server, a domain and a mail server. Their details are not known yet (2026-12-31).
+- Keep `a.py` out of each commit.
+- Filters must not open in popups. They are in the page, and it must be easy to select many (decided on 2026-12-31).
 
 ## Failed attempts
 
@@ -80,6 +90,8 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - Uncommitted corrections of 2026-12-28 were lost in a restart. Commit early.
 
 - Two OpenSearch servers and a web build together need more memory than this codespace has. `slot.sh` then stops with "no room". Stop `prooflead-test-search` before a build.
+- With the demo search server and the test search server on at the same time, the test browser crashes ("Target crashed"). Stop `prooflead-opensearch-1` for these tests, and start it after them.
+- The browser tests need `PL_TEST_OPENSEARCH_URL=http://127.0.0.1:9201` for the test search server.
 - Run `search.spec.ts` and `companies.spec.ts` apart. In one run they share a database, and the counts are wrong.
 
 ## Known limits
@@ -93,7 +105,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 ## Next steps
 
-1. The branch `release-1-base` went to GitHub on 2026-12-31. Read the CI result of its last commit, and correct each fault.
+1. Read the CI result of the last commit on `release-1-base`, and correct each fault. CI passed all 12 jobs at `2e16843`.
 2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
 3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
 4. On a larger server, run the load test and the test with 100 million records (Task 21).

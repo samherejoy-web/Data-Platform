@@ -136,12 +136,13 @@ test('a person makes a group in a group', async ({ page }) => {
   await page.goto(PAGE);
   await total(page, '4 people');
   await page.getByRole('button', { name: 'Add group' }).click();
-  const outer = page.getByRole('dialog', { name: 'Add group' });
+  const outer = page.getByRole('group', { name: 'Add group' });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await outer.getByRole('button', { name: 'Apply group' }).click();
   await expect(outer.getByRole('alert')).toBeVisible();
 
   const add = async (field: string, value: string) => {
-    const dialog = page.getByRole('dialog', { name: 'Add filter' });
+    const dialog = page.getByRole('group', { name: 'Add filter' });
     await dialog
       .getByLabel('Field', { exact: true })
       .selectOption({ label: field });
@@ -152,7 +153,7 @@ test('a person makes a group in a group', async ({ page }) => {
   await outer.getByRole('button', { name: 'Add filter' }).click();
   await add('Company name', 'topco Ltd');
   await outer.getByRole('button', { name: 'Add group' }).click();
-  const inner = page.getByRole('dialog', { name: 'Add group' }).last();
+  const inner = page.getByRole('group', { name: 'Add group' }).last();
   await inner.getByLabel('Records must match').selectOption('all');
   // Three levels are the limit.
   await expect(inner.getByRole('button', { name: 'Add group' })).toHaveCount(0);
@@ -168,7 +169,7 @@ test('a person makes a group in a group', async ({ page }) => {
   await filters(page)
     .getByRole('button', { name: /^(?!Remove).*topco/ })
     .click();
-  const change = page.getByRole('dialog', { name: 'Change group' });
+  const change = page.getByRole('group', { name: 'Change group' });
   await change.getByRole('button', { name: /^Remove.*localfirm/ }).click();
   await change.getByRole('button', { name: 'Apply group' }).click();
   await total(page, '1 person');

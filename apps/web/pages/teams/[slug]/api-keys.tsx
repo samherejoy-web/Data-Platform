@@ -3,8 +3,10 @@ import { GetServerSidePropsContext } from 'next';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
 import env from '@/lib/env';
 
-const APIKeys = ({ teamFeatures }) => {
-  return <APIKeysContainer teamFeatures={teamFeatures} />;
+const APIKeys = ({ teamFeatures, mcpAddress }) => {
+  return (
+    <APIKeysContainer teamFeatures={teamFeatures} mcpAddress={mcpAddress} />
+  );
 };
 
 export async function getServerSideProps({
@@ -20,6 +22,7 @@ export async function getServerSideProps({
     props: {
       ...(locale ? await serverSideTranslations(locale, ['common']) : {}),
       teamFeatures: env.teamFeatures,
+      mcpAddress: new URL('/mcp', env.appUrl).href,
     },
   };
 }

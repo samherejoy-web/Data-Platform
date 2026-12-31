@@ -34,6 +34,15 @@ The optional values are for payments, email checks and the search in plain langu
 
 The public API is at `https://YOUR_DOMAIN/api/v1`, and the MCP server is at `https://YOUR_DOMAIN/mcp`. They take only the keys that a customer makes in the settings of a team.
 
+The page **API Keys** of a team shows the MCP address and examples for an assistant. The address comes from `APP_URL`. To test the server, make a key with the right to search, and run this command:
+
+```sh
+claude mcp add --transport http contacts https://YOUR_DOMAIN/mcp --header "Authorization: Bearer YOUR_API_KEY"
+claude mcp list
+```
+
+The answer must show `Connected`. The MCP server has no OAuth. An assistant that cannot send a key in a header cannot connect.
+
 ## 3. Make the first superadmin
 
 1. Sign up on the site with a password, and confirm the email.

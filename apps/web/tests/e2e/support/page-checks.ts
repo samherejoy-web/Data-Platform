@@ -64,9 +64,9 @@ export const checkPage = async (page: Page, name: string) => {
 };
 
 /** Goes to a control with only the Tab key. */
-export const tabTo = async (page: Page, target: Locator) => {
+export const tabTo = async (page: Page, target: Locator, key = 'Tab') => {
   for (let i = 0; i < 60; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(key);
     if (await target.evaluate((node) => node === document.activeElement))
       return;
   }

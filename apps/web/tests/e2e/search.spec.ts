@@ -45,14 +45,21 @@ const total = (page: Page, text: string) =>
     page.getByRole('status').filter({ hasText: new RegExp(`^${text}$`) })
   ).toBeVisible();
 const rows = (page: Page) => rowsOf(page, 'People');
-const filters = (page: Page) => page.getByRole('list', { name: 'Filters' });
+const filters = (page: Page) =>
+  page.getByRole('list', { name: 'Filters', exact: true });
+const panelOf = (page: Page) =>
+  page.getByRole('region', { name: 'Filter panel' });
+/** Opens one filter in the panel, as a person does it. */
 const addFilter = async (page: Page, field: string) => {
+  const panel = panelOf(page);
   await page.getByRole('button', { name: 'Add filter' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add filter' });
-  await dialog
-    .getByLabel('Field', { exact: true })
-    .selectOption({ label: field });
-  return dialog;
+  await panel.getByLabel('Find a filter').fill(field);
+  const toggle = panel.getByRole('button', {
+    name: new RegExp(`^${field}( \\d+ active.*)?$`),
+  });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false')
+    await toggle.click();
+  return panel.getByRole('group', { name: field, exact: true });
 };
 
 /** The bodies of the searches from now on. */
@@ -126,13 +133,14 @@ test('a person edits the filters of a sentence before the search', async ({
   await filters(page)
     .getByRole('button', { name: /^(?!Remove).*Pune/ })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Change filter' });
-  const mumbai = dialog.getByRole('button', { name: /^Mumbai/ });
+  // The filter is open in the page, without a dialog.
+  const city = panelOf(page).getByRole('group', { name: 'City', exact: true });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const mumbai = city.getByRole('button', { name: /^Mumbai/ });
   await expect(mumbai).toContainText('5');
   expect(await seriousIssues(page)).toEqual([]);
   await mumbai.click();
   await expect(mumbai).toHaveAttribute('aria-pressed', 'true');
-  await dialog.getByRole('button', { name: 'Apply' }).click();
   await total(page, '10 people');
 
   await page.getByRole('button', { name: 'Clear all' }).click();
@@ -147,8 +155,10 @@ test('filters, sort and columns make a view that a colleague can open', async ({
 
   // A filter needs a value.
   const dialog = await addFilter(page, 'City');
+  await dialog.getByLabel('Condition').selectOption('contains');
   await dialog.getByRole('button', { name: 'Apply' }).click();
   await expect(dialog.getByRole('alert')).toContainText('one value');
+  await dialog.getByLabel('Condition').selectOption('is');
   await dialog.getByLabel('Values', { exact: true }).fill('Pune\nAustin');
   await dialog.getByLabel('Exclude these records').check();
   await dialog.getByRole('button', { name: 'Apply' }).press('Enter');
@@ -343,10 +353,10 @@ test('a late answer for a sentence does not change an open filter', async ({
   await filters(page)
     .getByRole('button', { name: /^City is Pune/ })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Change filter' });
+  const city = panelOf(page).getByRole('group', { name: 'City', exact: true });
+  await city.getByRole('button', { name: /^Austin/ }).click();
+  await city.getByRole('button', { name: /^Pune/ }).click();
   await slow.release();
-  await dialog.getByLabel('Values', { exact: true }).fill('Austin');
-  await dialog.getByRole('button', { name: 'Apply' }).click();
   await expect(filters(page)).toContainText('City is Austin');
   await expect(filters(page)).not.toContainText('Mumbai');
   await expect(
@@ -482,7 +492,84 @@ test('a save after the save of a colleague shows a conflict', async ({
   await expect(page.getByRole('button', { name: 'Saved views' })).toBeVisible();
 });
 
-test('the dialog of a filter names a wrong value', async ({ page }) => {
+test('a person selects values in more than one filter without a dialog', async ({
+  page,
+}) => {
+  await openPage(page);
+  const panel = panelOf(page);
+  const open = async (name: string) => {
+    await panel.getByRole('button', { name, exact: true }).click();
+    return panel.getByRole('group', { name, exact: true });
+  };
+  // The most used filters are there without a search for their name.
+  const city = await open('City');
+  const title = await open('Title');
+  await city.getByRole('button', { name: /^Pune/ }).click();
+  await total(page, '10 people');
+  await city.getByRole('button', { name: /^Austin/ }).click();
+  await total(page, '20 people');
+  await title.getByRole('button', { name: /^CTO/ }).click();
+  await total(page, '10 people');
+  await expect(filters(page)).toContainText('City is Pune or Austin');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // The text that finds a value stays for the next value. It is not a value.
+  const find = city.getByLabel('Values', { exact: true });
+  await find.fill('mum');
+  const mumbai = city.getByRole('button', { name: /^Mumbai/ });
+  await mumbai.click();
+  await expect(filters(page)).toContainText('City is Pune or Austin or Mumbai');
+  await expect(find).toHaveValue('mum');
+  await expect(city.getByRole('button', { name: 'Apply' })).toHaveCount(0);
+  await mumbai.click();
+  await find.fill('');
+  await total(page, '10 people');
+
+  // "Exclude" changes the search immediately, also after a reload.
+  await title.getByLabel('Exclude these records').check();
+  await expect(filters(page)).toContainText('Title not: is CTO');
+  await title.getByLabel('Exclude these records').uncheck();
+  await expect(filters(page)).toContainText('Title is CTO');
+
+  // One field can have two conditions.
+  await city.getByRole('button', { name: 'Add one more condition' }).click();
+  await city.getByLabel('Condition').last().selectOption('starts_with');
+  await city.getByLabel('Values', { exact: true }).last().fill('pu');
+  await page.keyboard.press('Enter');
+  await total(page, '5 people');
+  await checkPage(page, 'search-filters');
+
+  // The last value takes the filter away. "Clear all" also clears the panel.
+  await title.getByRole('button', { name: /^CTO/ }).click();
+  await total(page, '10 people');
+  await page.getByRole('button', { name: 'Clear all' }).click();
+  await total(page, '30 people');
+  await expect(panel.locator('[aria-pressed=true]')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Hide filters' }).click();
+  await expect(panel).toBeHidden();
+  await page.getByRole('button', { name: 'Show filters' }).click();
+  await expect(panel).toBeVisible();
+});
+
+test('a phone opens the filters above the results', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openPage(page);
+  await expect(panelOf(page)).toBeHidden();
+  const city = await addFilter(page, 'City');
+  await city.getByRole('button', { name: /^Pune/ }).click();
+  await total(page, '10 people');
+  await checkPage(page, 'search-filters-phone');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole('button', { name: 'See the results' }).click();
+  await expect(panelOf(page)).toBeHidden();
+  await expect(filters(page)).toContainText('City is Pune');
+  await expect(
+    page.getByRole('status').filter({ hasText: /^10 people$/ })
+  ).toBeFocused();
+});
+
+test('a filter names a wrong value', async ({ page }) => {
   await page.route('**/api/core/v1/search/person/counts', (route) =>
     route.abort()
   );
@@ -499,11 +586,8 @@ test('the dialog of a filter names a wrong value', async ({ page }) => {
   await expect(dialog.getByRole('alert')).toContainText('higher');
 
   // Yes and No are there without the counts.
-  await dialog
-    .getByLabel('Field', { exact: true })
-    .selectOption({ label: 'Founder' });
-  await dialog.getByRole('button', { name: /^Yes/ }).click();
-  await apply.click();
+  const founder = await addFilter(page, 'Founder');
+  await founder.getByRole('button', { name: /^Yes/ }).click();
   await expect(filters(page)).toContainText('Founder is Yes');
 });
 
@@ -527,26 +611,26 @@ test('a person can search with only the keyboard', async ({ page }) => {
   // From the result back to the filters.
   await add.focus();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Add filter' });
-  await expect(dialog).toBeVisible();
-  const field = dialog.getByLabel('Field', { exact: true });
-  if (!(await field.evaluate((node) => node === document.activeElement)))
-    await tabTo(page, field);
+  await expect(panelOf(page).getByLabel('Find a filter')).toBeFocused();
   await page.keyboard.type('City');
-  await tabTo(page, dialog.getByLabel('Values', { exact: true }));
-  await page.keyboard.type('Mumbai');
-  await tabTo(page, dialog.getByRole('button', { name: 'Apply' }));
   await page.keyboard.press('Enter');
-  await total(page, '0 people');
+  // Enter opens the first filter with this name.
+  const values = panelOf(page).getByLabel('Values', { exact: true });
+  await expect(values).toBeFocused();
+  await page.keyboard.type('Mumbai');
+  await page.keyboard.press('Enter');
+  await expect(filters(page)).toContainText('City is Pune or Mumbai');
+  await total(page, '10 people');
 
   // The focus stays near the filters when its button goes away.
   await tabTo(
     page,
-    filters(page).getByRole('button', { name: /^Remove.*Mumbai/ })
+    filters(page).getByRole('button', { name: /^Remove.*Mumbai/ }),
+    'Shift+Tab'
   );
   await page.keyboard.press('Enter');
   await expect(add).toBeFocused();
-  await total(page, '5 people');
+  await total(page, '15 people');
   await tabTo(page, page.getByRole('button', { name: 'Clear all' }));
   await page.keyboard.press('Enter');
   await expect(add).toBeFocused();
@@ -583,13 +667,13 @@ test('a hidden field has no counts, and an extension has only "is known"', async
   await dialog.getByRole('button', { name: 'Apply' }).click();
   await total(page, '10 people');
 
-  await addFilter(page, 'Work direct phone extension');
-  await expect(dialog.getByLabel('Condition').locator('option')).toHaveText([
+  const extension = await addFilter(page, 'Work direct phone extension');
+  await expect(extension.getByLabel('Condition').locator('option')).toHaveText([
     'is known',
     'is not known',
   ]);
-  await expect(dialog.getByLabel('Values', { exact: true })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await expect(extension.getByLabel('Values', { exact: true })).toHaveCount(0);
+  await extension.getByRole('button', { name: 'Apply' }).click();
   await total(page, '0 people');
   expect(counts).toBe(0);
 });

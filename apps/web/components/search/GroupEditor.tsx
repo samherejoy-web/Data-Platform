@@ -1,7 +1,6 @@
 import { useTranslation } from 'next-i18next';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Select } from '@/components/ui/input';
 import {
@@ -14,12 +13,13 @@ import {
 } from '@/lib/search/state';
 import { FilterEditor } from './FilterEditor';
 import { FilterTokens } from './FilterTokens';
+import { InlineCard } from './InlineCard';
 
 type Props = {
   teamId: string;
   entity: Entity;
   fields: SearchField[];
-  /** The group to change. Without it, the dialog adds a group. */
+  /** The group to change. Without it, the editor adds a group. */
   group?: Filters;
   /** The filters of the page are level 1. */
   level: number;
@@ -58,8 +58,31 @@ const Form = ({
     setProblem('');
   };
 
+  const buttons = (
+    <>
+      {problem && (
+        <p role="alert" className="text-no">
+          {problem}
+        </p>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button onClick={onClose}>{t('cancel')}</Button>
+        <Button
+          variant="primary"
+          onClick={() =>
+            nodes.length
+              ? onSave({ [how]: nodes })
+              : setProblem(t('group-empty'))
+          }
+        >
+          {t('group-apply')}
+        </Button>
+      </div>
+    </>
+  );
+
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Field label={t('group-match')}>
         {(props) => (
           <Select
@@ -83,64 +106,44 @@ const Form = ({
         onAdd={() => setEditing('new')}
         onAddGroup={level < MAX_LEVELS ? () => setEditing('group') : undefined}
       />
-      {problem && (
-        <p role="alert" className="text-no">
-          {problem}
-        </p>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button onClick={onClose}>{t('cancel')}</Button>
-        <Button
-          variant="primary"
-          onClick={() =>
-            nodes.length
-              ? onSave({ [how]: nodes })
-              : setProblem(t('group-empty'))
-          }
-        >
-          {t('group-apply')}
-        </Button>
-      </div>
-      <FilterEditor
-        teamId={teamId}
-        entity={entity}
-        fields={fields}
-        open={editing === 'new' || (edited !== undefined && isRule(edited))}
-        rule={edited && isRule(edited) ? edited : undefined}
-        // The counts of a value are for all records, because the group is not complete yet.
-        others={[]}
-        onSave={save}
-        onClose={() => setEditing(null)}
-      />
-      {level < MAX_LEVELS && (
-        <GroupEditor
+      {(editing === 'new' || (edited && isRule(edited))) && (
+        <FilterEditor
+          key={String(editing)}
           teamId={teamId}
           entity={entity}
           fields={fields}
-          open={
-            editing === 'group' || (edited !== undefined && !isRule(edited))
-          }
-          group={edited && !isRule(edited) ? edited : undefined}
-          level={level + 1}
+          rule={edited && isRule(edited) ? edited : undefined}
           onSave={save}
           onClose={() => setEditing(null)}
         />
       )}
+      {level < MAX_LEVELS &&
+        (editing === 'group' || (edited && !isRule(edited))) && (
+          <GroupEditor
+            key={String(editing)}
+            teamId={teamId}
+            entity={entity}
+            fields={fields}
+            group={edited && !isRule(edited) ? edited : undefined}
+            level={level + 1}
+            onSave={save}
+            onClose={() => setEditing(null)}
+          />
+        )}
+      {buttons}
     </div>
   );
 };
 
-/** A dialog for a group of filters. A group can have groups in it, up to the limit of the service. */
-export const GroupEditor = ({ open, ...props }: Props & { open: boolean }) => {
+/** A group of filters. A group can have groups in it, up to the limit of the service. */
+export const GroupEditor = (props: Props) => {
   const { t } = useTranslation('common');
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => next || props.onClose()}
+    <InlineCard
       title={props.group ? t('group-edit') : t('search-add-group')}
-      closeLabel={t('close')}
+      onClose={props.onClose}
     >
       <Form {...props} />
-    </Dialog>
+    </InlineCard>
   );
 };

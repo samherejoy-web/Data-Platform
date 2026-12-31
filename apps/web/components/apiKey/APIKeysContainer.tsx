@@ -5,7 +5,13 @@ import { useTranslation } from 'next-i18next';
 import APIKeys from './APIKeys';
 import { TeamFeature } from 'types';
 
-const APIKeysContainer = ({ teamFeatures }: { teamFeatures: TeamFeature }) => {
+const APIKeysContainer = ({
+  teamFeatures,
+  mcpAddress,
+}: {
+  teamFeatures: TeamFeature;
+  mcpAddress: string;
+}) => {
   const { t } = useTranslation('common');
 
   const { isLoading, isError, team } = useTeam();
@@ -25,7 +31,7 @@ const APIKeysContainer = ({ teamFeatures }: { teamFeatures: TeamFeature }) => {
   return (
     <>
       <TeamTab activeTab="api-keys" team={team} teamFeatures={teamFeatures} />
-      <APIKeys team={team} />
+      <APIKeys team={team} mcpAddress={mcpAddress} />
     </>
   );
 };

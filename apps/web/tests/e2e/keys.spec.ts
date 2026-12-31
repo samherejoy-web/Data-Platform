@@ -34,6 +34,35 @@ test.beforeAll(async () => {
     });
 });
 
+test('the page has the address and the examples for an assistant', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await signIn(page, 'support');
+  await page.goto(`/teams/${SLUG}/api-keys`);
+  const address = `${origin}/mcp`;
+  await expect(page.getByLabel('MCP address', { exact: true })).toHaveValue(
+    address
+  );
+  const copied = async (label: string) => {
+    await page.getByRole('button', { name: `Copy: ${label}` }).click();
+    return page.evaluate(() => navigator.clipboard.readText());
+  };
+  expect(await copied('MCP address')).toBe(address);
+  expect(await copied('Command for Claude Code')).toBe(
+    `claude mcp add --transport http contacts ${address} --header "Authorization: Bearer YOUR_API_KEY"`
+  );
+  const settings = JSON.parse(
+    await copied('Settings for assistants with an mcp.json file')
+  );
+  expect(settings.mcpServers.contacts).toEqual({
+    url: address,
+    headers: { Authorization: 'Bearer YOUR_API_KEY' },
+  });
+  await checkPage(page, 'api-keys-assistant');
+});
+
 const keys = (page: Page) => rowsOf(page, 'API Keys');
 const makeKey = async (page: Page, name: string) => {
   await page.getByRole('button', { name: 'Create API Key' }).click();

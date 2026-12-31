@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import cn from 'classnames';
 import useSWR from 'swr';
 import { Balance } from '@/components/credits/Balance';
 import { Button } from '@/components/ui/button';
@@ -42,7 +43,7 @@ import {
 import { ColumnDialog } from './ColumnDialog';
 import { DetailsPanel } from './DetailsPanel';
 import { ExportDialog } from './ExportDialog';
-import { FilterEditor } from './FilterEditor';
+import { FilterPanel, type FilterTarget } from './FilterPanel';
 import { FilterTokens } from './FilterTokens';
 import { GroupEditor } from './GroupEditor';
 import { Pager } from './Pager';
@@ -84,7 +85,13 @@ export const Search = ({
   /** Filters from a sentence. The search uses them only after the user agrees. */
   const [draft, setDraft] = useState<Node[] | null>(null);
   const [page, setPage] = useState(1);
-  const [editing, setEditing] = useState<number | 'new' | 'group' | null>(null);
+  const [editing, setEditing] = useState<number | 'group' | null>(null);
+  /** Null until the browser runs: then a wide screen shows the panel, and a phone does not. */
+  const [panel, setPanel] = useState<boolean | null>(null);
+  const [target, setTarget] = useState<FilterTarget>();
+  useEffect(() => {
+    setPanel(window.matchMedia('(min-width: 1024px)').matches);
+  }, []);
   const [details, setDetails] = useState<SearchRow | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -154,8 +161,19 @@ export const Search = ({
   const change = (more: Partial<SearchState>) =>
     startSearch({ ...state, ...more });
   const shownFilters = draft ?? state.filters;
-  const setFilters = (next: Node[]) =>
-    draft ? setDraft(next) : change({ filters: next });
+  const setFilters = (next: Node[]) => {
+    // An open group keeps its place when a different filter goes away.
+    if (typeof editing === 'number') {
+      const place = next.indexOf(shownFilters[editing]);
+      setEditing(place < 0 ? null : place);
+    }
+    if (draft) setDraft(next);
+    else change({ filters: next });
+  };
+  const openFilter = (key?: string) => {
+    setPanel(true);
+    setTarget({ key });
+  };
 
   const setAddress = useCallback(
     (id?: string) => {
@@ -231,11 +249,11 @@ export const Search = ({
     }
   };
 
-  const saveNode = (rule: Node) => {
+  const saveGroup = (group: Node) => {
     setFilters(
-      editing === 'new' || editing === 'group'
-        ? [...shownFilters, rule]
-        : shownFilters.map((node, index) => (index === editing ? rule : node))
+      editing === 'group'
+        ? [...shownFilters, group]
+        : shownFilters.map((node, index) => (index === editing ? group : node))
     );
     setEditing(null);
   };
@@ -306,23 +324,50 @@ export const Search = ({
         basis={
           editing === null
             ? JSON.stringify([view?.id, shownFilters])
-            : 'A dialog changes the filters.'
+            : 'An editor changes a group.'
         }
         onFilters={setDraft}
       />
-      <FilterTokens
-        addButton={addButton}
-        teamId={teamId}
-        filters={shownFilters}
-        fields={fields ?? []}
-        onEdit={setEditing}
-        onRemove={(index) =>
-          setFilters(shownFilters.filter((_, i) => i !== index))
-        }
-        onAdd={() => setEditing('new')}
-        onAddGroup={() => setEditing('group')}
-        onClear={() => setFilters([])}
-      />
+      <div className="flex flex-wrap items-start gap-2">
+        <Button
+          aria-expanded={panel ?? undefined}
+          aria-controls="filter-panel"
+          onClick={() => setPanel(!panel)}
+        >
+          {panel === false || panel === null
+            ? t('filters-show')
+            : t('filters-hide')}
+        </Button>
+        <FilterTokens
+          addButton={addButton}
+          teamId={teamId}
+          filters={shownFilters}
+          fields={fields ?? []}
+          onEdit={(index) => {
+            const node = shownFilters[index];
+            if (isRule(node)) openFilter(node.field);
+            else setEditing(index);
+          }}
+          onRemove={(index) =>
+            setFilters(shownFilters.filter((_, i) => i !== index))
+          }
+          onAdd={() => openFilter()}
+          onAddGroup={() => setEditing('group')}
+          onClear={() => setFilters([])}
+        />
+      </div>
+      {(editing === 'group' || (edited && !isRule(edited))) && (
+        <GroupEditor
+          key={String(editing)}
+          teamId={teamId}
+          entity={entity}
+          fields={fields ?? []}
+          group={edited && !isRule(edited) ? edited : undefined}
+          level={2}
+          onSave={saveGroup}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {/* A screen reader reads only a change of a status that was there before. */}
       <div
         className={
@@ -357,126 +402,151 @@ export const Search = ({
           </>
         )}
       </div>
-      <p
-        role="status"
-        className="rounded-[7px] border border-warn px-3 py-2 empty:sr-only"
+      <div
+        className={cn(
+          'grid grid-cols-1 items-start gap-4',
+          panel !== false && 'lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6'
+        )}
       >
-        {missing.length > 0 &&
-          t('search-view-missing', { fields: missing.join(', ') })}
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <p
-          ref={countText}
-          tabIndex={-1}
-          role="status"
-          className="mr-auto text-lg font-semibold tabular-nums"
+        <section
+          id="filter-panel"
+          aria-label={t('filters-panel')}
+          className={cn(
+            'min-w-0 rounded-[10px] border border-ln bg-p1 p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto',
+            panel === null && 'max-lg:hidden',
+            panel === false && 'hidden'
+          )}
         >
-          {result &&
-            (entity === 'person'
-              ? t('search-count-people', { number, count: total })
-              : t('search-count-companies', { number, count: total }))}
-        </p>
-        {result && !isExact && (
-          <Button variant="ghost" onClick={count}>
-            {t('search-count-all')}
-          </Button>
-        )}
-        {!readOnly && (
-          <>
-            <Button
-              disabled={selected.length === 0}
-              onClick={() => setAsking('reveal')}
-            >
-              {t('reveal')}
-              {selected.length > 0 && ` (${selected.length})`}
-            </Button>
-            <Button
-              disabled={!result || result.total === 0}
-              onClick={() => setAsking('export')}
-            >
-              {t('export')}
-              {selected.length > 0 && ` (${selected.length})`}
-            </Button>
-          </>
-        )}
-        <Button
-          aria-pressed={compact}
-          onClick={() => setCompact((old) => !old)}
-        >
-          {t('search-compact')}
-        </Button>
-        <Button onClick={() => setChoosing(true)}>{t('search-columns')}</Button>
-      </div>
-      {error ? (
-        <PageState
-          kind="error"
-          title={t('search-failed')}
-          description={textOf(error)}
-          action={<Button onClick={() => mutate()}>{t('search-retry')}</Button>}
-        />
-      ) : (
-        <>
-          <ResultTable
-            label={
-              entity === 'person' ? t('search-people') : t('search-companies')
-            }
-            columns={columns}
-            fields={fields ?? []}
-            rows={result?.rows ?? []}
-            sort={sort}
-            onSort={(field) => change({ sort: nextSort(sort, field) })}
-            compact={compact}
-            selected={selected}
-            onSelect={(ids) => {
-              if (ids.length > MOST_SELECTED)
-                toast.error(t('select-limit', { number: MOST_SELECTED }));
-              setChosen({ query, ids: ids.slice(0, MOST_SELECTED) });
-            }}
-            revealed={revealed}
-            onOpen={setDetails}
-            loading={isValidating || !result || page > last}
-            empty={
-              <PageState
-                kind="empty"
-                title={t('search-empty')}
-                description={t('search-empty-hint')}
-              />
-            }
-          />
-          {result && (
-            <Pager
-              page={page}
-              size={size}
-              total={result.total}
-              onPage={setPage}
-              onSize={(next) => change({ size: next })}
+          {fields && (
+            <FilterPanel
+              key={entity}
+              teamId={teamId}
+              entity={entity}
+              fields={fields}
+              base={base}
+              filters={shownFilters}
+              target={target}
+              onChange={setFilters}
             />
           )}
-        </>
-      )}
-      <FilterEditor
-        teamId={teamId}
-        entity={entity}
-        fields={fields ?? []}
-        open={editing === 'new' || (edited !== undefined && isRule(edited))}
-        rule={edited && isRule(edited) ? edited : undefined}
-        others={[
-          ...base,
-          ...shownFilters.filter((_, index) => index !== editing),
-        ]}
-        onSave={saveNode}
-        onClose={() => setEditing(null)}
-      />
-      <GroupEditor
-        teamId={teamId}
-        entity={entity}
-        fields={fields ?? []}
-        open={editing === 'group' || (edited !== undefined && !isRule(edited))}
-        group={edited && !isRule(edited) ? edited : undefined}
-        level={2}
-        onSave={saveNode}
-        onClose={() => setEditing(null)}
-      />
+          {/* On a phone, the results are below the panel. */}
+          <Button
+            variant="primary"
+            className="sticky bottom-3 mt-3 w-full lg:hidden"
+            onClick={() => {
+              setPanel(false);
+              countText.current?.focus();
+            }}
+          >
+            {t('filters-see')}
+          </Button>
+        </section>
+        <div className="grid min-w-0 grid-cols-1 gap-4">
+          <p
+            role="status"
+            className="rounded-[7px] border border-warn px-3 py-2 empty:sr-only"
+          >
+            {missing.length > 0 &&
+              t('search-view-missing', { fields: missing.join(', ') })}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p
+              ref={countText}
+              tabIndex={-1}
+              role="status"
+              className="mr-auto text-lg font-semibold tabular-nums"
+            >
+              {result &&
+                (entity === 'person'
+                  ? t('search-count-people', { number, count: total })
+                  : t('search-count-companies', { number, count: total }))}
+            </p>
+            {result && !isExact && (
+              <Button variant="ghost" onClick={count}>
+                {t('search-count-all')}
+              </Button>
+            )}
+            {!readOnly && (
+              <>
+                <Button
+                  disabled={selected.length === 0}
+                  onClick={() => setAsking('reveal')}
+                >
+                  {t('reveal')}
+                  {selected.length > 0 && ` (${selected.length})`}
+                </Button>
+                <Button
+                  disabled={!result || result.total === 0}
+                  onClick={() => setAsking('export')}
+                >
+                  {t('export')}
+                  {selected.length > 0 && ` (${selected.length})`}
+                </Button>
+              </>
+            )}
+            <Button
+              aria-pressed={compact}
+              onClick={() => setCompact((old) => !old)}
+            >
+              {t('search-compact')}
+            </Button>
+            <Button onClick={() => setChoosing(true)}>
+              {t('search-columns')}
+            </Button>
+          </div>
+          {error ? (
+            <PageState
+              kind="error"
+              title={t('search-failed')}
+              description={textOf(error)}
+              action={
+                <Button onClick={() => mutate()}>{t('search-retry')}</Button>
+              }
+            />
+          ) : (
+            <>
+              <ResultTable
+                label={
+                  entity === 'person'
+                    ? t('search-people')
+                    : t('search-companies')
+                }
+                columns={columns}
+                fields={fields ?? []}
+                rows={result?.rows ?? []}
+                sort={sort}
+                onSort={(field) => change({ sort: nextSort(sort, field) })}
+                compact={compact}
+                selected={selected}
+                onSelect={(ids) => {
+                  if (ids.length > MOST_SELECTED)
+                    toast.error(t('select-limit', { number: MOST_SELECTED }));
+                  setChosen({ query, ids: ids.slice(0, MOST_SELECTED) });
+                }}
+                revealed={revealed}
+                onOpen={setDetails}
+                loading={isValidating || !result || page > last}
+                empty={
+                  <PageState
+                    kind="empty"
+                    title={t('search-empty')}
+                    description={t('search-empty-hint')}
+                  />
+                }
+              />
+              {result && (
+                <Pager
+                  page={page}
+                  size={size}
+                  total={result.total}
+                  onPage={setPage}
+                  onSize={(next) => change({ size: next })}
+                />
+              )}
+            </>
+          )}
+        </div>
+      </div>
       <DetailsPanel
         teamId={teamId}
         entity={entity}
@@ -486,6 +556,7 @@ export const Search = ({
         onFilter={(rule) => {
           setDetails(null);
           setDraft(null);
+          setEditing(null);
           // A filter for a company replaces the last one.
           change({
             filters: [
