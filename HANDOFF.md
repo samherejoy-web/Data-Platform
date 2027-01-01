@@ -47,7 +47,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - On 2026-12-31 at 14:38 UTC the demo search server `prooflead-opensearch-1` got a stop signal. The cause is not known. `docker start prooflead-opensearch-1` corrects it.
 - On 2026-12-31 paid calls through MCP, the page and an export agreed with the credit ledger of each account. This included retries, parallel calls, limits and one refund.
 - MCP takes a key, or a sign-in with OAuth. The code is in `api/oauth.py`, migration `0028`, `pages/connect.tsx` and `lib/core/connections.ts`. Task 26 is done.
-- On 2027-01-01 these checks passed on this code before its commit: 608 unit tests, all browser and design groups, 96 related core tests, lint and types. The demo runs the new images, and `demo.mjs check` passed. The full core tests passed on 2026-12-31. Read the CI result of the last push for the full production check.
+- On 2027-01-01 these checks passed on this code before its commit: 608 unit tests, all browser and design groups, 96 related core tests, lint and types. The demo runs the new images, and `demo.mjs check` passed. The full core tests passed on 2026-12-31. CI and the full production check did not run on it.
 - Directory sync had a defect, which is corrected. If the core service was down, a removed admin kept the access, and the directory got "success". Now the directory gets error 502, and it can send the change again. `dsync.spec.ts` tests this.
 - On 2026-12-31 the real Claude Code signed in with OAuth on this computer, connected, and lost its access after the removal. Nobody tested claude.ai and ChatGPT, because they need a public server.
 - A removal of an owner or an admin, and the removal of a team, now need the core service. If it does not answer, the app shows an error and changes nothing.
@@ -115,7 +115,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 ## Next steps
 
-1. Read the CI result of the last push to `release-1-base`, which has the OAuth sign-in. The user agreed to this push on 2027-01-01. CI passed all 12 jobs at `f4c3796`.
+1. Commit `1c21b11` has the OAuth sign-in and the filter panel. Run `git log origin/release-1-base..HEAD`. If it shows this commit, the push is still open. After the push, read the CI result. CI passed all 12 jobs at `f4c3796`.
 2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
 3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
 4. On a larger server, run the load test and the test with 100 million records (Task 21).
