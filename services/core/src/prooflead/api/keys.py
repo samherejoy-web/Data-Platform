@@ -7,11 +7,12 @@ path that spends credits must obey it.
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import secrets
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, NamedTuple
@@ -19,6 +20,7 @@ from typing import Annotated, Any, NamedTuple
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from prooflead.audit import record
 from prooflead.credits.service import KEY_USER
@@ -81,6 +83,8 @@ class KeyOut(BaseModel):
     suspended_at: datetime | None
     suspended_reason: str | None
     last_used_at: datetime | None
+    # The last time that the key had an address that it did not use before.
+    new_address_at: datetime | None
 
 
 class NewKeyOut(KeyOut):
@@ -97,6 +101,7 @@ class CallOut(BaseModel):
     records: int
     credits: int
     status: int | None
+    new_address: bool
 
 
 @dataclass(frozen=True)
@@ -106,6 +111,8 @@ class ApiKey:
     scopes: frozenset[str]
     daily_records: int
     daily_credits: int | None
+    # An assistant that signed in. Its servers change their addresses often.
+    connection: bool = False
 
     @property
     def context(self) -> AccessContext:
@@ -119,7 +126,9 @@ class ApiKey:
 _COLUMNS = (
     "id, name, start, scopes, daily_credits, daily_records, ends_at, created_by, created_at,"
     " suspended_at, suspended_reason, client_id IS NOT NULL AS connection,"
-    " (SELECT max(c.at) FROM core.api_calls c WHERE c.key_id = k.id) AS last_used_at"
+    " (SELECT max(c.at) FROM core.api_calls c WHERE c.key_id = k.id) AS last_used_at,"
+    " (SELECT max(c.at) FROM core.api_calls c WHERE c.key_id = k.id AND c.new_address)"
+    " AS new_address_at"
 )
 _LIST = text(
     f"SELECT {_COLUMNS} FROM core.api_keys k"  # noqa: S608 - constants only
@@ -151,8 +160,14 @@ _USE = text(
     " AND at > least(now() - interval '1 hour', date_trunc('day', now(), 'UTC'))"
 )
 _CALL = text(
-    "INSERT INTO core.api_calls (key_id, account_id, action, query_hash, records)"
-    " VALUES (:key, :account, :action, :hash, :records) RETURNING id"
+    "INSERT INTO core.api_calls (key_id, account_id, action, query_hash, records, address_digest,"
+    " new_address) VALUES (:key, :account, :action, :hash, :records, :address, :new) RETURNING id"
+)
+# The first address of a key is not new. A call from before this check has no address.
+_NEW_ADDRESS = text(
+    "SELECT EXISTS (SELECT FROM core.api_calls WHERE key_id = :key AND address_digest IS NOT NULL)"
+    " AND NOT EXISTS (SELECT FROM core.api_calls WHERE key_id = :key"
+    " AND address_digest = :address)"
 )
 _END = text(
     "UPDATE core.api_calls SET records = :records, credits = :credits, status = :status"
@@ -163,7 +178,7 @@ _SUSPEND = text(
     " WHERE id = :key AND suspended_at IS NULL"
 )
 _CALLS = text(
-    "SELECT id, action, at, records, credits, status FROM core.api_calls"
+    "SELECT id, action, at, records, credits, status, new_address FROM core.api_calls"
     " WHERE account_id = :account AND key_id = :key"
     " AND id < coalesce(CAST(:before AS bigint), 9223372036854775807) ORDER BY id DESC LIMIT :rows"
 )
@@ -288,12 +303,27 @@ async def find(database: Database, token: str) -> ApiKey | None:
     return None if row is None else from_row(row)
 
 
-def from_row(row: Any) -> ApiKey:
+def from_row(row: Any, connection: bool = False) -> ApiKey:
     if row.suspended_at is not None:
         raise _suspended()
     return ApiKey(
-        row.id, row.account_id, frozenset(row.scopes), row.daily_records, row.daily_credits
-    )
+        row.id, row.account_id, frozenset(row.scopes), row.daily_records, row.daily_credits,
+        connection,
+    )  # fmt: skip
+
+
+def network(request: Request) -> str | None:
+    """The address of the visitor, or None. Our proxy writes the last value of the header."""
+    client = request.client.host if request.client else ""
+    last = request.headers.get("x-forwarded-for", client).split(",")[-1].strip()
+    try:
+        address = ipaddress.ip_address(last)
+    except ValueError:
+        return None
+    # One person can use all addresses of an IPv6 /64 network.
+    if address.version == 6:
+        return str(ipaddress.ip_network((address, 64), strict=False))
+    return str(address)
 
 
 def _suspended() -> ApiError:
@@ -319,6 +349,7 @@ async def admit(
     action: str,
     records: int = 0,
     query: Any = None,
+    address: str | None = None,
 ) -> int:
     """Counts a call before its work, and refuses it above a limit.
 
@@ -327,6 +358,9 @@ async def admit(
     digest = None
     if query is not None:
         digest = cipher.digest("api_query", json.dumps(query, sort_keys=True, default=str))
+    place = None
+    if address is not None and not key.connection:
+        place = cipher.digest("api_address", address)
     fault: ApiError | None = None
     call = 0
     async with database.session(WORKER) as session:
@@ -353,8 +387,16 @@ async def admit(
                 "action": action,
                 "hash": digest,
                 "records": records,
+                "address": place,
+                "new": False,
             }
+            if place is not None:
+                values["new"] = await session.scalar(_NEW_ADDRESS, values)
             call = (await session.execute(_CALL, values)).scalar_one()
+            if values["new"]:
+                log.warning("new address of a key", extra={"key_id": str(key.id)})
+                ctx = replace(WORKER, account_id=key.account)
+                await record(session, ctx, "api_key.new_address", f"api_key:{key.id}", None, None)
     # The error comes after the commit, so that a suspended key stays suspended.
     if fault is not None:
         raise fault

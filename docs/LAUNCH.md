@@ -1,6 +1,6 @@
 # Launch list
 
-This list has the launch gates of section 20 of `mvp1.txt`. Each line has its evidence or its open point. The date of this state is 2026-12-28.
+This list has the launch gates of section 20 of `mvp1.txt`. Each line has its evidence or its open point. The date of this state is 2027-01-01.
 
 The states are:
 
@@ -69,7 +69,7 @@ The states are:
 
 ## Known gaps
 
-- There is no alert for a new IP address of an API key.
-- There are no canary records that show a copy of the data.
-- A hosted MCP client uses an API key. There are no short OAuth tokens.
+- The alert for a new address of an API key is on the API Keys page and in the audit log. The app sends no email for it.
+- There are no canary records that show a copy of the data. They need domains and phone numbers that you control.
+- Nobody tested the sign-in of claude.ai and ChatGPT with OAuth, because they need a public server.
 - The Helm chart and the Terraform files did not run in a real cloud.

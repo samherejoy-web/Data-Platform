@@ -42,12 +42,16 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - All core tests passed on 2026-12-31. Two files reached a time limit under load, and passed alone. The web gate passed with 171 browser tests, before the last changes to the label and the rename.
 - The filters are above the results, in columns, and a button closes them. They are not in popups (`FilterPanel.tsx`). A click on a value starts the search immediately, and more than one filter can be open. Groups also open in the page (`GroupEditor.tsx`).
 - On 2026-12-31 a browser script tested each field and condition in the new panel: 178 fields for people and 85 for companies. All 1,130 counts agreed with the database. The demo has no values for 95 of the 178 fields.
-- The API Keys page shows the MCP address and copy-ready examples (`ConnectAssistant.tsx`). `stack-check.mjs` now also uses two MCP tools. These lines passed on the demo, but the full production check did not run with them.
+- The API Keys page shows the MCP address and copy-ready examples (`ConnectAssistant.tsx`). `stack-check.mjs` now also uses two MCP tools. The full production check passed with them in CI.
 - All 39 unit suites and all browser groups passed with the filter panel and the MCP examples.
 - On 2026-12-31 at 14:38 UTC the demo search server `prooflead-opensearch-1` got a stop signal. The cause is not known. `docker start prooflead-opensearch-1` corrects it.
 - On 2026-12-31 paid calls through MCP, the page and an export agreed with the credit ledger of each account. This included retries, parallel calls, limits and one refund.
 - MCP takes a key, or a sign-in with OAuth. The code is in `api/oauth.py`, migration `0028`, `pages/connect.tsx` and `lib/core/connections.ts`. Task 26 is done.
-- On 2027-01-01 these checks passed on this code before its commit: 608 unit tests, all browser and design groups, 96 related core tests, lint and types. The demo runs the new images, and `demo.mjs check` passed. The full core tests passed on 2026-12-31. CI and the full production check did not run on it.
+- On 2027-01-01 these checks passed on this code before its commit: 608 unit tests, all browser and design groups, 96 related core tests, lint and types. The demo runs the new images, and `demo.mjs check` passed. The full core tests passed on 2026-12-31. CI run 53098149876 passed all 12 jobs at `0350729` on 2027-01-01, with the full production check.
+- On 2027-01-01 a review of the OAuth code found two defects. Both are corrected, with tests in `test_oauth.py`:
+  - The limit of open sign-ins counted for each assistant. One visitor could block all persons who use the same assistant. It now counts for each network address.
+  - The errors of the MCP library are frozen dataclasses. Do not raise them in an `async with` block of a session. An assistant then gets a server error and not the correct error.
+- The API Keys page shows an alert for 7 days when a key has a new network address. The audit log has `api_key.new_address`. We keep only a keyed hash (migration `0029`). The demo runs this code. Connections have no alert, because the servers of an assistant change their addresses. The app sends no email for it.
 - Directory sync had a defect, which is corrected. If the core service was down, a removed admin kept the access, and the directory got "success". Now the directory gets error 502, and it can send the change again. `dsync.spec.ts` tests this.
 - On 2026-12-31 the real Claude Code signed in with OAuth on this computer, connected, and lost its access after the removal. Nobody tested claude.ai and ChatGPT, because they need a public server.
 - A removal of an owner or an admin, and the removal of a team, now need the core service. If it does not answer, the app shows an error and changes nothing.
@@ -115,10 +119,11 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 ## Next steps
 
-1. Commit `1c21b11` has the OAuth sign-in and the filter panel. Run `git log origin/release-1-base..HEAD`. If it shows this commit, the push is still open. After the push, read the CI result. CI passed all 12 jobs at `f4c3796`.
-2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
-3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
-4. On a larger server, run the load test and the test with 100 million records (Task 21).
-5. Go through the open gates of `docs/LAUNCH.md`. The legal review and the penetration test need external persons.
-6. Scan new commits for secrets before each push.
+0. Read the CI result of the commit with the OAuth corrections and the address alert (migration `0029`). Before it, CI passed at `0350729`.
+1. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
+2. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
+3. On a larger server, run the load test and the test with 100 million records (Task 21).
+4. Go through the open gates of `docs/LAUNCH.md`. The legal review and the penetration test need external persons.
+5. Scan new commits for secrets before each push.
+6. Ask the user for domains and phone numbers for canary records. Without them, this part of `mvp1.txt` (section 16.5) stays open.
 7. When the user gives access to the data source repository, examine it. Then design the hosting and the automatic import. In our import, a person must still do the mapping steps.

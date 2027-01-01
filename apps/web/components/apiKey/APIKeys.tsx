@@ -21,6 +21,11 @@ import {
 import { ConnectAssistant } from './ConnectAssistant';
 import { LimitDialog, NewAPIKey, useScopeNames } from './NewAPIKey';
 
+/** For this time, the page shows that a key had a new address. */
+const ALERT_DAYS = 7;
+const isRecent = (at: string) =>
+  Date.now() - new Date(at).getTime() < ALERT_DAYS * 24 * 60 * 60 * 1000;
+
 const Calls = ({ teamId, apiKey }: { teamId: string; apiKey: ApiKey }) => {
   const { t, i18n } = useTranslation('common');
   const { data, error, isLoading } = useSWR(
@@ -48,7 +53,15 @@ const Calls = ({ teamId, apiKey }: { teamId: string; apiKey: ApiKey }) => {
         {
           key: 'action',
           header: t('api-call-action'),
-          cell: ({ action }) => action.replaceAll('_', ' '),
+          wrap: true,
+          cell: ({ action, new_address }) => (
+            <span className="flex flex-wrap items-center gap-2">
+              {action.replaceAll('_', ' ')}
+              {new_address && (
+                <Badge tone="warning">{t('api-key-new-address')}</Badge>
+              )}
+            </span>
+          ),
         },
         { key: 'records', header: t('api-call-records'), align: 'end' },
         { key: 'credits', header: t('credits'), align: 'end' },
@@ -158,6 +171,17 @@ const APIKeys = ({ team, mcpAddress }: { team: Team; mcpAddress: string }) => {
                 </span>
               ) : key.ends_at && new Date(key.ends_at) < new Date() ? (
                 <Badge tone="neutral">{t('api-key-ended')}</Badge>
+              ) : key.new_address_at && isRecent(key.new_address_at) ? (
+                <span className="grid gap-1">
+                  <span>
+                    <Badge tone="warning">{t('api-key-new-address')}</Badge>
+                  </span>
+                  <span className="text-[13px] text-mut">
+                    {t('api-key-new-address-hint', {
+                      date: day(key.new_address_at),
+                    })}
+                  </span>
+                </span>
               ) : (
                 <Badge tone="success">{t('active')}</Badge>
               ),

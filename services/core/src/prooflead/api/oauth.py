@@ -7,7 +7,6 @@ the requests, the codes and the tokens. An approved connection is a row of core.
 
 import asyncio
 import hashlib
-import ipaddress
 import logging
 import re
 import secrets
@@ -68,7 +67,8 @@ ACCESS_SECONDS = 3600
 REFRESH_DAYS = 30
 # An assistant that did not get the answer sends the same refresh token again.
 GRACE_SECONDS = 30
-# Many persons use one assistant, and its servers have few addresses.
+# These limits are for one address. Many persons use one assistant, and its servers have few
+# addresses. All persons of an office can also have one address.
 NEW_CLIENTS = 100
 OPEN_REQUESTS = 200
 MAX_BODY = 64 * 1024
@@ -92,12 +92,13 @@ _ADD_CLIENT = text(
 )
 _OPEN_REQUESTS = text(
     "SELECT count(*) FROM core.oauth_requests"
-    " WHERE client_id = :client AND decided_at IS NULL AND ends_at > now()"
+    " WHERE address_digest = :address AND decided_at IS NULL AND ends_at > now()"
 )
 _ADD_REQUEST = text(
     "INSERT INTO core.oauth_requests (digest, client_id, redirect_uri, redirect_given, state,"
-    " challenge, scopes, ends_at) VALUES (:digest, :client, :redirect, :given, :state, :challenge,"
-    " CAST(:scopes AS text[]), now() + make_interval(mins => :minutes))"
+    " challenge, scopes, address_digest, ends_at) VALUES (:digest, :client, :redirect, :given,"
+    " :state, :challenge, CAST(:scopes AS text[]), :address,"
+    " now() + make_interval(mins => :minutes))"
 )
 _REQUEST = text(
     "SELECT r.client_id, r.redirect_uri, r.state, r.scopes, r.ends_at, c.metadata"
@@ -286,9 +287,13 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
             raise AuthorizeError("invalid_request", "The state is not valid.")
         request = secrets.token_urlsafe(32)
         async with self.database.session(WORKER) as session:
-            count = await session.scalar(_OPEN_REQUESTS, {"client": client.client_id})
-            if (count or 0) >= OPEN_REQUESTS:
-                raise AuthorizeError("temporarily_unavailable", "Try again later.")
+            count = await session.scalar(_OPEN_REQUESTS, {"address": self.address})
+            full = (count or 0) >= OPEN_REQUESTS
+        # The errors of the library are frozen. An error in the block of a session becomes a
+        # FrozenInstanceError, so each of them comes after the block.
+        if full:
+            raise AuthorizeError("temporarily_unavailable", "Try again later.")
+        async with self.database.session(WORKER) as session:
             await session.execute(
                 _ADD_REQUEST,
                 {
@@ -299,6 +304,7 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
                     "state": params.state,
                     "challenge": params.code_challenge,
                     "scopes": params.scopes or SCOPES,
+                    "address": self.address,
                     "minutes": REQUEST_MINUTES,
                 },
             )
@@ -332,9 +338,10 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
     ) -> OAuthToken:
         async with self.database.session(WORKER) as session:
             key = await session.scalar(_USE_CODE, {"digest": _digest(authorization_code.code)})
-            if key is None:
-                raise TokenError("invalid_grant", "authorization code does not exist")
-            return await _issue(session, key, authorization_code.scopes, authorization_code.scopes)
+            if key is not None:
+                scopes = authorization_code.scopes
+                return await _issue(session, key, scopes, scopes)
+        raise TokenError("invalid_grant", "authorization code does not exist")
 
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
@@ -366,9 +373,9 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
         values = {"digest": _digest(refresh_token.token), "grace": GRACE_SECONDS}
         async with self.database.session(WORKER) as session:
             key = await session.scalar(_USE_REFRESH, values)
-            if key is None:
-                raise TokenError("invalid_grant", "refresh token does not exist")
-            return await _issue(session, key, scopes, refresh_token.scopes)
+            if key is not None:
+                return await _issue(session, key, scopes, refresh_token.scopes)
+        raise TokenError("invalid_grant", "refresh token does not exist")
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         # Only the route /revoke calls this. The MCP server uses `find`.
@@ -423,7 +430,7 @@ async def find(database: Database, token: str) -> ApiKey | None:
         return None
     async with database.session(WORKER) as session:
         row = (await session.execute(_FIND, {"digest": _digest(token)})).one_or_none()
-    return None if row is None else keys.from_row(row)
+    return None if row is None else keys.from_row(row, connection=True)
 
 
 # The decision of the person
@@ -546,20 +553,6 @@ async def tidy(database: Database, seconds: float = 3600) -> None:
 # The routes
 
 
-def _network(request: Request) -> str:
-    """The address of the visitor. Our proxy writes the last value of the header."""
-    client = request.client.host if request.client else ""
-    text_ = request.headers.get("x-forwarded-for", client).split(",")[-1].strip()
-    try:
-        address = ipaddress.ip_address(text_)
-    except ValueError:
-        return "unknown"
-    # One person can use all addresses of an IPv6 /64 network.
-    if address.version == 6:
-        return str(ipaddress.ip_network((address, 64), strict=False))
-    return str(address)
-
-
 class _WithIssuer:
     """Adds `iss` to each answer for the assistant (RFC 9207)."""
 
@@ -590,10 +583,18 @@ class Server:
         where = f"{self.app}/.well-known/oauth-protected-resource/mcp"
         self.challenge = f'Bearer resource_metadata="{where}", scope="{scopes}"'
 
+    def _provider_for(self, request: Request) -> Provider:
+        """The limits need the address of the visitor."""
+        address = keys.network(request) or "unknown"
+        return replace(self.provider, address=self.cipher.digest("oauth_address", address))
+
+    async def _authorize(self, request: Request) -> Response:
+        return await AuthorizationHandler(self._provider_for(request)).handle(request)
+
     async def _register(self, request: Request) -> Response:
-        address = self.cipher.digest("oauth_address", _network(request))
+        provider = self._provider_for(request)
         async with self.provider.database.session(WORKER) as session:
-            count = await session.scalar(_NEW_CLIENTS, {"address": address})
+            count = await session.scalar(_NEW_CLIENTS, {"address": provider.address})
         if (count or 0) >= NEW_CLIENTS:
             return JSONResponse(
                 {"error": "too_many_requests", "error_description": "Try again later."},
@@ -603,9 +604,7 @@ class Server:
         options = ClientRegistrationOptions(
             enabled=True, valid_scopes=SCOPES, default_scopes=SCOPES
         )
-        return await RegistrationHandler(replace(self.provider, address=address), options).handle(
-            request
-        )
+        return await RegistrationHandler(provider, options).handle(request)
 
     def routes(self) -> list[Route]:
         def at(path: str) -> AnyHttpUrl:
@@ -633,7 +632,7 @@ class Server:
         client = ClientAuthenticator(self.provider)
         authorize = RequestBodyLimitMiddleware(
             _WithIssuer(
-                request_response(AuthorizationHandler(self.provider).handle),
+                request_response(self._authorize),
                 self.issuer,
                 f"{self.app}/connect?",
             ),

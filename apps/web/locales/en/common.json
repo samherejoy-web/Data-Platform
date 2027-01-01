@@ -613,6 +613,8 @@
   "api-key-used": "Last use",
   "api-key-suspended": "Stopped",
   "api-key-suspended-hint": "This key sent the same search too many times.",
+  "api-key-new-address": "New address",
+  "api-key-new-address-hint": "On {{date}}, this key had a network address that it did not use before. If you do not know this use, revoke the key.",
   "api-key-ended": "Ended",
   "api-key-resume": "Open again",
   "api-key-limit": "Limit",

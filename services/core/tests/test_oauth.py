@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from mcp import Client
 from mcp.client.auth import OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 from pydantic import AnyUrl
 from test_api import EMAIL, SALES, Door
@@ -66,14 +67,18 @@ class Flow:
         assert answer.status_code == 201, answer.text
         return str(answer.json()["client_id"])
 
-    async def ask(self, client: str, **more: Any) -> httpx2.Response:
+    async def ask(
+        self, client: str, headers: dict[str, str] | None = None, **more: Any
+    ) -> httpx2.Response:
         values = {
             "client_id": client, "response_type": "code", "redirect_uri": BACK, "state": "s 1",
             "code_challenge": CHALLENGE, "code_challenge_method": "S256",
             "resource": f"{APP}/mcp", "scope": "search reveal",
         } | more  # fmt: skip
         return await self.http.get(
-            "/oauth/authorize", params={k: v for k, v in values.items() if v is not None}
+            "/oauth/authorize",
+            params={k: v for k, v in values.items() if v is not None},
+            headers=headers,
         )
 
     async def request(self, client: str, **more: Any) -> str:
@@ -267,6 +272,23 @@ async def test_one_address_cannot_register_without_a_limit(
     assert (await flow.http.post("/oauth/register", content=b"x" * 70_000)).status_code == 413
 
 
+async def test_one_visitor_cannot_block_an_assistant_for_others(
+    flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oauth, "OPEN_REQUESTS", 2)
+    client, other = await flow.client(), await flow.client()
+
+    async def ask(address: str, client: str = client) -> str:
+        answer = await flow.ask(client, headers={"x-forwarded-for": address})
+        return query(answer.headers["location"]).get("error", "")
+
+    late = "temporarily_unavailable"
+    assert [await ask("1.2.3.4") for _ in range(3)] == ["", "", late]
+    # The limit counts the requests of the visitor for all assistants.
+    assert await ask("1.2.3.4", other) == late
+    assert await ask("1.2.3.5") == ""
+
+
 async def test_an_unknown_address_gets_no_answer(flow: Flow) -> None:
     client = await flow.client()
     for more in ({"redirect_uri": "https://other.example/"}, {"client_id": "no"}):
@@ -370,6 +392,22 @@ async def test_a_code_works_one_time_and_a_short_time(flow: Flow) -> None:
     assert fault(await flow.trade(client, late)) == (400, "invalid_grant")
 
 
+async def test_a_code_or_token_that_another_request_used_first_is_refused(flow: Flow) -> None:
+    # The library reads the value and then uses it. A second request can come between the two.
+    provider = flow.door.api.app.state.oauth.provider
+    client = await provider.get_client(await flow.client())
+    code = AuthorizationCode(
+        code="used", scopes=["search"], expires_at=0, client_id=client.client_id,
+        code_challenge=CHALLENGE, redirect_uri=AnyUrl(BACK), redirect_uri_provided_explicitly=True,
+    )  # fmt: skip
+    with pytest.raises(TokenError) as first:
+        await provider.exchange_authorization_code(client, code)
+    token = RefreshToken(token="used", client_id=client.client_id, scopes=["search"])
+    with pytest.raises(TokenError) as second:
+        await provider.exchange_refresh_token(client, token, ["search"])
+    assert (first.value.error, second.value.error) == ("invalid_grant", "invalid_grant")
+
+
 async def test_a_token_opens_only_the_mcp_server(flow: Flow) -> None:
     _, tokens = await flow.connect()
     assert await flow.works(tokens)
@@ -453,6 +491,24 @@ async def test_a_new_approval_replaces_the_old_connection(flow: Flow) -> None:
     # A different person has a different connection.
     third = (await flow.trade(client, await flow.code(client, who={"sub": "user-2"}))).json()
     assert await flow.works(second) and await flow.works(third)
+
+
+async def test_a_connection_gives_no_alert_for_a_new_address(flow: Flow) -> None:
+    # The servers of an assistant change their addresses often.
+    _, tokens = await flow.connect()
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+    body = call | {"params": {"name": "list_fields", "arguments": {}}}
+    async with mcp_server(flow.door.api.app):
+        for address in ("1.2.3.4", "1.2.3.5"):
+            headers = {
+                "authorization": f"Bearer {tokens['access_token']}",
+                "accept": "application/json, text/event-stream",
+                "x-forwarded-for": address,
+            }
+            answer = await flow.http.post("/mcp", json=body, headers=headers)
+            assert answer.status_code == 200, answer.text
+    calls = await flow.door.kit.all("SELECT address_digest, new_address FROM core.api_calls")
+    assert [tuple(one.values()) for one in calls] == [(None, False)] * 2
 
 
 async def test_an_assistant_can_sign_out(flow: Flow) -> None:

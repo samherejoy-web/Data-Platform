@@ -40,9 +40,12 @@ class Door:
         return result
 
     async def call(
-        self, key: dict[str, Any], method: str, path: str, body: Any = None, once: str | None = None
-    ) -> httpx2.Response:
+        self, key: dict[str, Any], method: str, path: str, body: Any = None,
+        once: str | None = None, address: str | None = None,
+    ) -> httpx2.Response:  # fmt: skip
         headers = {"authorization": f"Bearer {key['token']}"}
+        if address:
+            headers["x-forwarded-for"] = address
         if once:
             headers["x-idempotency-key"] = once
         return await self.api.http.request(method, f"/api/v1{path}", json=body, headers=headers)
@@ -120,6 +123,44 @@ async def test_a_removed_or_ended_key_stops_at_once(door: Door) -> None:
     assert [one["action"] for one in actions] == [
         "api_key.create", "api_key.remove", "api_key.create",
     ]  # fmt: skip
+
+
+async def test_a_new_address_of_a_key_is_visible(door: Door) -> None:
+    key, other = await door.make("search"), await door.make("search")
+
+    async def use(address: str, key: dict[str, Any] = key) -> Any:
+        assert (await door.call(key, "GET", "/credits", address=address)).status_code == 200
+        listed = (await door.api.call("GET", "/v1/api-keys", role="admin")).json()
+        return next(one["new_address_at"] for one in listed if one["id"] == key["id"])
+
+    # The first address is normal. The visitor can write all values but the last one.
+    assert await use("1.2.3.4") is None
+    assert await use("9.9.9.9, 1.2.3.4") is None
+    assert await use("not an address") is None
+    first = await use("1.2.3.5")
+    assert first is not None
+    # A known address gives no second alert, and each key has its own addresses.
+    assert await use("1.2.3.5") == first
+    assert await use("1.2.3.4") == first
+    assert await use("1.2.3.5", other) is None
+    # One network of IPv6 is one address.
+    second = await use("2001:db8::1")
+    assert second > first
+    assert await use("2001:db8::2") == second
+
+    rows = await door.kit.all(
+        "SELECT target FROM core.audit_log WHERE action = 'api_key.new_address'"
+    )
+    assert [one["target"] for one in rows] == [f"api_key:{key['id']}"] * 2
+    calls = (await door.api.call("GET", f"/v1/api-keys/{key['id']}/calls", role="owner")).json()
+    assert [one["new_address"] for one in calls] == [
+        False, True, False, False, True, False, False, False,
+    ]  # fmt: skip
+    # The address itself is personal data, so we do not keep it.
+    [row] = await door.kit.all(
+        "SELECT string_agg(to_jsonb(c)::text, '') AS r FROM core.api_calls c"
+    )
+    assert "1.2.3" not in row["r"]
 
 
 async def test_a_key_and_a_token_of_the_web_app_have_different_doors(door: Door) -> None:

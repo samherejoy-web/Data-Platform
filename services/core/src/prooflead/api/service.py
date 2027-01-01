@@ -154,7 +154,10 @@ class Work:
     ) -> AsyncIterator[_Call]:
         if scope is not None:
             self.key.need(scope)
-        number = await keys.admit(self.database, self._cipher, self.key, action, records, query)
+        number = await keys.admit(
+            self.database, self._cipher, self.key, action, records, query,
+            keys.network(self.request),
+        )  # fmt: skip
         call = _Call()
         status = 500
         try:

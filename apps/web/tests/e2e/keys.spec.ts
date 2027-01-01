@@ -114,6 +114,27 @@ test('the owner makes a key, uses it, limits it and removes it', async ({
   expect(answer.status(), await answer.text()).toBe(200);
   await page.getByRole('button', { name: /^Calls.*Sync job/ }).click();
   await expect(rowsOf(page, 'Calls')).toHaveCount(1);
+  await expect(rowsOf(page, 'Calls')).not.toContainText('New address');
+  await page.keyboard.press('Escape');
+
+  // A second address of the key gives an alert.
+  await expect(keys(page).first()).not.toContainText('New address');
+  const moved = await page.request.get(
+    `http://127.0.0.1:${process.env.E2E_CORE_PORT}/api/v1/credits`,
+    {
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-forwarded-for': '203.0.113.9',
+      },
+    }
+  );
+  expect(moved.status()).toBe(200);
+  await page.reload();
+  await expect(keys(page).first()).toContainText('New address');
+  await checkPage(page, 'api-keys-new-address');
+  await page.getByRole('button', { name: /^Calls.*Sync job/ }).click();
+  await expect(rowsOf(page, 'Calls')).toHaveCount(2);
+  await expect(rowsOf(page, 'Calls').first()).toContainText('New address');
   expect(await seriousIssues(page)).toEqual([]);
   await page.keyboard.press('Escape');
 

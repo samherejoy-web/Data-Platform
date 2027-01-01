@@ -55,7 +55,8 @@ These conditions apply to the sign-in with OAuth:
 
 - The app must have an `https` address. Without `https`, the sign-in is off, except on `localhost`.
 - The proxy must send `/oauth/*` and the two `/.well-known/oauth-…` addresses to the core service. `deploy/Caddyfile` and the Helm chart do this. If you use a different proxy, copy the addresses from there.
-- The limit for new assistants uses the last address in `X-Forwarded-For`. If a load balancer is before the proxy, all visitors can have one address there, and then they share one limit.
+- The limits for new assistants and for open sign-ins use the last address in `X-Forwarded-For`. If a load balancer is before the proxy, all visitors can have one address there, and then they share the limits.
+- The alert for a new address of an API key uses the same value. With one address for all visitors, it gives no alert.
 - An assistant must use an `https` return address, or `http` with `localhost`. An assistant with its own address type, such as `cursor://`, must use a key.
 - If the core service does not answer, you cannot remove an owner or an admin, or delete a team. The app shows an error, and the person can try again. So no assistant keeps its access without a sign of it.
 

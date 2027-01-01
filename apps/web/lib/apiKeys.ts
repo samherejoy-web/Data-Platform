@@ -16,6 +16,8 @@ export type ApiKey = {
   ends_at: string | null;
   created_at: string;
   last_used_at: string | null;
+  /** The last time that the key had an address that it did not use before. */
+  new_address_at: string | null;
   suspended_at: string | null;
 };
 export type NewKey = {
@@ -31,6 +33,7 @@ export type Call = {
   records: number;
   credits: number;
   status: number | null;
+  new_address: boolean;
 };
 
 const call = <T>(
