@@ -1,6 +1,7 @@
 import { Prisma, Role, type Team } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { stopConnections } from '@/lib/core/connections';
 import { ApiError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
 import { isLower, throwIfCannotGive } from '@/lib/rbac';
@@ -49,10 +50,18 @@ export const createFirstTeam = async (userId: string, name: string) => {
   );
 };
 
+// Only these roles can connect an assistant.
+const CONNECTORS: Role[] = [Role.OWNER, Role.ADMIN];
+// The core service stops the connections before the change is final. If it cannot, the change
+// fails, and the person sees that. So no assistant keeps an access that nobody knows of.
+const CORE_TIME = { timeout: 10_000 };
+
 export const deleteTeam = async (key: { id: string } | { slug: string }) => {
-  return await prisma.team.delete({
-    where: key,
-  });
+  return await prisma.$transaction(async (tx) => {
+    const team = await tx.team.delete({ where: key });
+    await stopConnections(team.id);
+    return team;
+  }, CORE_TIME);
 };
 
 // An existing member keeps the role.
@@ -112,10 +121,18 @@ export const changeTeamMember = (
       await tx.invitation.deleteMany({ where: { teamId, invitedBy: userId } });
     }
     const where = { id: member.id };
-    return role === null
-      ? tx.teamMember.delete({ where })
-      : tx.teamMember.update({ where, data: { role } });
-  });
+    const changed =
+      role === null
+        ? await tx.teamMember.delete({ where })
+        : await tx.teamMember.update({ where, data: { role } });
+    if (
+      (role === null || isLower(role, member.role)) &&
+      CONNECTORS.includes(member.role)
+    ) {
+      await stopConnections(teamId, userId);
+    }
+    return changed;
+  }, CORE_TIME);
 
 export const getTeams = async (userId: string) => {
   return await prisma.team.findMany({

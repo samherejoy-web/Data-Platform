@@ -9,8 +9,11 @@ import {
 const KEY = 'YOUR_API_KEY';
 const NAME = 'contacts';
 
+export const signInCommandFor = (address: string) =>
+  `claude mcp add --transport http ${NAME} ${address}`;
+
 export const commandFor = (address: string) =>
-  `claude mcp add --transport http ${NAME} ${address} --header "Authorization: Bearer ${KEY}"`;
+  `${signInCommandFor(address)} --header "Authorization: Bearer ${KEY}"`;
 
 export const settingsFor = (address: string) =>
   JSON.stringify(
@@ -34,6 +37,11 @@ export const ConnectAssistant = ({ address }: { address: string }) => {
         description={t('assistant-description')}
       />
       <InputWithCopyButton label={t('assistant-address')} value={address} />
+      <p>{t('assistant-sign-in')}</p>
+      <InputWithCopyButton
+        label={t('assistant-sign-in-command')}
+        value={signInCommandFor(address)}
+      />
       <p>{t('assistant-key', { key: KEY })}</p>
       <InputWithCopyButton
         label={t('assistant-command')}

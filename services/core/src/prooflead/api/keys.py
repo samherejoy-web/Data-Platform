@@ -75,6 +75,8 @@ class KeyOut(BaseModel):
     daily_records: int
     ends_at: datetime | None
     created_by: str
+    # True for an assistant that signed in with OAuth. It has no key.
+    connection: bool
     created_at: datetime
     suspended_at: datetime | None
     suspended_reason: str | None
@@ -116,7 +118,7 @@ class ApiKey:
 
 _COLUMNS = (
     "id, name, start, scopes, daily_credits, daily_records, ends_at, created_by, created_at,"
-    " suspended_at, suspended_reason,"
+    " suspended_at, suspended_reason, client_id IS NOT NULL AS connection,"
     " (SELECT max(c.at) FROM core.api_calls c WHERE c.key_id = k.id) AS last_used_at"
 )
 _LIST = text(
@@ -129,9 +131,9 @@ _ONE = text(
 )
 _ADD = text(
     "INSERT INTO core.api_keys (account_id, name, start, digest, scopes, daily_credits,"
-    " daily_records, ends_at, created_by) VALUES (:account, :name, :start, :digest,"
+    " daily_records, ends_at, created_by, client_id) VALUES (:account, :name, :start, :digest,"
     " CAST(:scopes AS text[]), :daily_credits, :daily_records,"
-    " now() + make_interval(days => CAST(:days AS integer)), :by) RETURNING id"
+    " now() + make_interval(days => CAST(:days AS integer)), :by, :client) RETURNING id"
 )
 _FIND = text(
     "SELECT id, account_id, scopes, daily_records, daily_credits, suspended_at FROM core.api_keys"
@@ -197,25 +199,35 @@ def _need_owner(ctx: AccessContext) -> None:
 
 
 async def make(session: AsyncSession, ctx: AccessContext, body: KeyIn) -> NewKeyOut:
+    token = START + secrets.token_urlsafe(32)
+    key = await add(session, ctx, body, token)
+    return NewKeyOut(**key.model_dump(), token=token)
+
+
+async def add(
+    session: AsyncSession, ctx: AccessContext, body: KeyIn, token: str, client: str | None = None
+) -> KeyOut:
+    """Adds a key, or the connection of a client."""
     if body.daily_credits:
         _need_owner(ctx)
     account = str(ctx.account_id)
     await session.execute(_LOCK_ACCOUNT, {"account": account})
     if len(await list_keys(session, account)) >= KEY_LIMIT:
         raise ApiError(422, "key_count", f"An account can have {KEY_LIMIT} keys.")
-    token = START + secrets.token_urlsafe(32)
     values = body.model_dump(exclude={"scopes"}) | {
         "account": account,
         "start": token[:8],
         "digest": _digest(token),
         "scopes": sorted(body.scopes),
         "by": ctx.user_id,
+        "client": client,
     }
     async with staff_rights(session):
         one = (await session.execute(_ADD, values)).scalar_one()
     key = await _read(session, account, one)
-    await record(session, ctx, "api_key.create", f"api_key:{one}", None, _shown(key))
-    return NewKeyOut(**key.model_dump(), token=token)
+    action = "connection.allow" if client else "api_key.create"
+    await record(session, ctx, action, f"api_key:{one}", None, _shown(key))
+    return key
 
 
 async def _change(
@@ -273,8 +285,10 @@ async def find(database: Database, token: str) -> ApiKey | None:
         return None
     async with database.session(WORKER) as session:
         row = (await session.execute(_FIND, {"digest": _digest(token)})).one_or_none()
-    if row is None:
-        return None
+    return None if row is None else from_row(row)
+
+
+def from_row(row: Any) -> ApiKey:
     if row.suspended_at is not None:
         raise _suspended()
     return ApiKey(

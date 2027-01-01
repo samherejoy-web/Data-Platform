@@ -27,7 +27,7 @@ export const useScopeNames = (): Record<Scope, string> => {
 };
 
 /** The number of a text. Null for an empty text, and undefined for a wrong one. */
-const creditsOf = (text: string) => {
+export const creditsOf = (text: string) => {
   if (!text.trim()) return null;
   const value = Number(text);
   return /^\d+$/.test(text.trim()) && value <= MOST_CREDITS ? value : undefined;

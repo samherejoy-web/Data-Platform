@@ -306,13 +306,25 @@
         "priority": "medium",
         "subtasks": [],
         "updatedAt": "2026-12-30T02:47:12.437Z"
+      },
+      {
+        "id": "26",
+        "title": "OAuth for the MCP server",
+        "description": "Build docs/superpowers/specs/2026-12-31-mcp-oauth-design.md after the user approves it.",
+        "details": "Wait for the approval of the design. Then write the plan and build it with tests.",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2027-01-01T04:34:42.573Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-30T02:47:16.460Z",
-      "taskCount": 25,
-      "completedCount": 24,
+      "lastModified": "2027-01-01T04:34:42.620Z",
+      "taskCount": 26,
+      "completedCount": 25,
       "tags": [
         "master"
       ]

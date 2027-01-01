@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.routing import Route
 
 from prooflead import audit_routes
+from prooflead.api import oauth
 from prooflead.api import routes as api
 from prooflead.api.mcp import make_manager
 from prooflead.auth import TokenMiddleware
@@ -116,6 +117,7 @@ def create_app(
     app.state.database = database
     app.state.storage = storage
     app.state.cipher = settings.cipher()
+    app.state.oauth = oauth.make_server(database, app.state.cipher, settings.app_url)
     app.state.search = client
     app.state.snapshots = Snapshots(client) if client else None
     app.state.model_http = model_http
@@ -146,9 +148,12 @@ def create_app(
     app.include_router(signals.router)
     app.include_router(list_audits.router)
     app.include_router(api.key_router)
+    app.include_router(api.connection_router)
     app.include_router(api.router)
     app.include_router(api.document_router)
     app.router.routes.append(Route("/mcp", api.McpDoor()))
+    if app.state.oauth is not None:
+        app.router.routes.extend(app.state.oauth.routes())
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

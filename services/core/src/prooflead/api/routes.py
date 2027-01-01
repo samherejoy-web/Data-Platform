@@ -10,10 +10,10 @@ from fastapi.openapi.utils import get_openapi
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Receive, Scope, Send
 
-from prooflead.api import keys
+from prooflead.api import keys, oauth
 from prooflead.api.keys import ApiKey, CallOut, KeyIn, KeyLimitIn, KeyOut, NewKeyOut
 from prooflead.api.service import ContactsIn, ExportOrder, OnceKey, SearchIn, Work
-from prooflead.auth import require_account, session_for
+from prooflead.auth import Current, require_account, session_for
 from prooflead.db import AccessContext, Role
 from prooflead.errors import ApiError
 from prooflead.fields.models import Entity
@@ -72,6 +72,50 @@ async def list_calls(
     rows: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> list[CallOut]:
     return await keys.calls(session, str(ctx.account_id), one, before, rows)
+
+
+# The connections of assistants. The page /connect of the web app calls these routes.
+
+connection_router = APIRouter(prefix="/v1/connections")
+
+
+async def _oauth(request: Request) -> oauth.Server:
+    server: oauth.Server | None = request.app.state.oauth
+    if server is None:
+        raise ApiError(404, "not_found", "This installation has no sign-in for assistants.")
+    return server
+
+
+OAuth = Annotated[oauth.Server, Depends(_oauth)]
+
+
+@connection_router.get("/requests/{one}")
+async def read_request(one: str, ctx: Current, server: OAuth) -> oauth.RequestOut:
+    return await oauth.read_request(server.provider.database, one)
+
+
+@connection_router.post("/requests/{one}/refuse")
+async def refuse_request(one: str, ctx: Current, server: OAuth) -> oauth.DecidedOut:
+    return await oauth.refuse(server.provider.database, server.issuer, one)
+
+
+@connection_router.post("/requests/{one}/allow")
+async def allow_request(
+    one: str, body: oauth.AllowIn, ctx: Admin, session: Session, server: OAuth, response: Response
+) -> oauth.DecidedOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await oauth.allow(session, ctx, server.issuer, one, body)
+
+
+async def _only_web_app(ctx: Current) -> None:
+    if ctx.user_id != oauth.TEAM_PAGE or ctx.account_id is not None or ctx.staff is not None:
+        raise ApiError(403, "forbidden", "Your role does not allow this.")
+
+
+@connection_router.post("/stop", status_code=204, dependencies=[Depends(_only_web_app)])
+async def stop_connections(body: oauth.StopIn, request: Request) -> None:
+    """The web app itself calls this, when a person leaves a team."""
+    await oauth.stop_member(request.app.state.database, body)
 
 
 # The public API. TokenMiddleware lets only a key come here.

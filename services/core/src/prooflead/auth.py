@@ -19,7 +19,7 @@ from starlette._utils import get_route_path  # The router uses this function.
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from prooflead.api import keys
+from prooflead.api import keys, oauth
 from prooflead.db import AccessContext, Database, Role, StaffRole
 from prooflead.errors import ApiError, error_response
 
@@ -28,9 +28,15 @@ AUDIENCE = "prooflead-core"
 MAX_LIFETIME_SECONDS = 60
 CLOCK_TOLERANCE_SECONDS = 5
 # These paths, and all paths below them, need no token. A webhook has a signature of its provider.
-OPEN_PATHS = ("/health", "/v1/brand/public", "/v1/webhooks", "/api/v1/openapi.json")
+# An assistant has no token before its sign-in, and the OAuth server checks each of its values.
+OPEN_PATHS = (
+    "/health", "/v1/brand/public", "/v1/webhooks", "/api/v1/openapi.json", "/oauth",
+    "/.well-known/oauth-authorization-server/oauth", "/.well-known/oauth-protected-resource/mcp",
+)  # fmt: skip
 # Only a key of the public API opens these paths, and it opens no other path.
 KEY_PATHS = ("/api/v1", "/mcp")
+# The token of a connection opens only this path.
+MCP_PATH = ("/mcp",)
 
 # All that a staff member can do in the view as a customer. A new route is closed for it. The
 # list has no route that gives a contact value or a file, spends credits, or changes something.
@@ -129,10 +135,22 @@ async def _find_key(scope: Scope) -> keys.ApiKey:
     scheme, _, token = Headers(scope=scope).get("authorization", "").partition(" ")
     key = None
     if scheme.lower() == "bearer":
-        key = await keys.find(scope["app"].state.database, token.strip())
+        database: Database = scope["app"].state.database
+        key = await keys.find(database, token.strip())
+        if key is None and _below(get_route_path(scope), MCP_PATH):
+            key = await oauth.find(database, token.strip())
     if key is None:
         raise ApiError(401, "unauthorized", "This key does not work. Make a key in the settings.")
     return key
+
+
+def _challenge(scope: Scope) -> str:
+    """Tells an assistant where the sign-in is."""
+    server: oauth.Server | None = scope["app"].state.oauth
+    if server is None or not _below(get_route_path(scope), MCP_PATH):
+        return "Bearer"
+    sent = "authorization" in Headers(scope=scope)
+    return server.challenge + (', error="invalid_token"' if sent else "")
 
 
 async def _view_fault(scope: Scope, ctx: AccessContext) -> ApiError | None:
@@ -168,7 +186,7 @@ class TokenMiddleware:
             except ApiError as error:
                 refusal = error_response(error.status, error.code, error.message)
                 if error.status == 401:
-                    refusal.headers["WWW-Authenticate"] = "Bearer"
+                    refusal.headers["WWW-Authenticate"] = _challenge(scope)
                 await refusal(scope, receive, send)
                 return
             scope.setdefault("state", {})["api_key"] = key

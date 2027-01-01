@@ -10,8 +10,9 @@ const remove = async ({ teamId, userId }: TeamMember) => {
   try {
     await changeTeamMember(teamId, userId, null);
   } catch (error) {
-    // The last owner stays.
-    if (error instanceof ApiError) return;
+    // The last owner stays, and a person without a membership needs no change. Each other error goes
+    // to the directory, which must then send the change again.
+    if (error instanceof ApiError && [404, 409].includes(error.status)) return;
     throw error;
   }
   // The user has no other team, so nobody else needs the account. A customer cannot delete staff.

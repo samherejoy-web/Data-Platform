@@ -133,10 +133,12 @@ const APIKeys = ({ team, mcpAddress }: { team: Team; mcpAddress: string }) => {
             key: 'name',
             header: t('name'),
             wrap: true,
-            cell: ({ name, start }) => (
+            cell: ({ name, start, connection }) => (
               <span className="grid">
                 {name}
-                <span className="text-[13px] text-mut">{`${start}…`}</span>
+                <span className="text-[13px] text-mut">
+                  {connection ? t('api-key-connection') : `${start}…`}
+                </span>
               </span>
             ),
           },
@@ -232,11 +234,23 @@ const APIKeys = ({ team, mcpAddress }: { team: Team; mcpAddress: string }) => {
         onConfirm={async () => {
           await removeKey(team.id, removing!.id);
           await mutate();
-          toast.success(t('api-key-deleted'));
+          toast.success(
+            removing!.connection
+              ? t('connection-removed')
+              : t('api-key-deleted')
+          );
         }}
-        title={t('revoke-api-key')}
-        description={t('revoke-api-key-confirm')}
-        confirmLabel={t('revoke-api-key')}
+        title={
+          removing?.connection ? t('connection-remove') : t('revoke-api-key')
+        }
+        description={
+          removing?.connection
+            ? t('connection-remove-confirm')
+            : t('revoke-api-key-confirm')
+        }
+        confirmLabel={
+          removing?.connection ? t('connection-remove') : t('revoke-api-key')
+        }
       />
       <Dialog
         open={watching !== null}

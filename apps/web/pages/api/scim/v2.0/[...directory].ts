@@ -40,6 +40,20 @@ const handle = async (req: NextApiRequest, res: NextApiResponse) => {
     },
   };
 
+  // The library forgets a person before it tells us, so a deletion works only one time. This step
+  // removes the person from the team first. If it fails, the directory can send the deletion again.
+  if (req.method === 'DELETE' && path === 'Users' && resourceId) {
+    const { status, data } = await directorySync.requests.handle(
+      {
+        ...request,
+        method: 'PATCH',
+        body: { Operations: [{ op: 'replace', value: { active: false } }] },
+      },
+      handleEvents
+    );
+    if (status !== 200) return res.status(status).json(data);
+  }
+
   const { status, data } = await directorySync.requests.handle(
     request,
     handleEvents

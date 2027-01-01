@@ -72,6 +72,37 @@ const Toggle = ({
   );
 };
 
+const COLUMNS = 4;
+
+/** Lists side by side. An open filter moves only its own column. A phone has one column. */
+const Columns = ({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode[];
+}) => {
+  const size = Math.ceil(children.length / COLUMNS);
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={cn(
+        'grid grid-cols-1 items-start gap-x-6 sm:grid-cols-2 lg:grid-cols-4',
+        className
+      )}
+    >
+      {Array.from({ length: Math.ceil(children.length / size) }, (_, place) => (
+        <ul key={place} className="min-w-0">
+          {children.slice(place * size, (place + 1) * size)}
+        </ul>
+      ))}
+    </div>
+  );
+};
+
 /** All filters in the page. More than one can be open, and a click on a value starts the search. */
 export const FilterPanel = ({
   teamId,
@@ -236,6 +267,7 @@ export const FilterPanel = ({
     <div ref={panel} className="grid grid-cols-1 gap-3">
       <Input
         type="search"
+        className="sm:max-w-sm"
         aria-label={t('filters-find')}
         placeholder={t('filters-find')}
         value={find}
@@ -249,7 +281,7 @@ export const FilterPanel = ({
       />
       {word ? (
         found.length ? (
-          <ul aria-label={t('filters-found')}>{found.map(section)}</ul>
+          <Columns label={t('filters-found')}>{found.map(section)}</Columns>
         ) : (
           <p role="status" className="px-2 text-mut">
             {t('filters-none')}
@@ -257,8 +289,8 @@ export const FilterPanel = ({
         )
       ) : (
         <>
-          <ul aria-label={t('filters-common')}>{common.map(section)}</ul>
-          <ul aria-label={t('filters-all')} className="border-t border-ln pt-3">
+          <Columns label={t('filters-common')}>{common.map(section)}</Columns>
+          <Columns label={t('filters-all')} className="border-t border-ln pt-3">
             {rest.map(([group, items]) => (
               <li key={group}>
                 <Toggle
@@ -279,7 +311,7 @@ export const FilterPanel = ({
                 )}
               </li>
             ))}
-          </ul>
+          </Columns>
         </>
       )}
     </div>

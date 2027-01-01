@@ -552,6 +552,24 @@ test('a person selects values in more than one filter without a dialog', async (
   await expect(panel).toBeVisible();
 });
 
+test('the filters are above the results, and one button closes them', async ({
+  page,
+}) => {
+  await openPage(page);
+  const top = async (one: ReturnType<typeof panelOf>) =>
+    (await one.boundingBox())!;
+  const table = page.getByRole('table', { name: 'People' });
+  const [filters, rows] = [await top(panelOf(page)), await top(table)];
+  expect(filters.y + filters.height).toBeLessThan(rows.y);
+  // A part of the results stays on the screen.
+  expect(rows.y).toBeLessThan(page.viewportSize()!.height);
+  await page.getByRole('button', { name: 'Hide filters' }).click();
+  await expect(panelOf(page)).toBeHidden();
+  expect((await top(table)).y).toBeLessThan(rows.y);
+  await page.getByRole('button', { name: 'Show filters' }).click();
+  await expect(panelOf(page)).toBeVisible();
+});
+
 test('a phone opens the filters above the results', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await openPage(page);
@@ -560,6 +578,18 @@ test('a phone opens the filters above the results', async ({ page }) => {
   await city.getByRole('button', { name: /^Pune/ }).click();
   await total(page, '10 people');
   await checkPage(page, 'search-filters-phone');
+  // A filter with a long text does not make the page wider than the phone.
+  const more = city.locator('button[aria-pressed=false]');
+  for (let left = Math.min(await more.count(), 4); left > 0; left--)
+    await more.first().click();
+  await checkPage(page, 'search-filters-phone-long');
+  for (const one of (
+    await city.locator('button[aria-pressed=true]').allInnerTexts()
+  ).filter((text) => !text.startsWith('Pune')))
+    await city
+      .getByRole('button', { name: one.split('\n')[0], pressed: true })
+      .click();
+  await total(page, '10 people');
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole('button', { name: 'See the results' }).click();
   await expect(panelOf(page)).toBeHidden();

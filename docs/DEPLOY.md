@@ -32,7 +32,7 @@ The proxy gets a TLS certificate at the first start. This fails if the DNS recor
 
 The optional values are for payments, email checks and the search in plain language. Set them in `.env.production`, and run `make prod-up` again. `.env.example` has the webhook addresses of Stripe and Razorpay.
 
-The public API is at `https://YOUR_DOMAIN/api/v1`, and the MCP server is at `https://YOUR_DOMAIN/mcp`. They take only the keys that a customer makes in the settings of a team.
+The public API is at `https://YOUR_DOMAIN/api/v1`, and the MCP server is at `https://YOUR_DOMAIN/mcp`. The public API takes only the keys that a customer makes in the settings of a team. The MCP server takes these keys, and it also takes a sign-in with OAuth.
 
 The page **API Keys** of a team shows the MCP address and examples for an assistant. The address comes from `APP_URL`. To test the server, make a key with the right to search, and run this command:
 
@@ -41,7 +41,23 @@ claude mcp add --transport http contacts https://YOUR_DOMAIN/mcp --header "Autho
 claude mcp list
 ```
 
-The answer must show `Connected`. The MCP server has no OAuth. An assistant that cannot send a key in a header cannot connect.
+The answer must show `Connected`.
+
+To test the sign-in with OAuth, run this command. Then start `claude`, write `/mcp`, and select `contacts` to sign in:
+
+```sh
+claude mcp add --transport http contacts-oauth https://YOUR_DOMAIN/mcp
+```
+
+The browser opens the page **Connect an assistant**. Only an owner or an admin of a team can allow the connection. The page **API Keys** shows the connection, and you can remove it there.
+
+These conditions apply to the sign-in with OAuth:
+
+- The app must have an `https` address. Without `https`, the sign-in is off, except on `localhost`.
+- The proxy must send `/oauth/*` and the two `/.well-known/oauth-…` addresses to the core service. `deploy/Caddyfile` and the Helm chart do this. If you use a different proxy, copy the addresses from there.
+- The limit for new assistants uses the last address in `X-Forwarded-For`. If a load balancer is before the proxy, all visitors can have one address there, and then they share one limit.
+- An assistant must use an `https` return address, or `http` with `localhost`. An assistant with its own address type, such as `cursor://`, must use a key.
+- If the core service does not answer, you cannot remove an owner or an admin, or delete a team. The app shows an error, and the person can try again. So no assistant keeps its access without a sign of it.
 
 ## 3. Make the first superadmin
 

@@ -50,7 +50,10 @@ test('the page has the address and the examples for an assistant', async ({
     return page.evaluate(() => navigator.clipboard.readText());
   };
   expect(await copied('MCP address')).toBe(address);
-  expect(await copied('Command for Claude Code')).toBe(
+  expect(await copied('Command for Claude Code, with a sign-in')).toBe(
+    `claude mcp add --transport http contacts ${address}`
+  );
+  expect(await copied('Command for Claude Code, with a key')).toBe(
     `claude mcp add --transport http contacts ${address} --header "Authorization: Bearer YOUR_API_KEY"`
   );
   const settings = JSON.parse(

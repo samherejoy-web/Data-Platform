@@ -65,6 +65,7 @@ async def api(
             opensearch_url=search_url(),
             data_keys=f"1:{bytes(range(32)).hex()}",
             hash_key="0" * 64,
+            app_url="https://app.example/",
         )
     )
     # The indexes of this test.

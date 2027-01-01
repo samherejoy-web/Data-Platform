@@ -1,7 +1,7 @@
 // Usage: node stack-check.mjs [WEB_URL] [MAIL_URL]. Signs up, confirms, signs in and calls the core service.
 // With STAFF_COMMAND, it also gives the new person a staff role, and imports, finds and undoes a file.
 import { execSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 const web = process.argv[2] ?? 'http://localhost:3000';
 const mail = process.argv[3] ?? 'http://127.0.0.1:18025';
 let failed = 0;
@@ -53,6 +53,23 @@ const publicApi = async () => {
   const body = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '1' } } };
   r = await call('/mcp', { method: 'POST', body }); check('the MCP server needs a key', r.status === 401, r.status);
   r = await call('/mcp', { method: 'POST', body, headers }); check('the MCP server takes the key', r.status === 200 && r.text.includes('serverInfo'), `${r.status} ${r.text.slice(0, 200)}`);
+  // The sign-in of an assistant with OAuth, up to the tokens.
+  r = await call('/mcp', { method: 'POST', body }); const about = /resource_metadata="([^"]+)"/.exec(r.headers.get('www-authenticate') ?? '')?.[1];
+  check('the MCP server shows its sign-in', about === `${web}/.well-known/oauth-protected-resource/mcp`, about);
+  r = await call('/.well-known/oauth-protected-resource/mcp'); check('the MCP resource document', r.json?.resource === `${web}/mcp` && r.json?.authorization_servers?.[0] === `${web}/oauth`, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await call('/.well-known/oauth-authorization-server/oauth'); check('the OAuth server document', r.json?.issuer === `${web}/oauth` && r.json?.token_endpoint === `${web}/oauth/token`, `${r.status} ${r.text.slice(0, 200)}`);
+  const back = 'http://localhost:9/callback', verifier = randomBytes(32).toString('base64url');
+  r = await call('/oauth/register', { method: 'POST', body: { client_name: 'Check', redirect_uris: [back] } }); check('an assistant registers', r.status === 201, `${r.status} ${r.text.slice(0, 200)}`);
+  const client = r.json?.client_id, challenge = createHash('sha256').update(verifier).digest('base64url');
+  r = await call(`/oauth/authorize?${new URLSearchParams({ client_id: client, response_type: 'code', redirect_uri: back, code_challenge: challenge, code_challenge_method: 'S256' })}`);
+  const page = r.headers.get('location') ?? ''; check('the sign-in opens the page', page.startsWith(`${web}/connect?request=`), `${r.status} ${page}`);
+  r = await call(page.slice(web.length)); check('the page shows the assistant', r.status === 200 && r.text.includes('http://localhost:9'), r.status);
+  r = await call(`/api/core/v1/connections/requests/${page.split('=')[1]}/allow`, { method: 'POST', headers: { 'x-account-id': team.id }, body: { scopes: ['search'] } }); check('the owner allows it', r.status === 200, `${r.status} ${r.text.slice(0, 200)}`);
+  const code = r.json && new URL(r.json.url).searchParams.get('code');
+  r = await fetch(`${web}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: client, code, code_verifier: verifier, redirect_uri: back }) });
+  const token = (await r.json()).access_token; check('the assistant gets a token', r.status === 200 && !!token, r.status);
+  r = await call('/mcp', { method: 'POST', body, headers: { ...headers, authorization: `Bearer ${token}` } }); check('the MCP server takes the token', r.status === 200, r.status);
+  r = await call('/api/v1/fields', { headers: { ...headers, authorization: `Bearer ${token}` } }); check('the public API refuses the token', r.status === 401, r.status);
   // A tool that reads the account, so this also tests the database rights of a key.
   r = await call('/mcp', { method: 'POST', headers, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_fields', arguments: {} } } });
   check('an MCP tool answers', r.status === 200 && r.json?.result?.isError !== true && r.text.includes('employee_count'), `${r.status} ${r.text.slice(0, 200)}`);

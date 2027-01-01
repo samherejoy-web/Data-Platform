@@ -3,6 +3,8 @@ import { Role } from '@prisma/client';
 import * as directoryRoute from 'pages/api/teams/[slug]/dsync/[directoryId]';
 import * as directoriesRoute from 'pages/api/teams/[slug]/dsync/index';
 import * as scim from 'pages/api/scim/v2.0/[...directory]';
+import { CoreError } from '@/lib/core/client';
+import { stopConnections } from '@/lib/core/connections';
 import env from '@/lib/env';
 import jackson from '@/lib/jackson';
 import { prisma } from '@/lib/prisma';
@@ -13,6 +15,9 @@ import {
   sessionCookie,
 } from './core/support';
 import { call, confirmDomain } from './support';
+
+// connections.spec.ts has the tests of this call.
+jest.mock('@/lib/core/connections', () => ({ stopConnections: jest.fn() }));
 
 type Team = { id: string; slug: string; domain: string; cookie: string };
 type Directory = { id: string; scim: { secret: string } };
@@ -139,6 +144,28 @@ it('does not remove the last owner', async () => {
   await provision(directory, 'PUT', { email, active: false }, made.json.id);
   expect((await memberOf(ours.id, email))?.role).toBe('OWNER');
 });
+
+it.each(['PUT', 'DELETE'])(
+  'a failed %s gives an error, and the directory can send it again',
+  async (method) => {
+    const email = `admin@${ours.domain}`;
+    const made = await provision(directory, 'POST', { email });
+    await prisma.teamMember.updateMany({
+      where: { teamId: ours.id, user: { email } },
+      data: { role: Role.ADMIN },
+    });
+    const leave = () =>
+      provision(directory, method, { email, active: false }, made.json.id);
+    jest
+      .mocked(stopConnections)
+      .mockRejectedValueOnce(new CoreError(502, 'core_unavailable', 'Down'));
+    expect((await leave()).status).toBe(502);
+    expect(await memberOf(ours.id, email)).not.toBeNull();
+    expect((await leave()).status).toBe(200);
+    expect(await memberOf(ours.id, email)).toBeNull();
+    expect(await prisma.user.count({ where: { email } })).toBe(0);
+  }
+);
 
 it('does not delete a user of the domain who is not in the team', async () => {
   const email = `other@${ours.domain}`;

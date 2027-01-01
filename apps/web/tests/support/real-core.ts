@@ -49,6 +49,8 @@ export const startCore = async (
     PL_MIGRATION_DATABASE_URL: asyncpg('TEST_CORE_MIGRATION_DATABASE_URL'),
     PL_REDIS_URL: 'redis://127.0.0.1:1/0',
     PL_TOKEN_PUBLIC_KEY: publicKey,
+    // Without an address of the app, the core service has no sign-in for assistants.
+    PL_APP_URL: process.env.APP_URL ?? '',
     ...(full ? { ...storage(), ...keys } : noStorage),
     ...(search && {
       PL_OPENSEARCH_URL: SEARCH_URL,

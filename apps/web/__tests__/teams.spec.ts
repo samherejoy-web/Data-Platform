@@ -12,6 +12,9 @@ import {
 } from './core/support';
 import { type CallOptions, call } from './support';
 
+// connections.spec.ts has the tests of this call.
+jest.mock('@/lib/core/connections', () => ({ stopConnections: jest.fn() }));
+
 let ours: Awaited<ReturnType<typeof createTeam>>;
 
 beforeEach(async () => {

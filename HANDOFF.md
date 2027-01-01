@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 2026-12-31
+Updated: 2027-01-01
 
 ## Goal
 
@@ -23,7 +23,7 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The test copy of the code is the worktree `/tmp/claude-1000/prooflead-wt/check`. A stop of the codespace removes it. Then run `git worktree prune`.
 - `autosave.sh loop` in the ledger folder saves uncommitted worktree files in `refs/autosave/BRANCH` every 2 minutes. Start it after each restart.
 - This codespace has an idle timeout of 30 minutes (checked on 2026-12-28).
-- The progress ledger is `.superpowers/sdd/2026-12-24-release-1-base/progress.md`. Git does not track it. `web-gate.sh` and `core-test.sh` in that folder run the checks in groups.
+- The progress ledger is `.superpowers/sdd/2026-12-24-release-1-base/progress.md`. Git does not track it. `browser-test.sh NAME WEB_PORT CORE_PORT FILES` runs browser tests in the worktree. `web-gate.sh` and `core-test.sh` in that folder run the checks in groups.
 - Before the tests, run `docker start prooflead-storage-1 prooflead-web-mail`, `test-db.sh` and `test-search.sh`. Without them, many tests fail.
 - An image build needs about 3 GB of the main disk. Build one image at a time, and run `docker builder prune -af` after each.
 - The full app runs in this codespace with synthetic data, on the private forwarded port 3000. To start it after a restart, run `docker compose --profile search up -d`.
@@ -40,13 +40,18 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
   - The public API and the MCP server gave error 404 at the GitHub address.
   - After a team rename, the page showed the old name until a reload.
 - All core tests passed on 2026-12-31. Two files reached a time limit under load, and passed alone. The web gate passed with 171 browser tests, before the last changes to the label and the rename.
-- The filters are in the page, not in popups (`FilterPanel.tsx`). A click on a value starts the search immediately, and more than one filter can be open. Groups also open in the page (`GroupEditor.tsx`).
+- The filters are above the results, in columns, and a button closes them. They are not in popups (`FilterPanel.tsx`). A click on a value starts the search immediately, and more than one filter can be open. Groups also open in the page (`GroupEditor.tsx`).
 - On 2026-12-31 a browser script tested each field and condition in the new panel: 178 fields for people and 85 for companies. All 1,130 counts agreed with the database. The demo has no values for 95 of the 178 fields.
 - The API Keys page shows the MCP address and copy-ready examples (`ConnectAssistant.tsx`). `stack-check.mjs` now also uses two MCP tools. These lines passed on the demo, but the full production check did not run with them.
 - All 39 unit suites and all browser groups passed with the filter panel and the MCP examples.
 - On 2026-12-31 at 14:38 UTC the demo search server `prooflead-opensearch-1` got a stop signal. The cause is not known. `docker start prooflead-opensearch-1` corrects it.
 - On 2026-12-31 paid calls through MCP, the page and an export agreed with the credit ledger of each account. This included retries, parallel calls, limits and one refund.
-- MCP takes only a key in the `Authorization` header. It has no OAuth, so an assistant that needs OAuth cannot connect.
+- MCP takes a key, or a sign-in with OAuth. The code is in `api/oauth.py`, migration `0028`, `pages/connect.tsx` and `lib/core/connections.ts`. Task 26 is done.
+- On 2027-01-01 these checks passed on this code before its commit: 608 unit tests, all browser and design groups, 96 related core tests, lint and types. The demo runs the new images, and `demo.mjs check` passed. The full core tests passed on 2026-12-31. Read the CI result of the last push for the full production check.
+- Directory sync had a defect, which is corrected. If the core service was down, a removed admin kept the access, and the directory got "success". Now the directory gets error 502, and it can send the change again. `dsync.spec.ts` tests this.
+- On 2026-12-31 the real Claude Code signed in with OAuth on this computer, connected, and lost its access after the removal. Nobody tested claude.ai and ChatGPT, because they need a public server.
+- A removal of an owner or an admin, and the removal of a team, now need the core service. If it does not answer, the app shows an error and changes nothing.
+- An assistant with its own address type, such as `cursor://`, cannot use OAuth. It must use a key.
 - The MCP server works with the official client and with Claude Code. The new tool `list_fields` gives the fields and operators. Before, an assistant guessed the field names.
 - On 2026-12-31 a browser script used most functions of the customer pages and the staff pages on the live app, with clicks and the keyboard. It reversed its changes. One request to remove a test entry from the suppression list waits, and test imports stay in the list.
 - `demo.mjs check` sends its own `Origin` to `localhost`, so it cannot find a fault in the GitHub path.
@@ -73,9 +78,10 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The user adds provider keys during testing. There is no commercial Reacher licence yet.
 
 - After a normal sign-in, a customer comes to the search page (decided on 2026-12-31).
-- MCP must have OAuth before the launch. The user must approve the design before the build (decided on 2026-12-31).
+- MCP must have OAuth before the launch. The user approved the design on 2026-12-31. The design is `docs/superpowers/specs/2026-12-31-mcp-oauth-design.md`, and the task is number 26.
 - The user has a server, a domain and a mail server. Their details are not known yet (2026-12-31).
 - Keep `a.py` out of each commit.
+- The data source is the repository `Amitsjoysm/310m-refresh-platform`, branch `feat/p1-p3-vertical-slice` (told on 2026-12-31). The user wants to know how to host it, and how to pull its data automatically.
 - Filters must not open in popups. They are in the page, and it must be easy to select many (decided on 2026-12-31).
 
 ## Failed attempts
@@ -94,6 +100,10 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 - The browser tests need `PL_TEST_OPENSEARCH_URL=http://127.0.0.1:9201` for the test search server.
 - Run `search.spec.ts` and `companies.spec.ts` apart. In one run they share a database, and the counts are wrong.
 
+- `check-locale.js` finds only literal keys. Write `x ? t('a') : t('b')`, not `t(x ? 'a' : 'b')`.
+- The account `samherejoy-web` gets error 404 for the data source repository (tried again on 2027-01-01). Nobody examined its code.
+- In a new worktree, run `uv sync --locked --all-extras`. Without it, the tests do not find `azure`.
+
 ## Known limits
 
 - `pillow` 13.0.0 has CVE-2026-137940 and no corrected version. The app does not use the faulty part. The CI has an exception. Remove it when a new version is available.
@@ -105,9 +115,10 @@ Build ProofLead, a B2B contact and company data platform for India and the US. I
 
 ## Next steps
 
-1. Read the CI result of the last commit on `release-1-base`, and correct each fault. CI passed all 12 jobs at `2e16843`.
+1. Read the CI result of the last push to `release-1-base`, which has the OAuth sign-in. The user agreed to this push on 2027-01-01. CI passed all 12 jobs at `f4c3796`.
 2. Get a private test server, a domain and a mail server from the user. Then follow `docs/DEPLOY.md`.
 3. Ask the user for: header rows from real source files, prices, GST data and payment test keys.
 4. On a larger server, run the load test and the test with 100 million records (Task 21).
 5. Go through the open gates of `docs/LAUNCH.md`. The legal review and the penetration test need external persons.
 6. Scan new commits for secrets before each push.
+7. When the user gives access to the data source repository, examine it. Then design the hosting and the automatic import. In our import, a person must still do the mapping steps.

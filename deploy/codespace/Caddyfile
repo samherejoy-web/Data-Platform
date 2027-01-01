@@ -16,7 +16,7 @@
 	}
 	request_header @changed Origin https://{$APP_HOST}
 	# The public API and the MCP server, as in deploy/Caddyfile.
-	@api path /api/v1/* /mcp /mcp/*
+	@api path /api/v1/* /mcp /mcp/* /oauth/* /.well-known/oauth-authorization-server/oauth /.well-known/oauth-protected-resource/mcp
 	reverse_proxy @api core:8000
 	reverse_proxy web:3000
 }

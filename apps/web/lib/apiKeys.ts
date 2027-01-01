@@ -7,6 +7,8 @@ export type ApiKey = {
   id: string;
   name: string;
   start: string;
+  /** True for an assistant that signed in. It has no key. */
+  connection: boolean;
   scopes: Scope[];
   /** Null: the key cannot spend credits. */
   daily_credits: number | null;

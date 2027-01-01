@@ -112,6 +112,10 @@ POST   /v1/bounces                                                oam
 GET    /v1/bounces/{report_id}                                    oamb
 GET    /v1/companies/{company}/signals                            oamb
 GET    /v1/companies/{company}/tree                               oamb
+GET    /v1/connections/requests/{one}                            oambSUPFC
+POST   /v1/connections/requests/{one}/allow                       oa
+POST   /v1/connections/requests/{one}/refuse                      oambSUPFC
+POST   /v1/connections/stop
 GET    /v1/credits                                                oamb
 GET    /v1/credits/ledger                                         oab
 GET    /v1/credits/limits                                         o

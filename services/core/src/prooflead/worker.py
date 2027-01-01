@@ -17,6 +17,7 @@ import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from prooflead.api import keys as api_keys
+from prooflead.api import oauth
 from prooflead.bounces import service as bounces
 from prooflead.checks.email import EmailCheck, EmailChecks, NoEmailCheck, Reacher, email_check
 from prooflead.checks.mx import MailProviders
@@ -393,6 +394,7 @@ async def main(part: str) -> None:
             settle_exports(database, storage),
             list_audits.tidy(database),
             api_keys.tidy(database),
+            oauth.tidy(database),
             copy_logos(database, storage, http),
             find_providers(mail),
             keep_suppression(database, cipher),

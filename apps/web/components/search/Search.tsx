@@ -1,3 +1,4 @@
+import { ChevronDownIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'next-i18next';
 import { useRouter } from 'next/router';
 import {
@@ -279,7 +280,7 @@ export const Search = ({
     typeof editing === 'number' ? shownFilters[editing] : undefined;
 
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-xl font-semibold">
           {title ?? t('search')}
@@ -334,6 +335,10 @@ export const Search = ({
           aria-controls="filter-panel"
           onClick={() => setPanel(!panel)}
         >
+          <ChevronDownIcon
+            aria-hidden="true"
+            className={cn('size-4', panel && 'rotate-180')}
+          />
           {panel === false || panel === null
             ? t('filters-show')
             : t('filters-hide')}
@@ -402,17 +407,12 @@ export const Search = ({
           </>
         )}
       </div>
-      <div
-        className={cn(
-          'grid grid-cols-1 items-start gap-4',
-          panel !== false && 'lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6'
-        )}
-      >
+      <div className="grid grid-cols-1 gap-4">
         <section
           id="filter-panel"
           aria-label={t('filters-panel')}
           className={cn(
-            'min-w-0 rounded-[10px] border border-ln bg-p1 p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto',
+            'min-w-0 rounded-[10px] border border-ln bg-p1 p-3 lg:max-h-[50dvh] lg:overflow-y-auto',
             panel === null && 'max-lg:hidden',
             panel === false && 'hidden'
           )}
@@ -429,7 +429,7 @@ export const Search = ({
               onChange={setFilters}
             />
           )}
-          {/* On a phone, the results are below the panel. */}
+          {/* On a phone, the panel has its full height, so the results are far below. */}
           <Button
             variant="primary"
             className="sticky bottom-3 mt-3 w-full lg:hidden"
